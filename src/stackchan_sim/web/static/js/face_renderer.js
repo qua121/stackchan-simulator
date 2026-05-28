@@ -1,0 +1,206 @@
+// face_renderer.js — 本家 m5stack-avatar 既定フェイスに忠実な顔描画。
+//
+// 320x240 のオフスクリーン Canvas に「白パーツ / 黒背景」で描画し、three.js の
+// CanvasTexture として 3D ヘッドのスクリーン面に貼り付ける（scene.js）。
+// 本家ロジック準拠: 塗り円の目＋自動瞬き、矩形の口（開口で高さ増・幅減）、
+// 矩形の眉（Angry/Sad 傾斜・Happy 上げ）、呼吸 sin、表情オーバーレイ
+// （Angry/Sad=三角の瞼、Happy/Sleepy=背景色で欠く）、ランダムサッケード。
+//
+// 表情インデックス（AI_StackChan2 /face 準拠）:
+//   0=neutral 1=happy 2=sleepy 3=doubt 4=sad 5=angry
+const EXPRESSIONS = ['neutral', 'happy', 'sleepy', 'doubt', 'sad', 'angry'];
+
+const W = 320;
+const H = 240;
+const FG = '#ffffff';
+const BG = '#000000';
+
+// 本家 BoundingRect (top,left) を (x,y) に読み替えた既定座標。
+const LAYOUT = {
+  rightEye: { x: 90, y: 93 },
+  leftEye: { x: 230, y: 96 },
+  mouth: { x: 163, y: 148 },
+  rightBrow: { x: 96, y: 67 },
+  leftBrow: { x: 230, y: 72 },
+};
+const EYE_R = 24;            // 目の半径（疑似: 本家比率に合わせ調整可）
+const GAZE_PX = 10;          // 視線オフセットの最大px（本家は ×3 px 相当）
+const BROW_W = 42, BROW_H = 8;
+const MOUTH = { minW: 48, maxW: 90, minH: 8, maxH: 56 };
+
+export class FaceRenderer {
+  constructor() {
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = W;
+    this.canvas.height = H;
+    this.ctx = this.canvas.getContext('2d');
+
+    this.expression = 0;
+    this.mouthOpen = 0;
+    this.gazeMode = 'follow';       // follow | saccade | both
+    this._followX = 0;              // pan/tilt 由来 (-1..1)
+    this._followY = 0;
+    this._saccadeX = 0;             // ランダム (-1..1)
+    this._saccadeY = 0;
+
+    // 呼吸 / 瞬き / サッケード タイマ
+    this._t0 = performance.now();
+    this._breathCount = 0;
+    this._blinkOpen = 1;            // 1=開 0=閉
+    this._nextBlink = this._t0 + 2500 + Math.random() * 2000;
+    this._blinkCloseUntil = 0;
+    this._nextSaccade = this._t0 + 500 + Math.random() * 2000;
+
+    this._onChange = null;          // texture.needsUpdate 通知用
+    this._raf = this._loop.bind(this);
+    requestAnimationFrame(this._raf);
+  }
+
+  // 描画更新を購読（scene.js が texture.needsUpdate=true に使う）
+  onChange(cb) { this._onChange = cb; }
+
+  // app.js のテレメトリから呼ばれる
+  update({ expression, mouthOpen, pan, tilt, panRange, tiltRange, gazeMode }) {
+    if (typeof expression === 'number') this.expression = expression;
+    if (typeof mouthOpen === 'number') this.mouthOpen = mouthOpen;
+    if (gazeMode) this.gazeMode = gazeMode;
+    if (typeof pan === 'number' && panRange) {
+      this._followX = Math.max(-1, Math.min(1, pan / panRange));
+    }
+    if (typeof tilt === 'number' && tiltRange) {
+      const mid = (tiltRange.min + tiltRange.max) / 2;
+      const half = (tiltRange.max - tiltRange.min) / 2 || 1;
+      this._followY = Math.max(-1, Math.min(1, (tilt - mid) / half));
+    }
+  }
+
+  _gaze() {
+    if (this.gazeMode === 'saccade') {
+      return { x: this._saccadeX, y: this._saccadeY };
+    }
+    if (this.gazeMode === 'both') {
+      return {
+        x: clamp(this._followX + this._saccadeX * 0.35),
+        y: clamp(this._followY + this._saccadeY * 0.35),
+      };
+    }
+    return { x: this._followX, y: this._followY }; // follow
+  }
+
+  _loop() {
+    requestAnimationFrame(this._raf);
+    const now = performance.now();
+
+    // 呼吸: sin(count*2π/100) @ ~30fps
+    this._breathCount = ((now - this._t0) / 33.3) % 100;
+    const breath = Math.sin(this._breathCount * 2 * Math.PI / 100);
+
+    // 自動瞬き
+    if (now >= this._blinkCloseUntil && this._blinkOpen === 0) {
+      this._blinkOpen = 1;
+      this._nextBlink = now + 2500 + Math.random() * 2000;
+    } else if (now >= this._nextBlink && this._blinkOpen === 1) {
+      this._blinkOpen = 0;
+      this._blinkCloseUntil = now + 120;
+    }
+
+    // サッケード
+    if (now >= this._nextSaccade) {
+      this._saccadeX = Math.random() * 2 - 1;
+      this._saccadeY = Math.random() * 2 - 1;
+      this._nextSaccade = now + 500 + Math.random() * 2000;
+    }
+
+    this._draw(breath);
+    if (this._onChange) this._onChange();
+  }
+
+  _draw(breath) {
+    const ctx = this.ctx;
+    const name = EXPRESSIONS[this.expression] || 'neutral';
+    const g = this._gaze();
+
+    ctx.fillStyle = BG;
+    ctx.fillRect(0, 0, W, H);
+
+    const eyeDY = breath * 3;
+    const browDY = breath * 3;
+    const gx = g.x * GAZE_PX;
+    const gy = g.y * GAZE_PX;
+
+    this._eye(LAYOUT.rightEye.x + gx, LAYOUT.rightEye.y + gy + eyeDY, name);
+    this._eye(LAYOUT.leftEye.x + gx, LAYOUT.leftEye.y + gy + eyeDY, name);
+    this._brow(LAYOUT.rightBrow.x, LAYOUT.rightBrow.y + browDY, name, false);
+    this._brow(LAYOUT.leftBrow.x, LAYOUT.leftBrow.y + browDY, name, true);
+    this._mouth(LAYOUT.mouth.x, LAYOUT.mouth.y + breath * 2, name);
+  }
+
+  _eye(x, y, expr) {
+    const ctx = this.ctx;
+    if (this._blinkOpen === 0) {
+      // 閉眼: 細い横線
+      ctx.fillStyle = FG;
+      ctx.fillRect(x - EYE_R, y - 2, EYE_R * 2, 4);
+      return;
+    }
+    // 塗り円
+    ctx.fillStyle = FG;
+    ctx.beginPath();
+    ctx.arc(x, y, EYE_R, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 表情オーバーレイ（背景色で欠く / 三角の瞼）
+    ctx.fillStyle = BG;
+    if (expr === 'happy') {
+      // 下半分を欠いて三日月（笑み目）
+      ctx.fillRect(x - EYE_R, y, EYE_R * 2, EYE_R + 2);
+    } else if (expr === 'sleepy') {
+      // 上半分を欠いて半目
+      ctx.fillRect(x - EYE_R, y - EYE_R - 2, EYE_R * 2, EYE_R);
+    } else if (expr === 'angry' || expr === 'sad') {
+      // 三角の瞼。angry=内側上がり, sad=外側上がり
+      const inner = expr === 'angry';
+      ctx.beginPath();
+      ctx.moveTo(x - EYE_R, y - EYE_R);
+      ctx.lineTo(x + EYE_R, y - EYE_R);
+      // 頂点を内/外側に
+      ctx.lineTo(inner ? x - EYE_R : x + EYE_R, y + 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  _brow(x, y, expr, isLeft) {
+    const ctx = this.ctx;
+    ctx.fillStyle = FG;
+    if (expr === 'angry' || expr === 'sad') {
+      // 傾斜（平行四辺形）: dx,dy を本家流に
+      const a = (isLeft ^ (expr === 'sad')) ? -1 : 1;
+      const dx = a * 6, dy = a * 10;
+      const x0 = x - BROW_W / 2, x1 = x + BROW_W / 2;
+      ctx.beginPath();
+      ctx.moveTo(x0, y - dy / 2);
+      ctx.lineTo(x1, y + dy / 2);
+      ctx.lineTo(x1, y + dy / 2 + BROW_H);
+      ctx.lineTo(x0, y - dy / 2 + BROW_H);
+      ctx.closePath();
+      ctx.fill();
+      void dx;
+    } else {
+      const yy = expr === 'happy' ? y - 8 : y; // happy は上げ
+      ctx.fillRect(x - BROW_W / 2, yy, BROW_W, BROW_H);
+    }
+  }
+
+  _mouth(x, y, expr) {
+    const ctx = this.ctx;
+    const open = Math.max(0, Math.min(1, this.mouthOpen));
+    const h = MOUTH.minH + (MOUTH.maxH - MOUTH.minH) * open;
+    const w = MOUTH.minW + (MOUTH.maxW - MOUTH.minW) * (1 - open);
+    ctx.fillStyle = FG;
+    ctx.fillRect(x - w / 2, y - h / 2, w, h);
+    void expr;
+  }
+}
+
+function clamp(v) { return Math.max(-1, Math.min(1, v)); }

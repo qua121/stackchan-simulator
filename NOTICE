@@ -1,0 +1,36 @@
+Stack-chan MuJoCo Dynamics Simulator
+Copyright 2026 qua
+
+This product includes software developed by qua and contributors,
+licensed under the Apache License, Version 2.0.
+
+This project is an UNOFFICIAL MuJoCo dynamics simulator for Stack-chan
+(スタックチャン / ｽﾀｯｸﾁｬﾝ). It is developed independently and is not
+affiliated with, endorsed by, or maintained by the Stack-chan project or
+its rights holders.
+
+--------------------------------------------------------------------------------
+Third-party components
+--------------------------------------------------------------------------------
+
+This product includes model skeleton and STL mesh assets derived from
+rostack-chan (https://github.com/Ar-Ray-code/rostack-chan), Copyright the
+rostack-chan authors, licensed under the Apache License, Version 2.0.
+
+  Derived/redistributed files:
+    models/stackchan/meshes/feet_SCS0009.stl
+    models/stackchan/meshes/bracket_SCS0009_marged.stl
+    models/stackchan/meshes/stackchan_shell.stl
+    models/stackchan/stackchan.xml
+
+  Modifications:
+    - Conversion and positioning for MuJoCo MJCF simulation
+    - Adjustment of link transforms and joint axes
+    - Inertia computed from mesh geometry (inertiafromgeom)
+    - Integration into the Stack-chan MuJoCo simulation model
+
+This product bundles three.js (https://threejs.org/), Copyright the three.js
+authors, licensed under the MIT License (web/static/vendor/).
+
+See THIRD_PARTY_NOTICES.md for the full list of third-party components and
+their licenses.

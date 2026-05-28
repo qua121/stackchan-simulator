@@ -1,0 +1,209 @@
+"""FastAPI app serving the Stack-chan web dashboard.
+
+Endpoints
+---------
+* ``GET  /api/model``       -- :func:`contract.model_metadata`.
+* ``GET  /meshes/{name}``   -- STL meshes (path-traversal safe).
+* ``GET  /api/recording.csv`` -- current telemetry recording as CSV.
+* ``GET  /healthz``         -- liveness probe.
+* ``WS   /ws``              -- bidirectional control + telemetry stream.
+* ``GET  /``                -- static frontend (mounted, ``index.html``).
+
+The :class:`~stackchan_sim.web.simloop.SimLoop` runs as a background task for the
+app's lifetime and broadcasts telemetry to every connected WebSocket.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from pathlib import Path
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.websockets import WebSocketState
+
+from . import ai, contract
+from .simloop import SimLoop
+
+_HERE = Path(__file__).resolve().parent
+_PROJECT_ROOT = _HERE.parents[2]
+_MESH_DIR = _PROJECT_ROOT / "models" / "stackchan" / "meshes"
+_STATIC_DIR = _HERE / "static"
+
+
+class ConnectionManager:
+    """Tracks live WebSocket connections and broadcasts JSON to all of them."""
+
+    def __init__(self) -> None:
+        self._connections: set[WebSocket] = set()
+
+    async def connect(self, ws: WebSocket) -> None:
+        await ws.accept()
+        self._connections.add(ws)
+
+    def disconnect(self, ws: WebSocket) -> None:
+        self._connections.discard(ws)
+
+    async def broadcast(self, message: dict) -> None:
+        dead: list[WebSocket] = []
+        for ws in list(self._connections):
+            if ws.application_state != WebSocketState.CONNECTED:
+                dead.append(ws)
+                continue
+            try:
+                await ws.send_json(message)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self._connections.discard(ws)
+
+
+def _dispatch(loop: SimLoop, msg: dict) -> bool:
+    """Apply a client message to the sim loop.
+
+    Returns True if the message changed session state (so the caller should
+    broadcast a fresh ``state`` frame). Raises on malformed messages.
+    """
+    mtype = msg.get("type")
+    if mtype == contract.MSG_SET_MODE:
+        loop.set_mode(msg["mode"])
+    elif mtype == contract.MSG_SET_TARGET:
+        loop.set_target(msg["pan"], msg["tilt"])
+        return False
+    elif mtype == contract.MSG_SET_GAZE:
+        loop.set_gaze(msg["x"], msg["y"], msg["z"])
+        return False
+    elif mtype == contract.MSG_SET_SERVO:
+        loop.set_servo(msg["servo"])
+    elif mtype == contract.MSG_SET_PROFILE:
+        loop.set_profile(msg["profile"])
+    elif mtype == contract.MSG_SET_GAINS:
+        loop.set_gains(msg["kp"], msg["kv"])
+    elif mtype == contract.MSG_RESET:
+        loop.reset()
+    elif mtype == contract.MSG_REC_START:
+        loop.rec_start()
+    elif mtype == contract.MSG_REC_STOP:
+        loop.rec_stop()
+    elif mtype == contract.MSG_PLAY:
+        loop.play()
+    elif mtype == contract.MSG_PAUSE:
+        loop.pause()
+    elif mtype == contract.MSG_SEEK:
+        loop.seek(msg["index"])
+    else:
+        raise ValueError(f"unknown message type: {mtype!r}")
+    return True
+
+
+def create_app(
+    sim: SimLoop | None = None,
+    manager: ConnectionManager | None = None,
+) -> FastAPI:
+    """Build the dashboard app.
+
+    ``sim``/``manager`` may be injected so another server (e.g. the
+    AI_StackChan2-compatible HTTP layer in :mod:`web.compat`) can share the same
+    simulation instance. When omitted, a fresh pair is created. This app owns the
+    sim's run loop (started in its lifespan).
+    """
+    app = FastAPI(title="Stack-chan dashboard")
+    if manager is None:
+        manager = ConnectionManager()
+    if sim is None:
+        sim = SimLoop(manager.broadcast)
+    chat = ai.from_env().chat  # swappable LLM; None -> echo
+    state = {"task": None}
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        state["task"] = asyncio.create_task(sim.run())
+        try:
+            yield
+        finally:
+            sim.stop()
+            task = state["task"]
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+
+    app.router.lifespan_context = lifespan
+    app.state.sim = sim
+    app.state.manager = manager
+
+    @app.get("/healthz")
+    async def healthz() -> dict:
+        return {"ok": True}
+
+    @app.get("/api/model")
+    async def api_model() -> JSONResponse:
+        return JSONResponse(contract.model_metadata())
+
+    @app.get("/meshes/{name}")
+    async def meshes(name: str) -> Response:
+        # Reject anything that is not a bare filename (path-traversal safe).
+        if name != Path(name).name or not name.lower().endswith(".stl"):
+            return PlainTextResponse("not found", status_code=404)
+        path = (_MESH_DIR / name).resolve()
+        if path.parent != _MESH_DIR.resolve() or not path.is_file():
+            return PlainTextResponse("not found", status_code=404)
+        return Response(
+            content=path.read_bytes(), media_type="model/stl"
+        )
+
+    @app.get("/api/recording.csv")
+    async def recording_csv() -> Response:
+        return Response(
+            content=sim.recording_csv(),
+            media_type="text/csv",
+            headers={
+                "Content-Disposition": 'attachment; filename="recording.csv"'
+            },
+        )
+
+    @app.websocket("/ws")
+    async def ws_endpoint(ws: WebSocket) -> None:
+        await manager.connect(ws)
+        try:
+            await ws.send_json(sim.state_message())
+            while True:
+                msg = await ws.receive_json()
+                # Mic->STT result: run it through the chat component, then speak.
+                if msg.get("type") == contract.MSG_USER_UTTERANCE:
+                    text = str(msg.get("text", ""))
+                    reply = None
+                    if chat is not None and text:
+                        try:
+                            reply = await chat(text, sim.role)
+                        except Exception:
+                            reply = None
+                    sim.speak(reply or text)
+                    continue
+                try:
+                    changed = _dispatch(sim, msg)
+                except Exception as exc:
+                    await ws.send_json(
+                        {"type": contract.MSG_ERROR, "message": str(exc)}
+                    )
+                    continue
+                if changed:
+                    await manager.broadcast(sim.state_message())
+        except WebSocketDisconnect:
+            pass
+        except Exception:
+            pass
+        finally:
+            manager.disconnect(ws)
+
+    # Mount static frontend last so API routes take precedence. The directory is
+    # built by another agent; create a placeholder if missing so startup works.
+    _STATIC_DIR.mkdir(parents=True, exist_ok=True)
+    app.mount("/", StaticFiles(directory=str(_STATIC_DIR), html=True), name="static")
+
+    return app
+
+
+app = create_app()

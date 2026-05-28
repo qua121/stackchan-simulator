@@ -1,0 +1,232 @@
+"""Shared interface contract between the web backend and the three.js frontend.
+
+This module is the single source of truth for:
+
+1. ``model_metadata()`` -- the JSON payload served at ``GET /api/model``. The
+   frontend uses it to build the kinematic tree and run forward kinematics, so
+   that ``params`` stays the only place physical constants are defined.
+2. The WebSocket message protocol (``/ws``), documented below and expressed as
+   string ``type`` constants plus the :func:`telemetry_frame` builder.
+
+Both the backend (Agent A) and the frontend (Agent B) depend ONLY on this file's
+shapes, allowing them to be implemented in parallel.
+
+--------------------------------------------------------------------------------
+WebSocket protocol
+--------------------------------------------------------------------------------
+Client -> server messages (JSON objects), discriminated by ``type``:
+
+    {"type": "set_mode",    "mode": "manual" | "gaze"}
+    {"type": "set_target",  "pan": <rad>, "tilt": <rad>}        # manual mode
+    {"type": "set_gaze",    "x": <m>, "y": <m>, "z": <m>}       # gaze mode, world
+    {"type": "set_servo",   "servo": <servo key>}               # rebuilds model
+    {"type": "set_profile", "profile": <profile key>}           # rebuilds model
+    {"type": "set_gains",   "kp": <float>, "kv": <float>}
+    {"type": "reset"}
+    {"type": "rec_start"}
+    {"type": "rec_stop"}
+    {"type": "play"}                                            # replay recording
+    {"type": "pause"}
+    {"type": "seek",        "index": <int>}                     # timeline scrub
+    {"type": "user_utterance", "text": <str>}                   # mic->STT result
+
+Server -> client messages:
+
+    telemetry_frame(...)  ->  {"type": "telemetry", ...}        # ~60 Hz, see below
+    {"type": "state", "mode": ..., "servo": ..., "profile": ...,
+                      "kp": ..., "kv": ..., "rec_state": ...,
+                      "rec_len": <int>}                         # on change / on connect
+    {"type": "error", "message": <str>}
+
+``rec_state`` is one of ``REC_IDLE``, ``REC_RECORDING``, ``REC_PLAYING``,
+``REC_PAUSED``.
+"""
+
+from __future__ import annotations
+
+from .. import params
+
+
+# --- client -> server message types ---------------------------------------- #
+MSG_SET_MODE = "set_mode"
+MSG_SET_TARGET = "set_target"
+MSG_SET_GAZE = "set_gaze"
+MSG_SET_SERVO = "set_servo"
+MSG_SET_PROFILE = "set_profile"
+MSG_SET_GAINS = "set_gains"
+MSG_RESET = "reset"
+MSG_REC_START = "rec_start"
+MSG_REC_STOP = "rec_stop"
+MSG_PLAY = "play"
+MSG_PAUSE = "pause"
+MSG_SEEK = "seek"
+MSG_USER_UTTERANCE = "user_utterance"
+
+# --- server -> client message types ---------------------------------------- #
+MSG_TELEMETRY = "telemetry"
+MSG_STATE = "state"
+MSG_ERROR = "error"
+
+# --- modes & recording states ---------------------------------------------- #
+MODE_MANUAL = "manual"
+MODE_GAZE = "gaze"
+
+REC_IDLE = "idle"
+REC_RECORDING = "recording"
+REC_PLAYING = "playing"
+REC_PAUSED = "paused"
+
+# --- avatar expressions ---------------------------------------------------- #
+# Index -> expression name mapping matching the AI_StackChan2 ``GET /face``
+# behaviour: the integer query arg ``expression`` (0-5) maps as below. NOTE this
+# ordering differs from the m5stack-avatar `enum class Expression` declaration
+# order; we follow the /face behaviour for interoperability.
+EXPRESSION_BY_INDEX = ("neutral", "happy", "sleepy", "doubt", "sad", "angry")
+EXPRESSION_NEUTRAL = 0
+
+# Default actuator gains for the web session (match model.build_mjcf defaults).
+DEFAULT_KP = 3.0
+DEFAULT_KV = 0.05
+
+# Telemetry broadcast rate (Hz).
+TELEMETRY_HZ = 60
+
+# Ordered telemetry field names (used for CSV export column order).
+TELEMETRY_FIELDS = (
+    "t",
+    "pan",
+    "tilt",
+    "pan_vel",
+    "tilt_vel",
+    "pan_torque",
+    "tilt_torque",
+    "gaze_err",
+)
+
+
+def telemetry_frame(
+    *,
+    t: float,
+    pan: float,
+    tilt: float,
+    pan_vel: float,
+    tilt_vel: float,
+    pan_torque: float,
+    tilt_torque: float,
+    stall: float,
+    gaze_err: float | None = None,
+    rec_state: str = REC_IDLE,
+    frame_idx: int = 0,
+    rec_len: int = 0,
+    expression: int = EXPRESSION_NEUTRAL,
+    mouth_open: float = 0.0,
+    speech_text: str = "",
+) -> dict:
+    """Build a server->client telemetry message.
+
+    Angles/velocities are radians and rad/s; torques are N*m; ``stall`` is the
+    current servo's stall torque (N*m) so the frontend can show a torque/limit
+    ratio. ``gaze_err`` is the gaze tracking error in degrees (gaze mode) or None.
+
+    ``expression`` is the avatar expression index (see :data:`EXPRESSION_BY_INDEX`),
+    ``mouth_open`` is the lip-sync mouth aperture (0..1), and ``speech_text`` is
+    the text currently being "spoken" (empty when silent). These drive the
+    M5Avatar-style face rendering and are set via the AI_StackChan2-compatible
+    HTTP layer (``/face``, ``/speech``).
+    """
+    return {
+        "type": MSG_TELEMETRY,
+        "t": t,
+        "pan": pan,
+        "tilt": tilt,
+        "pan_vel": pan_vel,
+        "tilt_vel": tilt_vel,
+        "pan_torque": pan_torque,
+        "tilt_torque": tilt_torque,
+        "stall": stall,
+        "gaze_err": gaze_err,
+        "rec_state": rec_state,
+        "frame_idx": frame_idx,
+        "rec_len": rec_len,
+        "expression": expression,
+        "mouth_open": mouth_open,
+        "speech_text": speech_text,
+    }
+
+
+def state_frame(
+    *, mode: str, servo: str, profile: str, kp: float, kv: float,
+    rec_state: str, rec_len: int,
+) -> dict:
+    """Build a server->client state message (sent on connect and on change)."""
+    return {
+        "type": MSG_STATE,
+        "mode": mode,
+        "servo": servo,
+        "profile": profile,
+        "kp": kp,
+        "kv": kv,
+        "rec_state": rec_state,
+        "rec_len": rec_len,
+    }
+
+
+def model_metadata() -> dict:
+    """Return the JSON-serialisable model description served at /api/model.
+
+    Everything here is derived from :mod:`stackchan_sim.params`, keeping it the
+    single source of truth for the frontend's kinematics.
+    """
+    def link(k: params.LinkKinematics) -> dict:
+        return {
+            "body_pos": list(k.body_pos),
+            "body_quat": list(k.body_quat),  # (w, x, y, z)
+            "joint_axis": list(k.joint_axis),
+            "geom_pos": list(k.geom_pos),
+            "mesh": k.mesh,
+        }
+
+    return {
+        "mesh_scale": params.MESH_SCALE,
+        # Gaze convention verified against the model: head local +z is forward,
+        # azimuth = -pan, elevation = tilt.
+        "gaze_axis_local": [0.0, 0.0, 1.0],
+        "base": {
+            "mesh": params.BASE_MESH,
+            "geom_pos": list(params.BASE_GEOM_POS),
+        },
+        "links": {
+            "pan": link(params.KINEMATICS["pan"]),
+            "tilt": link(params.KINEMATICS["tilt"]),
+        },
+        "limits": {
+            "pan_min": params.LIMITS.pan_min,
+            "pan_max": params.LIMITS.pan_max,
+            "tilt_min": params.LIMITS.tilt_min,
+            "tilt_max": params.LIMITS.tilt_max,
+            "tilt_neutral": params.TILT_NEUTRAL,
+        },
+        "servos": {
+            key: {
+                "name": s.name,
+                "stall_torque_Nm": s.stall_torque_Nm,
+                "no_load_speed_rad_s": s.no_load_speed_rad_s,
+                "mass_kg": s.mass_kg,
+                "note": s.note,
+            }
+            for key, s in params.SERVOS.items()
+        },
+        "default_servo": params.DEFAULT_SERVO,
+        "profiles": {
+            key: {
+                "name": mp.name,
+                "base": mp.base,
+                "pan": mp.pan,
+                "head": mp.head,
+                "total": mp.total,
+                "head_fraction": mp.head_fraction,
+            }
+            for key, mp in params.MASS_PROFILES.items()
+        },
+        "default_profile": params.DEFAULT_PROFILE,
+    }

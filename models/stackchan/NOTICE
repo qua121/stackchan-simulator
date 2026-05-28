@@ -1,0 +1,19 @@
+The model skeleton (link transforms, joint axes) and the STL meshes in this
+directory are derived from rostack-chan, licensed under the Apache License 2.0.
+
+  Original project: https://github.com/Ar-Ray-code/rostack-chan
+  License: Apache License 2.0 (full text in ./LICENSE)
+
+Derived / redistributed files:
+  meshes/feet_SCS0009.stl
+  meshes/bracket_SCS0009_marged.stl
+  meshes/stackchan_shell.stl
+  stackchan.xml
+
+Modifications by this project:
+  - Conversion and positioning for MuJoCo MJCF simulation
+  - Adjustment of link transforms and joint axes
+  - Inertia computed from mesh geometry (inertiafromgeom)
+  - Integration into the Stack-chan MuJoCo simulation model
+
+See the repository root NOTICE and THIRD_PARTY_NOTICES.md for details.

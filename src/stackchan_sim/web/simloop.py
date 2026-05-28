@@ -1,0 +1,339 @@
+"""Real-time simulation loop for the web dashboard.
+
+A :class:`SimLoop` owns one :class:`StackchanRobot` plus its
+:class:`ServoController` and drives them in real time on the asyncio event loop,
+broadcasting telemetry frames at :data:`contract.TELEMETRY_HZ`. It also handles
+recording and timeline playback of telemetry.
+
+All state mutations happen on the event loop (control messages and the loop body
+run in the same loop), so no locking is required.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import math
+from typing import Awaitable, Callable
+
+import numpy as np
+
+from .. import ik, params
+from ..controller import ServoController, set_pd_gains
+from ..robot import StackchanRobot
+from . import contract
+
+Broadcast = Callable[[dict], Awaitable[None]]
+
+
+class SimLoop:
+    """Encapsulates the MuJoCo simulation and its telemetry broadcast."""
+
+    def __init__(
+        self,
+        broadcast: Broadcast,
+        *,
+        profile: str = params.DEFAULT_PROFILE,
+        servo: str = params.DEFAULT_SERVO,
+        kp: float = contract.DEFAULT_KP,
+        kv: float = contract.DEFAULT_KV,
+    ):
+        self._broadcast = broadcast
+        self.profile = profile
+        self.servo = servo
+        self.kp = kp
+        self.kv = kv
+
+        self.mode = contract.MODE_MANUAL
+        # Manual targets (rad) and gaze target (world m).
+        self.manual_pan = 0.0
+        self.manual_tilt = params.TILT_NEUTRAL
+        self.gaze_target = np.array([1.0, 0.0, 0.0], dtype=float)
+
+        # Avatar / speech state, driven by the AI_StackChan2-compatible HTTP
+        # layer (see web/compat.py). ``expression`` indexes
+        # contract.EXPRESSION_BY_INDEX; ``speech_text`` is non-empty while the
+        # current utterance plays (until ``_speech_until`` in sim time).
+        self.expression = contract.EXPRESSION_NEUTRAL
+        self.speech_text = ""
+        self._speech_until = 0.0
+        # Device-compatible settings (mirror AI_StackChan2 NVS-stored values).
+        self.voice = 3
+        self.volume = 180
+        self.speaker = 3
+        self.led = True
+        self.role = ""
+        self.api_keys: dict[str, str] = {}
+
+        # Recording / playback state.
+        self.rec_state = contract.REC_IDLE
+        self._frames: list[tuple[float, ...]] = []
+        self._play_idx = 0
+
+        self._robot, self._controller = self._build(kp, kv)
+        self._t = 0.0
+        self._running = False
+
+    # -- construction ------------------------------------------------------ #
+    def _build(self, kp: float, kv: float) -> tuple[StackchanRobot, ServoController]:
+        robot = StackchanRobot(self.profile, self.servo, kp=kp, kv=kv)
+        robot.reset(self.manual_pan, self.manual_tilt)
+        controller = ServoController(robot)
+        return robot, controller
+
+    # -- main loop --------------------------------------------------------- #
+    async def run(self) -> None:
+        """Step physics in real time and broadcast telemetry until cancelled."""
+        self._running = True
+        period = 1.0 / contract.TELEMETRY_HZ
+        substeps = max(1, round(period / self._robot.dt))
+        try:
+            while self._running:
+                await asyncio.sleep(period)
+                try:
+                    frame = self._tick(substeps)
+                    await self._broadcast(frame)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # keep the loop alive on errors
+                    await self._safe_broadcast(
+                        {"type": contract.MSG_ERROR, "message": str(exc)}
+                    )
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self._running = False
+
+    def stop(self) -> None:
+        self._running = False
+
+    def _tick(self, substeps: int) -> dict:
+        """Advance one telemetry frame and return the message to broadcast."""
+        if self.rec_state == contract.REC_PLAYING:
+            return self._tick_playback()
+
+        gaze_err = self._apply_control()
+        self._robot.step(substeps)
+        self._t += substeps * self._robot.dt
+
+        pan_vel, tilt_vel = self._robot.qvel
+        pan_torque, tilt_torque = self._robot.joint_torque
+        mouth_open = self._mouth_open()
+        frame = contract.telemetry_frame(
+            t=self._t,
+            pan=self._robot.pan,
+            tilt=self._robot.tilt,
+            pan_vel=pan_vel,
+            tilt_vel=tilt_vel,
+            pan_torque=pan_torque,
+            tilt_torque=tilt_torque,
+            stall=self._robot.servo_spec.stall_torque_Nm,
+            gaze_err=gaze_err,
+            rec_state=self.rec_state,
+            frame_idx=len(self._frames),
+            rec_len=len(self._frames),
+            expression=self.expression,
+            mouth_open=mouth_open,
+            speech_text=self.speech_text,
+        )
+        if self.rec_state == contract.REC_RECORDING:
+            self._frames.append(tuple(frame[f] for f in contract.TELEMETRY_FIELDS))
+            frame["frame_idx"] = len(self._frames)
+            frame["rec_len"] = len(self._frames)
+        return frame
+
+    def _apply_control(self) -> float | None:
+        """Run the per-frame controller; return gaze error (deg) or None."""
+        if self.mode == contract.MODE_GAZE:
+            pivot = self._robot.head_pivot()
+            pan, tilt, _clamped = ik.gaze_ik(self.gaze_target, pivot)
+            self._controller.command(pan, tilt)
+            return self._gaze_error(pivot)
+        self._robot.set_target(self.manual_pan, self.manual_tilt)
+        return None
+
+    def _mouth_open(self) -> float:
+        """Lip-sync mouth aperture (0..1); oscillates while speaking, else 0.
+
+        Clears ``speech_text`` once the current utterance has elapsed.
+        """
+        if self._t >= self._speech_until:
+            if self.speech_text:
+                self.speech_text = ""
+            return 0.0
+        return 0.5 + 0.5 * math.sin(2.0 * math.pi * 8.0 * self._t)
+
+    def _gaze_error(self, pivot: np.ndarray) -> float | None:
+        desired = self.gaze_target - pivot
+        norm = np.linalg.norm(desired)
+        if norm < 1e-9:
+            return None
+        desired = desired / norm
+        actual = self._robot.gaze_direction()
+        cos = float(np.clip(np.dot(actual, desired), -1.0, 1.0))
+        return math.degrees(math.acos(cos))
+
+    def _tick_playback(self) -> dict:
+        if not self._frames:
+            self.rec_state = contract.REC_IDLE
+            return self.state_message()
+        idx = min(self._play_idx, len(self._frames) - 1)
+        values = self._frames[idx]
+        row = dict(zip(contract.TELEMETRY_FIELDS, values))
+        frame = contract.telemetry_frame(
+            stall=self._robot.servo_spec.stall_torque_Nm,
+            rec_state=self.rec_state,
+            frame_idx=idx,
+            rec_len=len(self._frames),
+            **row,
+        )
+        self._play_idx = idx + 1
+        if self._play_idx >= len(self._frames):
+            self._play_idx = len(self._frames) - 1
+            self.rec_state = contract.REC_PAUSED
+        return frame
+
+    async def _safe_broadcast(self, msg: dict) -> None:
+        try:
+            await self._broadcast(msg)
+        except Exception:
+            pass
+
+    # -- control message handlers ----------------------------------------- #
+    def set_mode(self, mode: str) -> None:
+        if mode not in (contract.MODE_MANUAL, contract.MODE_GAZE):
+            raise ValueError(f"unknown mode: {mode!r}")
+        self.mode = mode
+        if mode == contract.MODE_GAZE:
+            self._controller.reset_command()
+
+    def set_target(self, pan: float, tilt: float) -> None:
+        self.manual_pan = float(pan)
+        self.manual_tilt = float(tilt)
+
+    def set_gaze(self, x: float, y: float, z: float) -> None:
+        self.gaze_target = np.array([float(x), float(y), float(z)], dtype=float)
+
+    def set_gains(self, kp: float, kv: float) -> None:
+        self.kp = float(kp)
+        self.kv = float(kv)
+        set_pd_gains(self._robot, self.kp, self.kv)
+
+    def set_servo(self, servo: str) -> None:
+        if servo not in params.SERVOS:
+            raise ValueError(f"unknown servo: {servo!r}")
+        self.servo = servo
+        self._rebuild()
+
+    def set_profile(self, profile: str) -> None:
+        if profile not in params.MASS_PROFILES:
+            raise ValueError(f"unknown profile: {profile!r}")
+        self.profile = profile
+        self._rebuild()
+
+    # -- avatar / speech / device settings (HTTP-compat layer) ------------- #
+    def speak(self, text: str, voice: int | None = None) -> float:
+        """Begin a (silent) utterance: show text + lip-sync for a duration.
+
+        Returns the chosen utterance duration in seconds. Audio is not produced;
+        this emulates the interface so external apps behave as with a real device.
+        """
+        self.speech_text = str(text)
+        if voice is not None:
+            try:
+                self.voice = int(voice)
+            except (TypeError, ValueError):
+                pass
+        duration = max(0.6, min(8.0, 0.12 * len(self.speech_text)))
+        self._speech_until = self._t + duration
+        return duration
+
+    def set_expression(self, index: int) -> None:
+        idx = int(index)
+        if not 0 <= idx < len(contract.EXPRESSION_BY_INDEX):
+            raise ValueError(f"expression index out of range: {idx}")
+        self.expression = idx
+
+    def set_setting(
+        self,
+        *,
+        volume: int | None = None,
+        speaker: int | None = None,
+        led: bool | None = None,
+    ) -> None:
+        if volume is not None:
+            self.volume = max(0, min(255, int(volume)))
+        if speaker is not None:
+            self.speaker = max(0, min(60, int(speaker)))
+        if led is not None:
+            self.led = bool(led)
+
+    def set_role(self, role: str) -> None:
+        self.role = str(role)
+
+    def set_api_keys(self, **keys: str) -> None:
+        self.api_keys.update({k: v for k, v in keys.items() if v})
+
+    def _rebuild(self) -> None:
+        """Swap in a fresh robot/controller, preserving targets and gains."""
+        self._robot, self._controller = self._build(self.kp, self.kv)
+        if self.mode == contract.MODE_MANUAL:
+            self._robot.set_target(self.manual_pan, self.manual_tilt)
+
+    def reset(self) -> None:
+        self.manual_pan = 0.0
+        self.manual_tilt = params.TILT_NEUTRAL
+        self._robot.reset(self.manual_pan, self.manual_tilt)
+        self._controller.reset_command()
+        self._t = 0.0
+        self.expression = contract.EXPRESSION_NEUTRAL
+        self.speech_text = ""
+        self._speech_until = 0.0
+
+    # -- recording / playback --------------------------------------------- #
+    def rec_start(self) -> None:
+        self._frames = []
+        self._play_idx = 0
+        self.rec_state = contract.REC_RECORDING
+
+    def rec_stop(self) -> None:
+        self.rec_state = contract.REC_IDLE
+
+    def play(self) -> None:
+        if not self._frames:
+            raise ValueError("no recording to play")
+        if self._play_idx >= len(self._frames):
+            self._play_idx = 0
+        self.rec_state = contract.REC_PLAYING
+
+    def pause(self) -> None:
+        if self.rec_state == contract.REC_PLAYING:
+            self.rec_state = contract.REC_PAUSED
+
+    def seek(self, index: int) -> None:
+        if not self._frames:
+            raise ValueError("no recording to seek")
+        self._play_idx = max(0, min(int(index), len(self._frames) - 1))
+        if self.rec_state == contract.REC_IDLE:
+            self.rec_state = contract.REC_PAUSED
+
+    def recording_csv(self) -> str:
+        buf = io.StringIO()
+        buf.write(",".join(contract.TELEMETRY_FIELDS) + "\n")
+        for row in self._frames:
+            buf.write(
+                ",".join("" if v is None else repr(v) for v in row) + "\n"
+            )
+        return buf.getvalue()
+
+    # -- state ------------------------------------------------------------- #
+    def state_message(self) -> dict:
+        return contract.state_frame(
+            mode=self.mode,
+            servo=self.servo,
+            profile=self.profile,
+            kp=self.kp,
+            kv=self.kv,
+            rec_state=self.rec_state,
+            rec_len=len(self._frames),
+        )

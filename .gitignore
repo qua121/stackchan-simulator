@@ -1,0 +1,31 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info/
+
+# Virtual environments
+.venv/
+
+# Test / tool caches
+.pytest_cache/
+.ruff_cache/
+
+# Playwright MCP default output location (output is routed to artifacts/)
+.playwright-mcp/
+
+# Generated / runtime artifacts: all tool & demo output lands here.
+# Only the directory itself is tracked, never its contents.
+/artifacts/*
+!/artifacts/.gitkeep
+
+# Local (personal) Claude settings — shared settings live in settings.json
+.claude/settings.local.json
+
+# Stray generated images at the repo root (prefer artifacts/; safety net)
+*.png
+
+# Internal-only design document, not distributed with the OSS release
+/reference/stackchan_physics_param_identification_report.md

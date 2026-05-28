@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>スタックチャン ダイナミクスシミュレーター</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.js",
+        "three/addons/": "./vendor/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="app">
+    <!-- ===== ヘッダー ===== -->
+    <header class="header">
+      <div class="header__brand">
+        <h1 class="header__title">スタックチャン ダイナミクスシミュレーター</h1>
+        <span class="header__subtitle">2自由度 パン / チルト デスクトップロボット</span>
+      </div>
+
+      <div class="header__controls">
+        <label class="field">
+          <span class="field__label">機体構成</span>
+          <select id="profile-select" class="select"></select>
+        </label>
+
+        <label class="field">
+          <span class="field__label">サーボ</span>
+          <select id="servo-select" class="select"></select>
+        </label>
+
+        <div class="header__stats">
+          <div class="stat">
+            <span class="stat__label">総質量</span>
+            <span class="stat__value" id="stat-mass">--</span>
+          </div>
+          <div class="stat">
+            <span class="stat__label">頭部質量比率</span>
+            <span class="stat__value" id="stat-headfrac">--</span>
+          </div>
+        </div>
+
+        <div class="conn" id="conn-indicator" data-state="connecting">
+          <span class="conn__dot"></span>
+          <span class="conn__label" id="conn-label">接続中…</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="main">
+      <!-- ===== 制御パネル (左) ===== -->
+      <aside class="panel panel--left">
+        <section class="card">
+          <h2 class="card__title">モード切替</h2>
+          <div class="segmented" id="mode-toggle" role="tablist">
+            <button class="segmented__btn is-active" data-mode="manual" role="tab">手動</button>
+            <button class="segmented__btn" data-mode="gaze" role="tab">注視</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2 class="card__title">視線（顔の瞳）</h2>
+          <div class="segmented" id="gaze-mode-toggle" role="tablist">
+            <button class="segmented__btn is-active" data-gaze="follow" role="tab">追従</button>
+            <button class="segmented__btn" data-gaze="saccade" role="tab">サッケード</button>
+            <button class="segmented__btn" data-gaze="both" role="tab">両立</button>
+          </div>
+          <p class="hint">頭部の向き(pan/tilt)への追従と、本家風のランダムサッケードを切替えます。</p>
+        </section>
+
+        <!-- 手動モード -->
+        <section class="card" id="manual-panel">
+          <h2 class="card__title">手動制御</h2>
+          <div class="slider-row">
+            <div class="slider-row__head">
+              <span class="slider-row__name">パン (Pan)</span>
+              <span class="slider-row__value" id="pan-value">0.0°</span>
+            </div>
+            <input type="range" id="pan-slider" class="slider" min="-150" max="150" step="0.5" value="0" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-row__head">
+              <span class="slider-row__name">チルト (Tilt)</span>
+              <span class="slider-row__value" id="tilt-value">0.0°</span>
+            </div>
+            <input type="range" id="tilt-slider" class="slider" min="5" max="85" step="0.5" value="45" />
+          </div>
+        </section>
+
+        <!-- 注視モード -->
+        <section class="card is-hidden" id="gaze-panel">
+          <h2 class="card__title">注視ターゲット (ワールド座標)</h2>
+          <div class="slider-row">
+            <div class="slider-row__head">
+              <span class="slider-row__name">X</span>
+              <span class="slider-row__value" id="gaze-x-value">0.300 m</span>
+            </div>
+            <input type="range" id="gaze-x" class="slider" min="-0.5" max="0.5" step="0.005" value="0.3" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-row__head">
+              <span class="slider-row__name">Y</span>
+              <span class="slider-row__value" id="gaze-y-value">0.000 m</span>
+            </div>
+            <input type="range" id="gaze-y" class="slider" min="-0.5" max="0.5" step="0.005" value="0.0" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-row__head">
+              <span class="slider-row__name">Z</span>
+              <span class="slider-row__value" id="gaze-z-value">0.100 m</span>
+            </div>
+            <input type="range" id="gaze-z" class="slider" min="-0.2" max="0.5" step="0.005" value="0.1" />
+          </div>
+          <p class="hint">3Dビューをクリックして床面上のターゲットを指定することもできます。</p>
+        </section>
+
+        <!-- 音声対話 -->
+        <section class="card">
+          <h2 class="card__title">音声対話</h2>
+          <label class="toggle-row">
+            <input type="checkbox" id="tts-toggle" />
+            <span>音声を再生（TTS）</span>
+          </label>
+          <button class="btn btn--ghost" id="listen-btn">マイクで話す</button>
+          <p class="hint" id="audio-hint">ブラウザの音声合成・音声認識を使用します（対応ブラウザのみ）。</p>
+        </section>
+
+        <!-- PDゲイン -->
+        <section class="card">
+          <h2 class="card__title">PDゲイン</h2>
+          <div class="slider-row">
+            <div class="slider-row__head">
+              <span class="slider-row__name">Kp (比例)</span>
+              <span class="slider-row__value" id="kp-value">3.00</span>
+            </div>
+            <input type="range" id="kp-slider" class="slider" min="0" max="20" step="0.1" value="3" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-row__head">
+              <span class="slider-row__name">Kv (微分)</span>
+              <span class="slider-row__value" id="kv-value">0.050</span>
+            </div>
+            <input type="range" id="kv-slider" class="slider" min="0" max="1" step="0.005" value="0.05" />
+          </div>
+          <button class="btn btn--ghost" id="reset-btn">リセット</button>
+        </section>
+      </aside>
+
+      <!-- ===== 3Dビュー (中央) ===== -->
+      <section class="viewport">
+        <div class="viewport__canvas" id="canvas-host"></div>
+        <div class="viewport__badge">組み立てビュー（顔は本体モニターに表示）</div>
+        <div class="speech-bubble is-hidden" id="speech-bubble"></div>
+      </section>
+
+      <!-- ===== テレメトリ (右) ===== -->
+      <aside class="panel panel--right">
+        <section class="card">
+          <h2 class="card__title">トルク負荷率</h2>
+          <div class="gauges">
+            <div class="gauge" id="gauge-pan-host">
+              <span class="gauge__caption">パン</span>
+            </div>
+            <div class="gauge" id="gauge-tilt-host">
+              <span class="gauge__caption">チルト</span>
+            </div>
+          </div>
+          <p class="hint">ストール限界 (100%) に近づくと赤く表示されます。</p>
+        </section>
+
+        <section class="card">
+          <h2 class="card__title">数値テレメトリ</h2>
+          <div class="readouts">
+            <div class="readout">
+              <span class="readout__label">関節角 パン</span>
+              <span class="readout__value" id="ro-pan">--</span>
+            </div>
+            <div class="readout">
+              <span class="readout__label">関節角 チルト</span>
+              <span class="readout__value" id="ro-tilt">--</span>
+            </div>
+            <div class="readout">
+              <span class="readout__label">角速度 パン</span>
+              <span class="readout__value" id="ro-panvel">--</span>
+            </div>
+            <div class="readout">
+              <span class="readout__label">角速度 チルト</span>
+              <span class="readout__value" id="ro-tiltvel">--</span>
+            </div>
+            <div class="readout">
+              <span class="readout__label">追従誤差</span>
+              <span class="readout__value" id="ro-gazeerr">--</span>
+            </div>
+            <div class="readout">
+              <span class="readout__label">シミュレーション時間</span>
+              <span class="readout__value" id="ro-time">--</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2 class="card__title">チルトトルク履歴</h2>
+          <div class="graph" id="graph-host"></div>
+        </section>
+      </aside>
+    </main>
+
+    <!-- ===== 記録・再生 (フッター) ===== -->
+    <footer class="footer">
+      <div class="footer__group">
+        <span class="footer__title">記録・再生</span>
+        <span class="recstate" id="rec-state" data-state="idle">待機中</span>
+      </div>
+
+      <div class="footer__group">
+        <button class="btn btn--rec" id="rec-start-btn">記録開始</button>
+        <button class="btn btn--ghost" id="rec-stop-btn">記録停止</button>
+        <button class="btn btn--ghost" id="play-btn">再生</button>
+        <button class="btn btn--ghost" id="pause-btn">一時停止</button>
+      </div>
+
+      <div class="footer__group footer__group--grow">
+        <input type="range" id="timeline" class="slider slider--timeline" min="0" max="0" step="1" value="0" disabled />
+        <span class="footer__frame" id="frame-label">0 / 0</span>
+      </div>
+
+      <div class="footer__group">
+        <a class="btn btn--ghost" id="csv-btn" href="/api/recording.csv" download>CSV書き出し</a>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

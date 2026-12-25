@@ -224,7 +224,7 @@ function setMode(mode, emit = true) {
   for (const btn of dom.modeToggle.querySelectorAll('.segmented__btn')) {
     btn.classList.toggle('is-active', btn.dataset.mode === mode);
   }
-  dom.manualPanel.classList.toggle('is-hidden', mode !== 'manual');
+  dom.manualPanel.classList.toggle('is-hidden', mode === 'gaze');
   dom.gazePanel.classList.toggle('is-hidden', mode !== 'gaze');
   state.scene.setGazeMode(mode === 'gaze');
   if (mode === 'gaze') sendGaze();

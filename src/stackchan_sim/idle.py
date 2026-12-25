@@ -1,0 +1,69 @@
+"""Idle head motion modelled on the AI_StackChan2 firmware.
+
+The device picks a random gaze every 0.5-2.4 s (m5stack-avatar) and its servo task
+follows it: up to 15 deg of pan and 10 deg of tilt around the home pose, eased in
+and out over a time given by a speed of 30 deg/s, with a 50 ms pause between
+moves. These are firmware behaviour constants, not physical parameters.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+
+from . import params
+
+PAN_RANGE_DEG = 15
+TILT_RANGE_DEG = 10
+SPEED_DEG_S = 30.0  # average over a move; the longer axis sets the duration
+PAUSE_S = 0.05
+FIRST_GAZE_S = 1.0
+
+
+def _ease_in_out(x: float) -> float:
+    """Quadratic ease-in/ease-out for ``x`` in 0..1."""
+    return 2.0 * x * x if x <= 0.5 else 1.0 - 2.0 * (1.0 - x) ** 2
+
+
+class IdleMotion:
+    """Generates pan/tilt targets (rad) for the idle head."""
+
+    def __init__(
+        self, t: float, pan: float, tilt: float, rng: random.Random | None = None
+    ):
+        self._rng = rng or random.Random()
+        self._offset = (0, 0)  # whole degrees, truncated as on the device
+        self._next_gaze = t + FIRST_GAZE_S
+        self._start = self._goal = (pan, tilt)
+        self._t0 = t
+        self._duration = 0.0
+
+    def target(self, t: float, home: tuple[float, float]) -> tuple[float, float]:
+        """Target at time ``t`` (s), moving around the ``home`` pose (rad)."""
+        if t >= self._next_gaze:
+            pan_gaze, tilt_gaze = (self._rng.uniform(-1.0, 1.0) for _ in range(2))
+            self._offset = (
+                int(PAN_RANGE_DEG * pan_gaze),
+                int(TILT_RANGE_DEG * tilt_gaze),
+            )
+            self._next_gaze = t + 0.5 + 0.1 * self._rng.randrange(20)
+        if t >= self._t0 + self._duration + PAUSE_S:
+            self._begin_move(t, home)
+        if t >= self._t0 + self._duration:
+            return self._goal
+        progress = _ease_in_out((t - self._t0) / self._duration)
+        pan, tilt = (a + (b - a) * progress for a, b in zip(self._start, self._goal))
+        return pan, tilt
+
+    def _begin_move(self, t: float, home: tuple[float, float]) -> None:
+        limits = params.LIMITS
+        pan = home[0] + math.radians(self._offset[0])
+        tilt = home[1] + math.radians(self._offset[1])
+        self._start = self._goal
+        self._goal = (
+            min(max(pan, limits.pan_min), limits.pan_max),
+            min(max(tilt, limits.tilt_min), limits.tilt_max),
+        )
+        distance = max(abs(b - a) for a, b in zip(self._start, self._goal))
+        self._t0 = t
+        self._duration = math.degrees(distance) / SPEED_DEG_S

@@ -20,6 +20,7 @@ import numpy as np
 
 from .. import ik, params
 from ..controller import ServoController, set_pd_gains
+from ..idle import IdleMotion
 from ..robot import StackchanRobot
 from . import contract
 
@@ -77,6 +78,7 @@ class SimLoop:
 
         self._robot, self._controller = self._build(kp, kv)
         self._t = 0.0
+        self._restart_idle()
         self._running = False
 
     # -- construction ------------------------------------------------------ #
@@ -157,6 +159,10 @@ class SimLoop:
             pivot = self._robot.head_pivot()
             pan, tilt, _clamped = ik.gaze_ik(self.gaze_target, pivot)
             gaze_err = self._gaze_error(pivot)
+        elif self.mode == contract.MODE_IDLE:
+            home = (self.manual_pan, self.manual_tilt)
+            pan, tilt = self._idle.target(self._t, home)
+            gaze_err = None
         else:
             pan, tilt = self.manual_pan, self.manual_tilt
             gaze_err = None
@@ -216,11 +222,17 @@ class SimLoop:
 
     # -- control message handlers ----------------------------------------- #
     def set_mode(self, mode: str) -> None:
-        if mode not in (contract.MODE_MANUAL, contract.MODE_GAZE):
+        if mode not in contract.MODES:
             raise ValueError(f"unknown mode: {mode!r}")
         self.mode = mode
         if mode == contract.MODE_GAZE:
             self._controller.reset_command()
+        elif mode == contract.MODE_IDLE:
+            self._restart_idle()
+
+    def _restart_idle(self) -> None:
+        """Start the idle motion from the current head pose."""
+        self._idle = IdleMotion(self._t, self._robot.pan, self._robot.tilt)
 
     def set_target(self, pan: float, tilt: float) -> None:
         self.manual_pan = float(pan)
@@ -314,6 +326,7 @@ class SimLoop:
         self._robot, self._controller = self._build(self.kp, self.kv)
         if self.mode == contract.MODE_MANUAL:
             self._robot.set_target(self.manual_pan, self.manual_tilt)
+        self._restart_idle()
 
     def reset(self) -> None:
         self.manual_pan = 0.0
@@ -321,6 +334,7 @@ class SimLoop:
         self._robot.reset(self.manual_pan, self.manual_tilt)
         self._controller.reset_command()
         self._t = 0.0
+        self._restart_idle()
         self.expression = contract.EXPRESSION_NEUTRAL
         self.speech_text = ""
         self.speaking = False

@@ -18,7 +18,7 @@ const dom = {
   connLabel: $('conn-label'),
 
   modeToggle: $('mode-toggle'),
-  gazeModeToggle: $('gaze-mode-toggle'),
+  gazeModeToggle: $('gaze-mode-toggle'), gazeModeCard: $('gaze-mode-card'),
   manualPanel: $('manual-panel'),
   gazePanel: $('gaze-panel'),
 
@@ -152,6 +152,7 @@ function onTelemetry(m) {
       panRange: lim ? Math.max(Math.abs(lim.pan_min), Math.abs(lim.pan_max)) : null,
       tiltRange: lim ? { min: lim.tilt_min, max: lim.tilt_max } : null,
       gazeMode: state.gazeMode,
+      avatar: m.avatar,
     });
   }
   updateSpeechBubble(m.speech_text);
@@ -270,6 +271,7 @@ function updateProfileStats(profileKey) {
   dom.tiltSlider.max = (lim.tilt_max * RAD2DEG).toFixed(1);
   dom.speedRow.hidden = !p.m5stack;
   dom.ledCard.hidden = !p.m5stack;
+  dom.gazeModeCard.hidden = p.m5stack; // 製品版の顔は瞳を動かさない
   syncManualLabels();
 }
 

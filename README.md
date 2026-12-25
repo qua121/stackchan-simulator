@@ -72,8 +72,8 @@ uv run pytest
 
 「機体構成」で「M5Stack 製品版」を選ぶと、公式ファームウェアの可動範囲（左右 ±128 度、
 上下 3〜87 度）と首の動き方を使います。手動制御に、公式と同じ 0〜1000 の速度指定が
-加わります。形状と部品ごとの重さの配分は、製品版のものではなく rostack-chan に
-基づく推定です。
+加わります。顔も公式の既定の顔（位置、大きさ、表情、瞬き、呼吸、口の動き）になります。
+形状と部品ごとの重さの配分は、製品版のものではなく rostack-chan に基づく推定です。
 
 ### M5Stack 製品版の MCP ツール
 
@@ -189,6 +189,7 @@ $env:STACKCHAN_LLM_MODEL    = "gpt-4o-mini"
 | `src/stackchan_sim/ik.py` | 2 自由度 注視 逆運動学（解析解） |
 | `src/stackchan_sim/idle.py` | 待機中の首の動き（AI_StackChan2 の動作を参考） |
 | `src/stackchan_sim/web/m5stack_mcp.py` | M5Stack 製品版の MCP ツール（HTTP で提供） |
+| `src/stackchan_sim/m5stack_avatar.py` | M5Stack 製品版の顔の状態（表情、瞬き、口の動き） |
 | `src/stackchan_sim/m5stack_motion.py` | M5Stack 製品版の首の動き（公式ファームウェアの動作を参考） |
 | `src/stackchan_sim/sim.py` | ヘッドレス実行＋インタラクティブビューア補助 |
 | `src/stackchan_sim/web/server.py` | Web ダッシュボード用 FastAPI バックエンド＋WebSocket |

@@ -70,16 +70,16 @@ class SimLoop:
         self._frames: list[tuple[float, ...]] = []
         self._play_idx = 0
 
-        self._robot, self._controller = self._build(kp, kv)
+        self._robot, self._controller = self._build()
         self._t = 0.0
         self._running = False
 
     # -- construction ------------------------------------------------------ #
-    def _build(self, kp: float, kv: float) -> tuple[StackchanRobot, ServoController]:
-        robot = StackchanRobot(self.profile, self.servo, kp=kp, kv=kv)
+    def _build(self) -> tuple[StackchanRobot, ServoController]:
+        """Build a robot/controller for the current config, at the manual pose."""
+        robot = StackchanRobot(self.profile, self.servo, kp=self.kp, kv=self.kv)
         robot.reset(self.manual_pan, self.manual_tilt)
-        controller = ServoController(robot)
-        return robot, controller
+        return robot, ServoController(robot)
 
     # -- main loop --------------------------------------------------------- #
     async def run(self) -> None:
@@ -158,8 +158,7 @@ class SimLoop:
         Clears ``speech_text`` once the current utterance has elapsed.
         """
         if self._t >= self._speech_until:
-            if self.speech_text:
-                self.speech_text = ""
+            self.speech_text = ""
             return 0.0
         return 0.5 + 0.5 * math.sin(2.0 * math.pi * 8.0 * self._t)
 
@@ -276,9 +275,7 @@ class SimLoop:
 
     def _rebuild(self) -> None:
         """Swap in a fresh robot/controller, preserving targets and gains."""
-        self._robot, self._controller = self._build(self.kp, self.kv)
-        if self.mode == contract.MODE_MANUAL:
-            self._robot.set_target(self.manual_pan, self.manual_tilt)
+        self._robot, self._controller = self._build()
 
     def reset(self) -> None:
         self.manual_pan = 0.0

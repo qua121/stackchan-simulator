@@ -21,9 +21,10 @@ import numpy as np
 from .. import ik, params
 from ..controller import ServoController, set_pd_gains
 from ..idle import IdleMotion
-from ..m5stack_motion import HeadMotion, to_device
+from ..m5stack_motion import HeadMotion, from_device, to_device
 from ..robot import StackchanRobot
 from . import contract
+from .reminders import Reminders
 
 Broadcast = Callable[[dict], Awaitable[None]]
 
@@ -65,6 +66,9 @@ class SimLoop:
         self.volume = 180
         self.speaker = 3
         self.led = True
+        # Official M5Stack product: body LEDs and reminders.
+        self.leds = [(0, 0, 0)] * contract.LED_COUNT
+        self.reminders = Reminders()
         self.role = ""
         # Conversation so far, and the messages of the latest request (reported
         # by /role_get). See web/conversation.py.
@@ -122,6 +126,7 @@ class SimLoop:
 
         gaze_err = self._advance(substeps)
         self._t += substeps * self._robot.dt
+        self.reminders.update(self._t)
 
         pan_vel, tilt_vel = self._robot.qvel
         pan_torque, tilt_torque = self._robot.joint_torque
@@ -143,6 +148,8 @@ class SimLoop:
             mouth_open=mouth_open,
             speech_text=self.speech_text,
             speaking=self.speaking,
+            leds=self.leds,
+            reminder=self.reminders.notices[-1] if self.reminders.notices else None,
         )
         if self.rec_state == contract.REC_RECORDING:
             self._frames.append(tuple(frame[f] for f in contract.TELEMETRY_FIELDS))
@@ -225,6 +232,10 @@ class SimLoop:
         except Exception:
             pass
 
+    async def broadcast_state(self) -> None:
+        """Tell the dashboards about a change made outside their WebSocket."""
+        await self._safe_broadcast(self.state_message())
+
     # -- control message handlers ----------------------------------------- #
     def set_mode(self, mode: str) -> None:
         if mode not in contract.MODES:
@@ -246,19 +257,50 @@ class SimLoop:
         profile = params.MASS_PROFILES[self.profile]
         self._motion = HeadMotion(*pose, limits) if profile.m5stack_motion else None
 
-    def set_target(self, pan: float, tilt: float, speed: int | None = None) -> None:
+    def set_target(
+        self, pan: float | None, tilt: float | None, speed: int | None = None
+    ) -> None:
         """Set the manual target (rad), clamped to the joint limits.
 
+        An axis given as None keeps its current movement.
         ``speed`` (0-1000) only applies to the M5Stack product configuration.
         """
         limits = self._robot.limits
-        self.manual_pan = min(max(float(pan), limits.pan_min), limits.pan_max)
-        self.manual_tilt = min(max(float(tilt), limits.tilt_min), limits.tilt_max)
+        if pan is not None:
+            self.manual_pan = min(max(float(pan), limits.pan_min), limits.pan_max)
+        if tilt is not None:
+            self.manual_tilt = min(max(float(tilt), limits.tilt_min), limits.tilt_max)
         if self._motion is not None:
             yaw, pitch = to_device(self.manual_pan, self.manual_tilt)
             now_yaw, now_pitch = to_device(self._robot.pan, self._robot.tilt)
-            self._motion.yaw.move(yaw, now_yaw, speed)
-            self._motion.pitch.move(pitch, now_pitch, speed)
+            if pan is not None:
+                self._motion.yaw.move(yaw, now_yaw, speed)
+            if tilt is not None:
+                self._motion.pitch.move(pitch, now_pitch, speed)
+
+    # -- official M5Stack product ------------------------------------------ #
+    def head_pose(self) -> tuple[float, float]:
+        """Measured (pan, tilt) in rad."""
+        return self._robot.pan, self._robot.tilt
+
+    def move_head(self, yaw: int | None, pitch: int | None, speed: int) -> None:
+        """Move in the product's units: 0.1 deg, +yaw left; None = leave alone.
+
+        Switches to manual mode, so that no other motion overrides the move.
+        """
+        if self.mode != contract.MODE_MANUAL:
+            self.manual_pan, self.manual_tilt = self.head_pose()
+            self.set_mode(contract.MODE_MANUAL)
+        pan, tilt = from_device(yaw or 0, pitch or 0)
+        self.set_target(
+            None if yaw is None else pan, None if pitch is None else tilt, speed
+        )
+
+    def set_leds(self, red: int, green: int, blue: int) -> None:
+        self.leds = [(red, green, blue)] * contract.LED_COUNT
+
+    def create_reminder(self, seconds: int, message: str, repeat: bool) -> int:
+        return self.reminders.create(self._t, seconds, message, repeat)
 
     def set_gaze(self, x: float, y: float, z: float) -> None:
         self.gaze_target = np.array([float(x), float(y), float(z)], dtype=float)
@@ -364,6 +406,8 @@ class SimLoop:
         self.speech_text = ""
         self.speaking = False
         self._speech_until = 0.0
+        self.leds = [(0, 0, 0)] * contract.LED_COUNT
+        self.reminders = Reminders()
 
     # -- recording / playback --------------------------------------------- #
     def rec_start(self) -> None:

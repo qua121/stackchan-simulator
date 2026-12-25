@@ -214,6 +214,36 @@ body {
   cursor: pointer;
 }
 
+.notice {
+  position: absolute;
+  top: var(--sp-6); left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  gap: var(--sp-3);
+  min-width: 240px;
+  max-width: 70%;
+  background: var(--c-surface);
+  border: 1px solid var(--c-warn);
+  border-radius: var(--r-md);
+  padding: var(--sp-4);
+  box-shadow: var(--shadow);
+  word-break: break-word;
+}
+.notice[hidden] { display: none; }
+.notice__title { font-size: var(--fs-sm); color: var(--c-warn); }
+
+.leds {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: var(--sp-2);
+}
+.leds__led {
+  height: 16px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  transition: background-color 0.3s; /* 実機の色の切り替わりと同じ長さ */
+}
+
 /* =========================================================================
    カード / コンポーネント
    ========================================================================= */

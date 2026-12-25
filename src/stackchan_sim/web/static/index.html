@@ -164,6 +164,11 @@
         <div class="viewport__canvas" id="canvas-host"></div>
         <div class="viewport__badge">組み立てビュー（顔は本体モニターに表示）</div>
         <div class="speech-bubble is-hidden" id="speech-bubble"></div>
+        <div class="notice" id="reminder" role="alert" hidden>
+          <span class="notice__title">リマインダー</span>
+          <span id="reminder-text"></span>
+          <button class="btn" id="reminder-ok-btn">OK</button>
+        </div>
       </section>
 
       <!-- ===== テレメトリ (右) ===== -->
@@ -209,6 +214,12 @@
               <span class="readout__value" id="ro-time">--</span>
             </div>
           </div>
+        </section>
+
+        <section class="card" id="led-card" hidden>
+          <h2 class="card__title">本体の LED</h2>
+          <div class="leds" id="leds"></div>
+          <p class="hint">上の段が本体の左側、下の段が右側の6個です。</p>
         </section>
 
         <section class="card">

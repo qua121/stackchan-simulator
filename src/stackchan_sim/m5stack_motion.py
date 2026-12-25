@@ -114,6 +114,14 @@ def from_device(yaw: float, pitch: float) -> tuple[float, float]:
     return -math.radians(yaw / 10), math.radians(pitch / 10)
 
 
+def read_head(pan: float, tilt: float) -> tuple[int, int]:
+    """(yaw, pitch) in 0.1 deg as read back from the servos (5/16 deg steps)."""
+    yaw, pitch = to_device(pan, tilt)
+    return tuple(
+        int(round(angle * _STEPS_PER_UNIT) / _STEPS_PER_UNIT) for angle in (yaw, pitch)
+    )
+
+
 class HeadMotion:
     """Yaw/pitch motion generator producing simulator pan/tilt targets."""
 

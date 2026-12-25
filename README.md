@@ -75,6 +75,37 @@ uv run pytest
 加わります。形状と部品ごとの重さの配分は、製品版のものではなく rostack-chan に
 基づく推定です。
 
+### M5Stack 製品版の MCP ツール
+
+製品版の本体が持つ MCP ツールのうち、ロボット操作用の6つを
+`http://127.0.0.1:8000/mcp` で使えます。名前、説明文、引数、応答は公式ファームウェアと
+同じです。
+
+```sh
+uv run python scripts/run_web_dashboard.py --profile m5stack
+claude mcp add --transport http stackchan http://127.0.0.1:8000/mcp   # Claude Code から使う例
+```
+
+| ツール | 役割 |
+|---|---|
+| `self.robot.get_head_angles` | 首の角度を読む（1度単位、左がプラス） |
+| `self.robot.set_head_angles` | 首を動かす（`yaw`、`pitch`、`speed`。省いた軸は動かさない） |
+| `self.robot.set_led_color` | 本体の LED 12個を同じ色にする（`red`、`green`、`blue`、各 0〜168） |
+| `self.robot.create_reminder` | リマインダーを作り、番号を返す |
+| `self.robot.get_reminders` | 動作中のリマインダーを一覧にする |
+| `self.robot.stop_reminder` | 番号を指定してリマインダーを止める |
+
+実機と違う点:
+
+- 実機のツールは会話サービス xiaozhi との接続を通して使われます。HTTP で直接つなぐ
+  方法はシミュレータ独自のものです（MCP の Streamable HTTP）。
+- 音量やカメラなど、xiaozhi に共通のツールはありません。
+- 首を動かすと手動モードに切り替わり、待機中の動きは止まります。
+- リマインダーは画面に表示するだけで、通知音は鳴りません。
+
+`set_head_angles` の説明文には左がマイナスとありますが、公式の Arduino 用ライブラリの
+例では左がプラスです。シミュレータは左をプラスとして動かします。実機では未確認です。
+
 ## 実機互換モード（AI_StackChan2 HTTP API）
 
 `run_device_emulator.py` は、外部アプリが実機の「AIスタックチャン」と誤認して
@@ -157,6 +188,7 @@ $env:STACKCHAN_LLM_MODEL    = "gpt-4o-mini"
 | `src/stackchan_sim/controller.py` | サーボモデル（速度レート制限＋トルククランプ）、PD ゲイン |
 | `src/stackchan_sim/ik.py` | 2 自由度 注視 逆運動学（解析解） |
 | `src/stackchan_sim/idle.py` | 待機中の首の動き（AI_StackChan2 の動作を参考） |
+| `src/stackchan_sim/web/m5stack_mcp.py` | M5Stack 製品版の MCP ツール（HTTP で提供） |
 | `src/stackchan_sim/m5stack_motion.py` | M5Stack 製品版の首の動き（公式ファームウェアの動作を参考） |
 | `src/stackchan_sim/sim.py` | ヘッドレス実行＋インタラクティブビューア補助 |
 | `src/stackchan_sim/web/server.py` | Web ダッシュボード用 FastAPI バックエンド＋WebSocket |

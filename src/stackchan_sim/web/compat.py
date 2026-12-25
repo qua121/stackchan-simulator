@@ -14,12 +14,19 @@ Routes and the device behaviour they emulate:
     GET  /face        -> 200 text/plain  "OK"   arg: expression (0-5)
     GET  /chat        -> 200 text/html   ChatGPT reply  args: text, voice
     GET  /apikey      -> 200 text/html   API-key form
-    POST /apikey_set  -> stores keys
+    POST /apikey_set  -> 200 text/plain  "OK"   args: openai, voicevox, sttapikey
     GET  /role        -> 200 text/html   role form
-    POST /role_set    -> stores role
-    GET  /role_get    -> 200 text/html   current role (JSON in <pre>)
+    POST /role_set    -> 200 text/html   raw body = role; chat JSON in <pre>
+    GET  /role_get    -> 200 text/html   chat JSON in <pre>
     GET  /setting     -> 200 text/plain  "OK"   args: volume, speaker, led
-    (404)             -> plain-text not-found
+    (404)             -> 404 text/html   request echo
+
+Routes listed as GET accept any method on the device; the two POST routes answer
+404 to anything else. Arguments may come from the query string, a urlencoded body
+or a multipart body. Any other body arrives as the argument ``plain``, which is
+what ``/role_set`` reads: a urlencoded ``/role_set`` therefore *clears* the role,
+exactly as on the device. Content types carry no charset, and bodies are not
+HTML-escaped, also as on the device.
 
 `/face` index mapping (0=neutral,1=happy,2=sleepy,3=doubt,4=sad,5=angry) matches
 the AI_StackChan2 `/face` behaviour and lives in
@@ -36,31 +43,91 @@ from __future__ import annotations
 
 import html
 import json
-from urllib.parse import parse_qs
+import re
+from email.parser import BytesParser
+from email.policy import HTTP
+from urllib.parse import parse_qsl
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import Response
 
 from . import contract, llm
 from .llm import ChatBackend
 from .simloop import SimLoop
 
 
-def _int_or(value: str | None, default: int) -> int:
-    try:
-        return int(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return default
+# Methods accepted by routes the firmware registers without naming a method.
+_ANY_METHOD = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+_BODY_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+
+# Volume the device falls back to when /setting is called without ``volume``.
+_DEFAULT_VOLUME = 180
+_MAX_VOLUME = 255
+_MAX_SPEAKER = 60
+
+# Model name the device reports in its chat JSON (/role_set, /role_get).
+_DEVICE_CHAT_MODEL = "gpt-4o-mini"
+
+_HEAD = '<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"/></head>'
 
 
-async def _form(request: Request) -> dict[str, str]:
-    """Parse an application/x-www-form-urlencoded POST body.
+def _text(body: str, status_code: int = 200) -> Response:
+    return Response(body, status_code, headers={"content-type": "text/plain"})
 
-    Done manually (last value wins) to avoid a python-multipart dependency for
-    these simple device-compatible forms.
-    """
-    body = (await request.body()).decode("utf-8")
-    return {k: v[-1] for k, v in parse_qs(body, keep_blank_values=True).items()}
+
+def _html(body: str, status_code: int = 200) -> Response:
+    return Response(body, status_code, headers={"content-type": "text/html"})
+
+
+def _to_int(value: str) -> int:
+    """Parse like the device: leading integer, 0 when there is none."""
+    match = re.match(r"\s*([+-]?[0-9]+)", value)
+    return int(match.group(1)) if match else 0
+
+
+def _to_capped(value: str, maximum: int) -> int:
+    """Parse as the device's unsigned size: negatives wrap, so they hit the cap."""
+    number = _to_int(value)
+    return maximum if number < 0 else min(number, maximum)
+
+
+async def _args(request: Request) -> list[tuple[str, str]]:
+    """Collect request arguments in the order the device's web server does."""
+    args = list(request.query_params.multi_items())
+    if request.method not in _BODY_METHODS:
+        return args
+    body = await request.body()
+    if not body:
+        return args
+    content_type = request.headers.get("content-type", "")
+    kind = content_type.lower()
+    if kind.startswith("application/x-www-form-urlencoded"):
+        args += parse_qsl(body.decode("utf-8", "replace"), keep_blank_values=True)
+    elif kind.startswith("multipart/"):
+        # Parsed with the stdlib to avoid a python-multipart dependency.
+        header = f"Content-Type: {content_type}\r\n\r\n".encode("latin-1", "replace")
+        for part in BytesParser(policy=HTTP).parsebytes(header + body).iter_parts():
+            name = part.get_param("name", header="content-disposition")
+            if name and part.get_filename() is None:
+                value = part.get_payload(decode=True) or b""
+                args.append((str(name), value.decode("utf-8", "replace")))
+    else:
+        args.append(("plain", body.decode("utf-8", "replace")))
+    return args
+
+
+def _arg(args: list[tuple[str, str]], name: str) -> str:
+    """First value of ``name``, or an empty string (as on the device)."""
+    return next((value for key, value in args if key == name), "")
+
+
+def _chat_json(role: str) -> str:
+    """The device's chat request document for ``role``, pretty-printed."""
+    messages = [{"role": "user", "content": ""}]
+    if role:
+        messages.append({"role": "system", "content": role})
+    doc = {"model": _DEVICE_CHAT_MODEL, "messages": messages}
+    return json.dumps(doc, ensure_ascii=False, indent=2).replace("\n", "\r\n")
 
 
 def create_compat_app(
@@ -79,9 +146,9 @@ def create_compat_app(
     if chat_backend is None:
         chat_backend = llm.from_env()
 
-    @app.get("/", response_class=HTMLResponse)
-    async def root() -> str:
-        return (
+    @app.api_route("/", methods=_ANY_METHOD)
+    async def root() -> Response:
+        return _html(
             '<html><head><meta charset="UTF-8"/></head><body><pre>'
             "hello from stackchan simulator!\n"
             "AI_StackChan2-compatible endpoints: "
@@ -89,27 +156,27 @@ def create_compat_app(
             "</pre></body></html>"
         )
 
-    @app.get("/inline", response_class=PlainTextResponse)
-    async def inline() -> str:
-        return "this works as well"
+    @app.api_route("/inline", methods=_ANY_METHOD)
+    async def inline() -> Response:
+        return _text("this works as well")
 
-    @app.get("/speech", response_class=PlainTextResponse)
-    async def speech(request: Request) -> str:
-        qp = request.query_params
-        sim.speak(qp.get("say", ""), qp.get("voice"))
-        return "OK"
+    @app.api_route("/speech", methods=_ANY_METHOD)
+    async def speech(request: Request) -> Response:
+        args = await _args(request)
+        sim.speak(_arg(args, "say"), _arg(args, "voice") or None)
+        return _text("OK")
 
-    @app.get("/face", response_class=PlainTextResponse)
-    async def face(request: Request) -> str:
-        idx = _int_or(request.query_params.get("expression"), contract.EXPRESSION_NEUTRAL)
-        idx = max(0, min(len(contract.EXPRESSION_BY_INDEX) - 1, idx))
-        sim.set_expression(idx)
-        return "OK"
+    @app.api_route("/face", methods=_ANY_METHOD)
+    async def face(request: Request) -> Response:
+        idx = _to_int(_arg(await _args(request), "expression"))
+        if 0 <= idx < len(contract.EXPRESSION_BY_INDEX):
+            sim.set_expression(idx)
+        return _text("OK")
 
-    @app.get("/chat", response_class=HTMLResponse)
-    async def chat(request: Request) -> str:
-        qp = request.query_params
-        text = qp.get("text", "")
+    @app.api_route("/chat", methods=_ANY_METHOD)
+    async def chat(request: Request) -> Response:
+        args = await _args(request)
+        text = _arg(args, "text")
         reply: str | None = None
         if chat_backend is not None:
             try:
@@ -118,68 +185,78 @@ def create_compat_app(
                 reply = None  # never 500: fall back to echo on any LLM failure
         if not reply:
             reply = text  # echo stub when no LLM is configured/available
-        sim.speak(reply, qp.get("voice"))
-        return f"<html><body><pre>{html.escape(reply)}</pre></body></html>"
+        sim.speak(reply, _arg(args, "voice") or None)
+        return _html(f"{_HEAD}<body>{reply}</body>")
 
-    @app.get("/setting", response_class=PlainTextResponse)
-    async def setting(request: Request) -> str:
-        qp = request.query_params
-        led = None
-        if "led" in qp:
-            led = qp.get("led", "").lower() == "on"
+    @app.api_route("/setting", methods=_ANY_METHOD)
+    async def setting(request: Request) -> Response:
+        args = await _args(request)
+        volume, speaker, led = (_arg(args, k) for k in ("volume", "speaker", "led"))
         sim.set_setting(
-            volume=_int_or(qp.get("volume"), sim.volume) if "volume" in qp else None,
-            speaker=_int_or(qp.get("speaker"), sim.speaker) if "speaker" in qp else None,
-            led=led,
+            volume=_to_capped(volume, _MAX_VOLUME) if volume else _DEFAULT_VOLUME,
+            speaker=_to_capped(speaker, _MAX_SPEAKER) if speaker else None,
+            led=(led == "on") if led else None,
         )
-        return "OK"
+        return _text("OK")
 
-    @app.get("/role", response_class=HTMLResponse)
-    async def role_form() -> str:
-        return (
-            '<html><head><meta charset="UTF-8"/></head><body>'
-            '<form method="POST" action="/role_set">'
-            f'<textarea name="role" rows="10" cols="60">{html.escape(sim.role)}</textarea>'
-            '<br/><input type="submit" value="Set"/></form></body></html>'
+    @app.api_route("/role", methods=_ANY_METHOD)
+    async def role_form() -> Response:
+        # Sent as text/plain by script: /role_set only reads a raw body.
+        return _html(
+            f"{_HEAD}<body>"
+            f'<textarea id="role" rows="10" cols="60">{html.escape(sim.role)}</textarea>'
+            '<br/><button id="send">設定</button><div id="result"></div><script>'
+            'document.getElementById("send").onclick = async () => {'
+            'const r = await fetch("/role_set", {method: "POST",'
+            'headers: {"Content-Type": "text/plain;charset=UTF-8"},'
+            'body: document.getElementById("role").value.trim()});'
+            'document.getElementById("result").textContent ='
+            ' r.ok ? "設定しました" : "設定に失敗しました";};'
+            "</script></body></html>"
         )
 
-    @app.post("/role_set", response_class=HTMLResponse)
-    async def role_set(request: Request) -> str:
-        form = await _form(request)
-        sim.set_role(form.get("role", ""))
-        return '<html><body><pre>OK</pre></body></html>'
+    @app.post("/role_set")
+    async def role_set(request: Request) -> Response:
+        sim.set_role(_arg(await _args(request), "plain"))
+        return _html(f"<html><body><pre>{_chat_json(sim.role)}</pre></body></html>")
 
-    @app.get("/role_get", response_class=HTMLResponse)
-    async def role_get() -> str:
-        body = json.dumps({"role": sim.role}, ensure_ascii=False, indent=2)
-        return f"<html><body><pre>{html.escape(body)}</pre></body></html>"
+    @app.api_route("/role_get", methods=_ANY_METHOD)
+    async def role_get() -> Response:
+        return _html(
+            f"{_HEAD}<html><body><pre>{_chat_json(sim.role)}</pre></body></html>"
+        )
 
-    @app.get("/apikey", response_class=HTMLResponse)
-    async def apikey_form() -> str:
-        return (
-            '<html><head><meta charset="UTF-8"/></head><body>'
+    @app.api_route("/apikey", methods=_ANY_METHOD)
+    async def apikey_form() -> Response:
+        return _html(
+            f"{_HEAD}<body>"
             '<form method="POST" action="/apikey_set">'
             'OpenAI: <input name="openai"/><br/>'
-            'VoiceVox: <input name="voicevox"/><br/>'
-            'STT: <input name="stt"/><br/>'
-            '<input type="submit" value="Set"/></form></body></html>'
+            'VOICEVOX: <input name="voicevox"/><br/>'
+            'Speech to Text: <input name="sttapikey"/><br/>'
+            '<input type="submit" value="設定"/></form></body></html>'
         )
 
-    @app.post("/apikey_set", response_class=HTMLResponse)
-    async def apikey_set(request: Request) -> str:
-        form = await _form(request)
+    @app.post("/apikey_set")
+    async def apikey_set(request: Request) -> Response:
+        args = await _args(request)
         sim.set_api_keys(
-            openai=form.get("openai", ""),
-            voicevox=form.get("voicevox", ""),
-            stt=form.get("stt", ""),
+            **{name: _arg(args, name) for name in ("openai", "voicevox", "sttapikey")}
         )
-        return '<html><body><pre>OK</pre></body></html>'
+        return _text("OK")
 
     @app.exception_handler(404)
-    async def not_found(request: Request, _exc) -> PlainTextResponse:
-        return PlainTextResponse(
-            f"File Not Found\n\nURI: {request.url.path}\nMethod: {request.method}\n",
-            status_code=404,
-        )
+    @app.exception_handler(405)  # the device has no 405: unmatched means not found
+    async def not_found(request: Request, _exc: Exception) -> Response:
+        args = await _args(request)
+        lines = [
+            "File Not Found\n",
+            f"URI: {request.url.path}",
+            f"Method: {'GET' if request.method == 'GET' else 'POST'}",
+            f"Arguments: {len(args)}",
+            *(f" {key}: {value}" for key, value in args),
+        ]
+        body = html.escape("\n".join(lines) + "\n", quote=False)
+        return _html(f"{_HEAD}<body>{body}</body>", 404)
 
     return app

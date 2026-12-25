@@ -63,8 +63,7 @@ const state = {
   gaugeTilt: null,
   graph: null,
   stall: 0.225,
-  // state メッセージ適用中はUI->WS送信を抑止 (フィードバックループ防止)
-  applyingState: false,
+  timelineDragging: false,
   reconnectDelay: 500,
 };
 
@@ -123,7 +122,7 @@ function handleMessage(msg) {
 }
 
 function onTelemetry(m) {
-  if (typeof m.stall === 'number' && m.stall > 0) {
+  if (m.stall > 0) {
     state.stall = m.stall;
     state.graph.setStall(m.stall);
   }
@@ -135,59 +134,59 @@ function onTelemetry(m) {
   state.gaugeTilt.set(Math.abs(m.tilt_torque) / state.stall);
   state.graph.push(m.tilt_torque);
 
-  // 顔 (表情 / 口パク / 視線) — 3Dヘッドのスクリーン面に反映
-  if (state.face) {
-    const lim = state.model ? state.model.limits : null;
-    state.face.update({
-      expression: m.expression,
-      mouthOpen: m.mouth_open,
-      pan: m.pan,
-      tilt: m.tilt,
-      panRange: lim ? Math.max(Math.abs(lim.pan_min), Math.abs(lim.pan_max)) : null,
-      tiltRange: lim ? { min: lim.tilt_min, max: lim.tilt_max } : null,
-      gazeMode: state.gazeMode,
-    });
-  }
+  updateFace(m);
   updateSpeechBubble(m.speech_text);
-  if (state.audio) state.audio.syncSpeech(m.speech_text);
-
-  // 数値表示
-  dom.roPan.textContent = `${(m.pan * RAD2DEG).toFixed(1)}°`;
-  dom.roTilt.textContent = `${(m.tilt * RAD2DEG).toFixed(1)}°`;
-  dom.roPanVel.textContent = `${(m.pan_vel * RAD2DEG).toFixed(1)}°/s`;
-  dom.roTiltVel.textContent = `${(m.tilt_vel * RAD2DEG).toFixed(1)}°/s`;
-  dom.roGazeErr.textContent = (m.gaze_err == null) ? '—' : `${m.gaze_err.toFixed(2)}°`;
-  dom.roTime.textContent = `${m.t.toFixed(2)} s`;
-
-  // 記録・再生状態
+  state.audio.syncSpeech(m.speech_text);
+  updateReadouts(m);
   updateRecState(m.rec_state, m.frame_idx, m.rec_len);
 }
 
+// 顔 (表情 / 口パク / 視線) — 3Dヘッドのスクリーン面に反映
+function updateFace(m) {
+  const lim = state.model.limits;
+  state.face.update({
+    expression: m.expression,
+    mouthOpen: m.mouth_open,
+    pan: m.pan,
+    tilt: m.tilt,
+    panRange: Math.max(Math.abs(lim.pan_min), Math.abs(lim.pan_max)),
+    tiltRange: { min: lim.tilt_min, max: lim.tilt_max },
+    gazeMode: state.gazeMode,
+  });
+}
+
+// 数値表示
+function updateReadouts(m) {
+  const deg = (rad) => `${(rad * RAD2DEG).toFixed(1)}°`;
+  dom.roPan.textContent = deg(m.pan);
+  dom.roTilt.textContent = deg(m.tilt);
+  dom.roPanVel.textContent = `${deg(m.pan_vel)}/s`;
+  dom.roTiltVel.textContent = `${deg(m.tilt_vel)}/s`;
+  dom.roGazeErr.textContent = (m.gaze_err == null) ? '—' : `${m.gaze_err.toFixed(2)}°`;
+  dom.roTime.textContent = `${m.t.toFixed(2)} s`;
+}
+
+// サーバの状態をUIへ反映する。value の代入では input/change は発火しないので、
+// setMode に emit=false を渡せばサーバへ送り返すことはない。
 function onState(m) {
-  state.applyingState = true;
-  try {
-    if (m.mode) setMode(m.mode, false);
-    if (m.servo && dom.servoSelect.value !== m.servo) dom.servoSelect.value = m.servo;
-    if (m.profile && dom.profileSelect.value !== m.profile) {
-      dom.profileSelect.value = m.profile;
-      updateProfileStats(m.profile);
-    }
-    if (typeof m.kp === 'number') {
-      dom.kpSlider.value = m.kp;
-      dom.kpValue.textContent = m.kp.toFixed(2);
-    }
-    if (typeof m.kv === 'number') {
-      dom.kvSlider.value = m.kv;
-      dom.kvValue.textContent = m.kv.toFixed(3);
-    }
-    if (m.rec_state) updateRecState(m.rec_state, null, m.rec_len);
-  } finally {
-    state.applyingState = false;
+  if (m.mode) setMode(m.mode, false);
+  if (m.servo) dom.servoSelect.value = m.servo;
+  if (m.profile && dom.profileSelect.value !== m.profile) {
+    dom.profileSelect.value = m.profile;
+    updateProfileStats(m.profile);
   }
+  if (typeof m.kp === 'number') {
+    dom.kpSlider.value = m.kp;
+    dom.kpValue.textContent = m.kp.toFixed(2);
+  }
+  if (typeof m.kv === 'number') {
+    dom.kvSlider.value = m.kv;
+    dom.kvValue.textContent = m.kv.toFixed(3);
+  }
+  if (m.rec_state) updateRecState(m.rec_state, null, m.rec_len);
 }
 
 function updateSpeechBubble(text) {
-  if (!dom.speechBubble) return;
   if (text) {
     dom.speechBubble.textContent = text;
     dom.speechBubble.classList.remove('is-hidden');
@@ -210,25 +209,32 @@ function updateRecState(recState, frameIdx, recLen) {
   }
   if (typeof frameIdx === 'number') {
     // 再生/一時停止中はスライダが現在フレームを反映 (ユーザ操作中は除く)
-    if (!state._timelineDragging) dom.timeline.value = String(frameIdx);
-    const len = Number(dom.timeline.max) + 1;
-    dom.frameLabel.textContent = `${frameIdx} / ${Math.max(0, len - 1)}`;
+    if (!state.timelineDragging) dom.timeline.value = String(frameIdx);
+    dom.frameLabel.textContent = `${frameIdx} / ${dom.timeline.max}`;
   }
 }
 
 // =====================================================================
 // モード切替
 // =====================================================================
+const segmentButtons = (toggle) => toggle.querySelectorAll('.segmented__btn');
+
+// 切替ボタン群のうち isActive(btn) が真のものだけを選択表示にする。
+function markActive(toggle, isActive) {
+  for (const btn of segmentButtons(toggle)) {
+    btn.classList.toggle('is-active', isActive(btn));
+  }
+}
+
+// emit=false は表示だけを切り替え、サーバへは何も送らない。
 function setMode(mode, emit = true) {
   state.mode = mode;
-  for (const btn of dom.modeToggle.querySelectorAll('.segmented__btn')) {
-    btn.classList.toggle('is-active', btn.dataset.mode === mode);
-  }
+  markActive(dom.modeToggle, (btn) => btn.dataset.mode === mode);
   dom.manualPanel.classList.toggle('is-hidden', mode !== 'manual');
   dom.gazePanel.classList.toggle('is-hidden', mode !== 'gaze');
   state.scene.setGazeMode(mode === 'gaze');
-  if (mode === 'gaze') sendGaze();
-  if (emit && !state.applyingState) wsSend({ type: 'set_mode', mode });
+  if (mode === 'gaze') sendGaze(emit);
+  if (emit) wsSend({ type: 'set_mode', mode });
 }
 
 // =====================================================================
@@ -244,12 +250,12 @@ function updateProfileStats(profileKey) {
 // =====================================================================
 // 注視ターゲット送信
 // =====================================================================
-function sendGaze() {
+function sendGaze(emit = true) {
   const x = parseFloat(dom.gazeX.value);
   const y = parseFloat(dom.gazeY.value);
   const z = parseFloat(dom.gazeZ.value);
   state.scene.setGazeTarget(x, y, z);
-  if (!state.applyingState) wsSend({ type: 'set_gaze', x, y, z });
+  if (emit) wsSend({ type: 'set_gaze', x, y, z });
 }
 
 function syncGazeLabels() {
@@ -263,17 +269,15 @@ function syncGazeLabels() {
 // =====================================================================
 function bindControls() {
   // モード
-  for (const btn of dom.modeToggle.querySelectorAll('.segmented__btn')) {
-    btn.addEventListener('click', () => setMode(btn.dataset.mode, true));
+  for (const btn of segmentButtons(dom.modeToggle)) {
+    btn.addEventListener('click', () => setMode(btn.dataset.mode));
   }
 
   // 視線モード（顔の瞳。描画のみのクライアント状態）
-  for (const btn of dom.gazeModeToggle.querySelectorAll('.segmented__btn')) {
+  for (const btn of segmentButtons(dom.gazeModeToggle)) {
     btn.addEventListener('click', () => {
       state.gazeMode = btn.dataset.gaze;
-      for (const b of dom.gazeModeToggle.querySelectorAll('.segmented__btn')) {
-        b.classList.toggle('is-active', b === btn);
-      }
+      markActive(dom.gazeModeToggle, (b) => b === btn);
     });
   }
 
@@ -306,10 +310,10 @@ function bindControls() {
   // 構成 / サーボ
   dom.profileSelect.addEventListener('change', () => {
     updateProfileStats(dom.profileSelect.value);
-    if (!state.applyingState) wsSend({ type: 'set_profile', profile: dom.profileSelect.value });
+    wsSend({ type: 'set_profile', profile: dom.profileSelect.value });
   });
   dom.servoSelect.addEventListener('change', () => {
-    if (!state.applyingState) wsSend({ type: 'set_servo', servo: dom.servoSelect.value });
+    wsSend({ type: 'set_servo', servo: dom.servoSelect.value });
   });
 
   // 記録・再生
@@ -317,16 +321,17 @@ function bindControls() {
   dom.recStopBtn.addEventListener('click', () => wsSend({ type: 'rec_stop' }));
   dom.playBtn.addEventListener('click', () => wsSend({ type: 'play' }));
   dom.pauseBtn.addEventListener('click', () => wsSend({ type: 'pause' }));
-  dom.timeline.addEventListener('pointerdown', () => { state._timelineDragging = true; });
-  dom.timeline.addEventListener('pointerup', () => { state._timelineDragging = false; });
+  dom.timeline.addEventListener('pointerdown', () => { state.timelineDragging = true; });
+  dom.timeline.addEventListener('pointerup', () => { state.timelineDragging = false; });
   dom.timeline.addEventListener('input', () => {
     wsSend({ type: 'seek', index: parseInt(dom.timeline.value, 10) });
   });
 
   // 3Dビューのクリックで床面ターゲットを指定 (注視モードのみ)
-  state.scene.renderer.domElement.addEventListener('click', (ev) => {
+  const canvas = state.scene.renderer.domElement;
+  canvas.addEventListener('click', (ev) => {
     if (state.mode !== 'gaze') return;
-    const rect = state.scene.renderer.domElement.getBoundingClientRect();
+    const rect = canvas.getBoundingClientRect();
     const ndcX = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
     const ndcY = -(((ev.clientY - rect.top) / rect.height) * 2 - 1);
     const pt = state.scene.pickGround(ndcX, ndcY);
@@ -349,7 +354,7 @@ function sendManual() {
   const tilt = parseFloat(dom.tiltSlider.value) * DEG2RAD;
   dom.panValue.textContent = `${parseFloat(dom.panSlider.value).toFixed(1)}°`;
   dom.tiltValue.textContent = `${parseFloat(dom.tiltSlider.value).toFixed(1)}°`;
-  if (!state.applyingState) wsSend({ type: 'set_target', pan, tilt });
+  wsSend({ type: 'set_target', pan, tilt });
 }
 
 function sendGains() {
@@ -357,35 +362,25 @@ function sendGains() {
   const kv = parseFloat(dom.kvSlider.value);
   dom.kpValue.textContent = kp.toFixed(2);
   dom.kvValue.textContent = kv.toFixed(3);
-  if (!state.applyingState) wsSend({ type: 'set_gains', kp, kv });
+  wsSend({ type: 'set_gains', kp, kv });
 }
 
 // =====================================================================
 // 初期化
 // =====================================================================
+// items ({ key: { name } }) を選択肢にし、selected を選ぶ。
+function fillSelect(select, items, selected) {
+  select.replaceChildren(
+    ...Object.entries(items).map(([key, item]) => new Option(item.name || key, key))
+  );
+  select.value = selected;
+}
+
 function populateSelectors() {
   const m = state.model;
-
-  // 構成 (profiles)
-  dom.profileSelect.innerHTML = '';
-  for (const [key, p] of Object.entries(m.profiles)) {
-    const opt = document.createElement('option');
-    opt.value = key;
-    opt.textContent = p.name || key;
-    dom.profileSelect.appendChild(opt);
-  }
-  dom.profileSelect.value = m.default_profile;
+  fillSelect(dom.profileSelect, m.profiles, m.default_profile);
   updateProfileStats(m.default_profile);
-
-  // サーボ
-  dom.servoSelect.innerHTML = '';
-  for (const [key, s] of Object.entries(m.servos)) {
-    const opt = document.createElement('option');
-    opt.value = key;
-    opt.textContent = s.name || key;
-    dom.servoSelect.appendChild(opt);
-  }
-  dom.servoSelect.value = m.default_servo;
+  fillSelect(dom.servoSelect, m.servos, m.default_servo);
 }
 
 function applyLimits() {

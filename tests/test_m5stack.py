@@ -35,7 +35,7 @@ def test_speed_mapping() -> None:
 @pytest.mark.parametrize("speed", [100, 500, 1000])
 def test_axis_follows_critically_damped_spring(speed: int) -> None:
     axis = m5.AxisMotion(0, -1280, 1280)
-    axis.move(900, 0, speed)
+    axis.move(900, 0, m5.spring_for_speed(speed))
     w = math.sqrt(m5.spring_for_speed(speed)[0])
     for i in range(1, 10):
         axis.update()
@@ -53,7 +53,7 @@ def test_yaw_is_positive_to_the_left() -> None:
 def _settle_time(speed: int) -> float:
     sim = SimLoop(_noop, profile="m5stack")
     goal = math.radians(60)
-    sim.set_target(goal, sim.manual_tilt, speed)
+    sim.set_target(goal, sim.manual_tilt, m5.spring_for_speed(speed))
     start = sim._t
     while abs(sim._robot.pan - goal) > math.radians(1.0):
         sim._tick(8)

@@ -25,8 +25,10 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.websockets import WebSocketState
 
+from ..m5stack_motion import DEFAULT_SPRING, spring_for_speed
 from . import ai, contract, m5stack_mcp
 from .conversation import converse
+from .m5stack_remote import RemoteClient
 from .simloop import SimLoop
 
 _HERE = Path(__file__).resolve().parent
@@ -72,7 +74,9 @@ def _dispatch(loop: SimLoop, msg: dict) -> bool:
     if mtype == contract.MSG_SET_MODE:
         loop.set_mode(msg["mode"])
     elif mtype == contract.MSG_SET_TARGET:
-        loop.set_target(msg["pan"], msg["tilt"], msg.get("speed"))
+        speed = msg.get("speed")
+        spring = DEFAULT_SPRING if speed is None else spring_for_speed(speed)
+        loop.set_target(msg["pan"], msg["tilt"], spring)
         return False
     elif mtype == contract.MSG_SET_GAZE:
         loop.set_gaze(msg["x"], msg["y"], msg["z"])
@@ -106,13 +110,15 @@ def _dispatch(loop: SimLoop, msg: dict) -> bool:
 def create_app(
     sim: SimLoop | None = None,
     manager: ConnectionManager | None = None,
+    remote: RemoteClient | None = None,
 ) -> FastAPI:
     """Build the dashboard app.
 
     ``sim``/``manager`` may be injected so another server (e.g. the
     AI_StackChan2-compatible HTTP layer in :mod:`web.compat`) can share the same
     simulation instance. When omitted, a fresh pair is created. This app owns the
-    sim's run loop (started in its lifespan).
+    sim's run loop (started in its lifespan), and that of ``remote``, the product's
+    connection to a remote control server, if given.
     """
     app = FastAPI(title="Stack-chan dashboard")
     if manager is None:
@@ -120,17 +126,17 @@ def create_app(
     if sim is None:
         sim = SimLoop(manager.broadcast)
     chat = ai.from_env().chat  # swappable LLM; None -> echo
-    state = {"task": None}
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
-        state["task"] = asyncio.create_task(sim.run())
+        tasks = [asyncio.create_task(sim.run())]
+        if remote is not None:
+            tasks.append(asyncio.create_task(remote.run()))
         try:
             yield
         finally:
             sim.stop()
-            task = state["task"]
-            if task is not None:
+            for task in tasks:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task

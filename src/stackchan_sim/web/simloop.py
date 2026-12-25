@@ -22,7 +22,7 @@ from .. import ik, params
 from ..controller import ServoController, set_pd_gains
 from ..idle import IdleMotion
 from ..m5stack_avatar import Avatar
-from ..m5stack_motion import HeadMotion, from_device, to_device
+from ..m5stack_motion import DEFAULT_SPRING, HeadMotion, from_device, to_device
 from ..robot import StackchanRobot
 from . import contract
 from .reminders import Reminders
@@ -69,6 +69,7 @@ class SimLoop:
         self.led = True
         # Official M5Stack product: face, body LEDs and reminders.
         self.avatar = Avatar()
+        self.idle_face = True  # blink and breathe
         self._avatar_t = 0.0  # keeps running during playback, unlike _t
         self.leds = [(0, 0, 0)] * contract.LED_COUNT
         self.reminders = Reminders()
@@ -208,7 +209,7 @@ class SimLoop:
         if not params.MASS_PROFILES[self.profile].m5stack_motion:
             return None
         self._avatar_t += 1.0 / contract.TELEMETRY_HZ
-        return self.avatar.frame(self._avatar_t, speaking)
+        return self.avatar.frame(self._avatar_t, speaking, self.idle_face)
 
     def _gaze_error(self, pivot: np.ndarray) -> float | None:
         desired = self.gaze_target - pivot
@@ -274,12 +275,17 @@ class SimLoop:
         self._motion = HeadMotion(*pose, limits) if profile.m5stack_motion else None
 
     def set_target(
-        self, pan: float | None, tilt: float | None, speed: int | None = None
+        self,
+        pan: float | None,
+        tilt: float | None,
+        spring: tuple[float, float] = DEFAULT_SPRING,
+        sync: bool = True,
     ) -> None:
         """Set the manual target (rad), clamped to the joint limits.
 
         An axis given as None keeps its current movement.
-        ``speed`` (0-1000) only applies to the M5Stack product configuration.
+        ``spring`` and ``sync`` (start from the measured pose at standstill, else
+        keep the present momentum) only apply to the M5Stack product configuration.
         """
         limits = self._robot.limits
         if pan is not None:
@@ -290,16 +296,26 @@ class SimLoop:
             yaw, pitch = to_device(self.manual_pan, self.manual_tilt)
             now_yaw, now_pitch = to_device(self._robot.pan, self._robot.tilt)
             if pan is not None:
-                self._motion.yaw.move(yaw, now_yaw, speed)
+                self._motion.yaw.move(yaw, now_yaw if sync else None, spring)
             if tilt is not None:
-                self._motion.pitch.move(pitch, now_pitch, speed)
+                self._motion.pitch.move(pitch, now_pitch if sync else None, spring)
 
     # -- official M5Stack product ------------------------------------------ #
     def head_pose(self) -> tuple[float, float]:
         """Measured (pan, tilt) in rad."""
         return self._robot.pan, self._robot.tilt
 
-    def move_head(self, yaw: int | None, pitch: int | None, speed: int) -> None:
+    @property
+    def head_is_moving(self) -> bool:
+        return self._motion is not None and not self._motion.done
+
+    def move_head(
+        self,
+        yaw: int | None,
+        pitch: int | None,
+        spring: tuple[float, float],
+        sync: bool = True,
+    ) -> None:
         """Move in the product's units: 0.1 deg, +yaw left; None = leave alone.
 
         Switches to manual mode, so that no other motion overrides the move.
@@ -309,11 +325,14 @@ class SimLoop:
             self.set_mode(contract.MODE_MANUAL)
         pan, tilt = from_device(yaw or 0, pitch or 0)
         self.set_target(
-            None if yaw is None else pan, None if pitch is None else tilt, speed
+            None if yaw is None else pan, None if pitch is None else tilt, spring, sync
         )
 
-    def set_leds(self, red: int, green: int, blue: int) -> None:
-        self.leds = [(red, green, blue)] * contract.LED_COUNT
+    def set_leds(
+        self, left: tuple[int, int, int], right: tuple[int, int, int]
+    ) -> None:
+        half = contract.LED_COUNT // 2
+        self.leds = [left] * half + [right] * half
 
     def create_reminder(self, seconds: int, message: str, repeat: bool) -> int:
         return self.reminders.create(self._t, seconds, message, repeat)

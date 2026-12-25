@@ -23,6 +23,7 @@ from . import params
 UPDATE_PERIOD_S = 0.02
 DEFAULT_STIFFNESS = 170.0
 DEFAULT_DAMPING = 26.0
+DEFAULT_SPRING = (DEFAULT_STIFFNESS, DEFAULT_DAMPING)
 MAX_SPEED = 1000
 _MIN_STIFFNESS = 10.0
 _MAX_STIFFNESS = 650.0
@@ -66,7 +67,7 @@ class AxisMotion:
         self._value = float(angle)
         self._velocity = 0.0
         self._goal: float = self._value
-        self._stiffness, self._damping = DEFAULT_STIFFNESS, DEFAULT_DAMPING
+        self._stiffness, self._damping = DEFAULT_SPRING
         self.command = self._quantize(angle)
 
     @staticmethod
@@ -77,14 +78,21 @@ class AxisMotion:
     def done(self) -> bool:
         return self._value == self._goal and self._velocity == 0.0
 
-    def move(self, angle: int, current: float, speed: int | None = None) -> None:
-        """Start moving, from standstill at the measured ``current`` angle."""
-        if speed is None:
-            self._stiffness, self._damping = DEFAULT_STIFFNESS, DEFAULT_DAMPING
-        else:
-            self._stiffness, self._damping = spring_for_speed(speed)
-        self._value = float(current)
-        self._velocity = 0.0
+    def move(
+        self,
+        angle: int,
+        current: float | None,
+        spring: tuple[float, float] = DEFAULT_SPRING,
+    ) -> None:
+        """Start moving with a (stiffness, damping) spring.
+
+        The move starts from standstill at the measured ``current`` angle, or with
+        None goes on from the present state of the animation, keeping its velocity.
+        """
+        self._stiffness, self._damping = spring
+        if current is not None:
+            self._value = float(current)
+            self._velocity = 0.0
         self._goal = float(min(max(int(angle), self._min), self._max))
 
     def update(self) -> None:
@@ -132,6 +140,10 @@ class HeadMotion:
         self.yaw = AxisMotion(yaw, yaw_a, yaw_b)
         self.pitch = AxisMotion(pitch, pitch_min, pitch_max)
         self._next_update = t
+
+    @property
+    def done(self) -> bool:
+        return self.yaw.done and self.pitch.done
 
     def target(self, t: float) -> tuple[float, float]:
         """Pan/tilt target (rad) at time ``t`` (s)."""

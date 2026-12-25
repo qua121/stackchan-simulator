@@ -61,6 +61,7 @@ class Avatar:
         self.left_eye = Feature(weight=100)
         self.right_eye = Feature(weight=100)
         self.mouth = Feature()
+        self.talkers = 0  # callers that currently want the mouth to move
         self._next_blink: float | None = None
         self._next_mouth: float | None = None  # None while silent
         self._mouth_is_open = False
@@ -70,9 +71,19 @@ class Avatar:
         self.left_eye.set(weight=weight, rotation=rotation)
         self.right_eye.set(weight=weight, rotation=-rotation)
 
-    def frame(self, t: float, speaking: bool) -> dict[str, dict[str, int]]:
-        """The features to draw at time ``t`` (s), with blinking and breathing."""
-        self._move_mouth(t, speaking)
+    def frame(
+        self, t: float, speaking: bool, idle: bool = True
+    ) -> dict[str, dict[str, int]]:
+        """The features to draw at time ``t`` (s).
+
+        ``idle`` adds blinking and breathing.
+        """
+        self._move_mouth(t, speaking or self.talkers > 0)
+        if not idle:
+            return {
+                name: dict(vars(getattr(self, name)))
+                for name in ("left_eye", "right_eye", "mouth")
+            }
         breath_t = t // _BREATH_STEP_S * _BREATH_STEP_S
         breath = int(
             _BREATH_AMPLITUDE * math.sin(2 * math.pi * breath_t / _BREATH_CYCLE_S)

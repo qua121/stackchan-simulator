@@ -20,6 +20,7 @@ dependencies = [
     "mujoco>=4.2.0",
     "numpy>=2.4.6",
     "uvicorn[standard]>=0.48.0",
+    "websockets>=16.0",
 ]
 
 [project.urls]

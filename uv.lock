@@ -931,6 +931,7 @@ dependencies = [
     { name = "mujoco" },
     { name = "numpy" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "websockets" },
 ]
 
 [package.dev-dependencies]
@@ -946,6 +947,7 @@ requires-dist = [
     { name = "mujoco", specifier = ">=4.2.0" },
     { name = "numpy", specifier = ">=2.4.6" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.48.0" },
+    { name = "websockets", specifier = ">=16.0" },
 ]
 
 [package.metadata.requires-dev]

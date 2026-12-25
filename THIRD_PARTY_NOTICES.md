@@ -69,10 +69,12 @@ behaviour of the official firmware:
 - `src/stackchan_sim/m5stack_motion.py` (head motion) and `M5STACK_LIMITS` in
   `src/stackchan_sim/params.py` (angle limits)
 - `src/stackchan_sim/web/reminders.py` (reminders)
+- `src/stackchan_sim/web/m5stack_remote.py` (remote control messages)
 
 No image, sound or 3D assets are included.
 
 - Source: https://github.com/m5stack/StackChan (`firmware/main/hal/`,
+  `firmware/main/apps/app_avatar/`,
   `firmware/main/stackchan/`)
 - License: MIT
 

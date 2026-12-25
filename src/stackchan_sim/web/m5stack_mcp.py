@@ -30,7 +30,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
 
-from ..m5stack_motion import read_head
+from ..m5stack_motion import read_head, spring_for_speed
 from .simloop import SimLoop
 
 PATH = "/mcp"
@@ -63,13 +63,13 @@ def _set_head_angles(sim: SimLoop, yaw: int, pitch: int, speed: int) -> bool:
     sim.move_head(
         None if yaw == _UNCHANGED else yaw * 10,
         None if pitch == _UNCHANGED else pitch * 10,
-        speed,
+        spring_for_speed(speed),
     )
     return True
 
 
 def _set_led_color(sim: SimLoop, red: int, green: int, blue: int) -> bool:
-    sim.set_leds(red, green, blue)
+    sim.set_leds((red, green, blue), (red, green, blue))
     return True
 
 

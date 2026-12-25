@@ -53,6 +53,20 @@ def _int_or(value: str | None, default: int) -> int:
         return default
 
 
+def _pre_page(text: str) -> str:
+    """HTML page showing ``text`` (escaped) in a ``<pre>`` block."""
+    return f"<html><body><pre>{html.escape(text)}</pre></body></html>"
+
+
+def _form_page(action: str, fields: str) -> str:
+    """HTML page with a form that POSTs the ``fields`` markup to ``action``."""
+    return (
+        '<html><head><meta charset="UTF-8"/></head><body>'
+        f'<form method="POST" action="{action}">{fields}'
+        '<input type="submit" value="Set"/></form></body></html>'
+    )
+
+
 async def _form(request: Request) -> dict[str, str]:
     """Parse an application/x-www-form-urlencoded POST body.
 
@@ -111,7 +125,7 @@ def create_compat_app(
         qp = request.query_params
         reply = await ai.chat_or_echo(chat_backend, qp.get("text", ""), sim.role)
         sim.speak(reply, qp.get("voice"))
-        return f"<html><body><pre>{html.escape(reply)}</pre></body></html>"
+        return _pre_page(reply)
 
     @app.get("/setting", response_class=PlainTextResponse)
     async def setting(request: Request) -> str:
@@ -128,33 +142,28 @@ def create_compat_app(
 
     @app.get("/role", response_class=HTMLResponse)
     async def role_form() -> str:
-        return (
-            '<html><head><meta charset="UTF-8"/></head><body>'
-            '<form method="POST" action="/role_set">'
-            f'<textarea name="role" rows="10" cols="60">{html.escape(sim.role)}</textarea>'
-            '<br/><input type="submit" value="Set"/></form></body></html>'
+        return _form_page(
+            "/role_set",
+            f'<textarea name="role" rows="10" cols="60">{html.escape(sim.role)}</textarea><br/>',
         )
 
     @app.post("/role_set", response_class=HTMLResponse)
     async def role_set(request: Request) -> str:
         form = await _form(request)
         sim.set_role(form.get("role", ""))
-        return '<html><body><pre>OK</pre></body></html>'
+        return _pre_page("OK")
 
     @app.get("/role_get", response_class=HTMLResponse)
     async def role_get() -> str:
-        body = json.dumps({"role": sim.role}, ensure_ascii=False, indent=2)
-        return f"<html><body><pre>{html.escape(body)}</pre></body></html>"
+        return _pre_page(json.dumps({"role": sim.role}, ensure_ascii=False, indent=2))
 
     @app.get("/apikey", response_class=HTMLResponse)
     async def apikey_form() -> str:
-        return (
-            '<html><head><meta charset="UTF-8"/></head><body>'
-            '<form method="POST" action="/apikey_set">'
+        return _form_page(
+            "/apikey_set",
             'OpenAI: <input name="openai"/><br/>'
             'VoiceVox: <input name="voicevox"/><br/>'
-            'STT: <input name="stt"/><br/>'
-            '<input type="submit" value="Set"/></form></body></html>'
+            'STT: <input name="stt"/><br/>',
         )
 
     @app.post("/apikey_set", response_class=HTMLResponse)
@@ -165,7 +174,7 @@ def create_compat_app(
             voicevox=form.get("voicevox", ""),
             stt=form.get("stt", ""),
         )
-        return '<html><body><pre>OK</pre></body></html>'
+        return _pre_page("OK")
 
     @app.exception_handler(404)
     async def not_found(request: Request, _exc) -> PlainTextResponse:

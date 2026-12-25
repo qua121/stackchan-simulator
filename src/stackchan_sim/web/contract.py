@@ -216,8 +216,31 @@ def model_metadata() -> dict:
             "body_pos": list(k.body_pos),
             "body_quat": list(k.body_quat),  # (w, x, y, z)
             "joint_axis": list(k.joint_axis),
-            "geom_pos": list(k.geom_pos),
-            "mesh": k.mesh,
+            "parts": parts(k.parts),
+        }
+
+    def parts(items: tuple[params.Part, ...]) -> list[dict]:
+        return [
+            {"mesh": p.mesh, "pos": list(p.pos), "quat": list(p.quat)} for p in items
+        ]
+
+    def shape(s: params.RobotShape) -> dict:
+        return {
+            "base": parts(s.base),
+            "links": {"pan": link(s.pan), "tilt": link(s.tilt)},
+            # In the head's frame; null = put the face on the front of its mesh.
+            "screen": None
+            if s.screen is None
+            else {
+                "pos": list(s.screen.pos),
+                "size": list(s.screen.size),
+                "glass": s.screen.glass,
+            },
+            # The rows of body LEDs (left, right) along the head's z axis; the
+            # "leds" of the telemetry are divided evenly among them, front first.
+            "light_bars": [
+                {"pos": list(b.pos), "length": b.length} for b in s.light_bars
+            ],
         }
 
     def limits(lim: params.JointLimits) -> dict:
@@ -233,14 +256,6 @@ def model_metadata() -> dict:
         # Gaze convention verified against the model: head local +z is forward,
         # azimuth = -pan, elevation = tilt.
         "gaze_axis_local": [0.0, 0.0, 1.0],
-        "base": {
-            "mesh": params.BASE_MESH,
-            "geom_pos": list(params.BASE_GEOM_POS),
-        },
-        "links": {
-            "pan": link(params.KINEMATICS["pan"]),
-            "tilt": link(params.KINEMATICS["tilt"]),
-        },
         "limits": {**limits(params.LIMITS), "tilt_neutral": params.TILT_NEUTRAL},
         "servos": {
             key: {
@@ -265,6 +280,7 @@ def model_metadata() -> dict:
                 # True for the official product: set_target's "speed" has an
                 # effect, the body has LEDs, and telemetry has an "avatar".
                 "m5stack": mp.m5stack_motion,
+                "shape": shape(mp.shape),
             }
             for key, mp in params.MASS_PROFILES.items()
         },

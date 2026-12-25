@@ -28,6 +28,40 @@ to `case/case_SCS0009/feet_SCS0009.stl` of the original Stack-chan.
 - Copyright 2021 Shinya Ishikawa
 - License: Apache License 2.0 (see `models/stackchan/LICENSE`)
 
+### M5Stack M5_Hardware — MIT License
+The shape of the official product (K151): 10 STL files of its body, and the housing
+of the CoreS3.
+
+- Source: https://github.com/m5stack/M5_Hardware (`Products/K151_StackChan/Structures/`,
+  `Products/K128_CoreS3/Structures/CoreS3.stl`, commit 474c5e4)
+- License: MIT
+- Files in `models/stackchan/meshes/`: `StackChan-*.stl` (unmodified) and
+  `CoreS3-Frame.stl`
+- Modifications: `CoreS3-Frame.stl` holds only one part of `CoreS3.stl`, the housing
+  without the base and small parts; its triangles are unchanged. How the parts fit
+  together (`K151_SHAPE` in `src/stackchan_sim/params.py`) was worked out by this
+  project and is not from M5Stack.
+
+  Copyright (c) 2021 M5Stack
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
 ### three.js — MIT License
 Bundled under `web/static/vendor/` (no runtime CDN).
 
@@ -75,7 +109,7 @@ behaviour of the official firmware and server:
 - `src/stackchan_sim/web/m5stack_relay.py` (message routing and notification texts of
   the official server, `server/internal/web_socket/`)
 
-No image, sound or 3D assets are included.
+No image, sound or 3D assets from that repository are included.
 
 - Source: https://github.com/m5stack/StackChan (`firmware/main/hal/`,
   `firmware/main/apps/app_avatar/`,

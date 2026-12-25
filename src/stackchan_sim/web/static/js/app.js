@@ -199,6 +199,7 @@ function onState(m) {
 
 function updateLeds(leds) {
   if (!leds) return;
+  state.scene.setLeds(leds);
   while (dom.leds.children.length < leds.length) {
     const el = document.createElement('div');
     el.className = 'leds__led';
@@ -260,6 +261,7 @@ function setMode(mode, emit = true) {
 function updateProfileStats(profileKey) {
   const p = state.model.profiles[profileKey];
   if (!p) return;
+  state.scene.build(state.model, profileKey).catch((e) => console.error('形の読み込みエラー:', e));
   dom.statMass.textContent = `${(p.total * 1000).toFixed(1)} g`;
   dom.statHeadFrac.textContent = `${(p.head_fraction * 100).toFixed(1)} %`;
 
@@ -496,7 +498,7 @@ async function init() {
   initManual();
   syncGazeLabels();
 
-  await state.scene.build(state.model);
+  await state.scene.build(state.model, dom.profileSelect.value);
 
   // 顔を 3D ヘッドのスクリーン面に貼り付け（組み立て後の実機のように一体表示）
   state.scene.attachFaceCanvas(state.face.canvas);

@@ -16,9 +16,9 @@
   </default>
 
   <asset>
-    <mesh name="base"   file="feet_SCS0009.stl"      scale="0.001 0.001 0.001"/>
-    <mesh name="pan"    file="bracket_SCS0009_marged.stl"  scale="0.001 0.001 0.001"/>
-    <mesh name="tilt"   file="stackchan_shell.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="base" file="feet_SCS0009.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="pan" file="bracket_SCS0009_marged.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="tilt" file="stackchan_shell.stl" scale="0.001 0.001 0.001"/>
     <texture name="grid" type="2d" builtin="checker" rgb1="0.2 0.3 0.4"
              rgb2="0.1 0.15 0.2" width="300" height="300"/>
     <material name="grid" texture="grid" texrepeat="8 8" reflectance="0.1"/>
@@ -31,20 +31,17 @@
           contype="1" conaffinity="1"/>
 
     <body name="base" pos="0 0 0">
-      <geom name="base_geom" type="mesh" mesh="base" pos="0 0 0"
-            mass="0.0468592" material="shell"/>
+      <geom name="base_geom" type="mesh" mesh="base" pos="0 0 0" quat="1 0 0 0" mass="0.0468592" material="shell"/>
 
       <body name="pan_link" pos="0 0 -0.005" quat="0.707107 0 0 -0.707107">
         <joint name="pan" type="hinge" axis="0 0 -1"
                range="-2.61799 2.61799"/>
-        <geom name="pan_geom" type="mesh" mesh="pan" pos="0 0 0.019"
-              mass="0.0582927" material="shell"/>
+        <geom name="pan_geom" type="mesh" mesh="pan" pos="0 0 0.019" quat="1 0 0 0" mass="0.0582927" material="shell"/>
 
         <body name="head" pos="0 -0.005 0.045" quat="0 0 0.707107 0.707107">
           <joint name="tilt" type="hinge" axis="-1 0 0"
                  range="0.0872665 1.48353"/>
-          <geom name="head_geom" type="mesh" mesh="tilt" pos="0 0 -0.003"
-                mass="0.0820481" material="shell"/>
+          <geom name="head_geom" type="mesh" mesh="tilt" pos="0 0 -0.003" quat="1 0 0 0" mass="0.0820481" material="shell"/>
           <!-- Frame marking the head's gaze direction (forward = +x of this site). -->
           <site name="gaze" pos="0 0 0" size="0.005"/>
         </body>

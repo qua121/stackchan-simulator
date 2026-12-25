@@ -24,6 +24,9 @@ export class RobotScene {
     this.tiltAngle = 0;
     this.gazeMode = false;
 
+    this.geometries = new Map(); // STL の読込結果（構成を戻したときに使い回す）
+    this.shape = null;          // 表示中の形 (profiles[].shape)
+
     this._initThree();
     this._animate = this._animate.bind(this);
     requestAnimationFrame(this._animate);
@@ -98,40 +101,51 @@ export class RobotScene {
     });
   }
 
-  // /api/model から階層を構築する。
-  async build(model, meshBase = '/meshes/') {
-    this.model = model;
-    const s = model.mesh_scale;
+  // /api/model の構成 (profiles[profileKey]) の形で階層を構築する。
+  build(model, profileKey) {
+    const shape = model.profiles[profileKey].shape;
+    if (shape !== this.shape) {
+      this.model = model;
+      this.shape = shape;
+      this._building = this._build(shape).catch((e) => {
+        if (shape === this.shape) this.shape = null; // 選び直せば再び読み込む
+        throw e;
+      });
+    }
+    return this._building;
+  }
 
-    // 既存メッシュをクリア (サーボ/構成変更で再構築されうる)
+  async _build(shape) {
+
+    const { pan, tilt } = shape.links;
+    const loaded = await Promise.all(
+      [shape.base, pan.parts, tilt.parts].map((parts) => this._loadParts(parts))
+    );
+    if (shape !== this.shape) return; // 読込中に別の構成へ切り替わった
+    const [baseGeoms, panGeoms, headGeoms] = loaded;
+
     this._clearGroup(this.baseGroup);
+    this._clearGroup(this.panGroup);
     this.scene.remove(this.panGroup);
     this.panGroup = new THREE.Group();
     this.headGroup = new THREE.Group();
 
     // --- base ---
-    const baseMesh = await this._loadMesh(meshBase + model.base.mesh, 0x9fb0c4, s);
-    baseMesh.position.set(...model.base.geom_pos);
-    this.baseGroup.add(baseMesh);
+    this._addParts(this.baseGroup, shape.base, baseGeoms, 0x9fb0c4);
 
     // --- pan ---
-    const pan = model.links.pan;
     this._panFixedQuat = quatFromWXYZ(pan.body_quat);
     this._panAxis = pan.joint_axis;
     this.panGroup.position.set(...pan.body_pos);
-    const panMesh = await this._loadMesh(meshBase + pan.mesh, 0x6f7d90, s);
-    panMesh.position.set(...pan.geom_pos);
-    this.panGroup.add(panMesh);
+    this._addParts(this.panGroup, pan.parts, panGeoms, 0x6f7d90);
 
     // --- tilt / head ---
-    const tilt = model.links.tilt;
     this._tiltFixedQuat = quatFromWXYZ(tilt.body_quat);
     this._tiltAxis = tilt.joint_axis;
     this.headGroup.position.set(...tilt.body_pos);
-    const headMesh = await this._loadMesh(meshBase + tilt.mesh, 0xc4ccd6, s);
-    headMesh.position.set(...tilt.geom_pos);
-    this.headGroup.add(headMesh);
-    this.headMesh = headMesh;
+    [this.headMesh] = this._addParts(this.headGroup, tilt.parts, headGeoms, 0xc4ccd6);
+    this._addLeds(shape.light_bars);
+    this._addFace();
 
     // 階層: scene -> baseGroup ; scene -> panGroup -> headGroup
     // pan/head はベース原点 (ワールド原点) を基準にした body_pos を持つため
@@ -140,8 +154,7 @@ export class RobotScene {
     this.scene.add(this.panGroup);
 
     // 注視レイ (頭部ローカル +z = gaze_axis_local)
-    this._gazeAxisLocal = new THREE.Vector3(...model.gaze_axis_local).normalize();
-    if (this.gazeArrow) this.headGroup.remove(this.gazeArrow);
+    this._gazeAxisLocal = new THREE.Vector3(...this.model.gaze_axis_local).normalize();
     this.gazeArrow = new THREE.ArrowHelper(
       this._gazeAxisLocal.clone(),
       new THREE.Vector3(0, 0, 0),
@@ -164,7 +177,19 @@ export class RobotScene {
   // 顔(FaceRenderer の canvas)を 3D ヘッドのスクリーン面(+z)に貼り付ける。
   // 組み立て後の実機のように、顔は頭部と一体で pan/tilt に追従する。
   attachFaceCanvas(canvas) {
-    if (!this.headMesh) return;
+    this.faceTexture = new THREE.CanvasTexture(canvas);
+    this.faceTexture.colorSpace = THREE.SRGBColorSpace;
+    this._addFace();
+  }
+
+  _addFace() {
+    if (!this.headMesh || !this.faceTexture) return;
+    const { screen } = this.shape;
+    if (screen) {
+      this._addGlass(screen);
+      this._addFaceMesh(...screen.size, screen.pos, 0.0003);
+      return;
+    }
     this.headMesh.geometry.computeBoundingBox();
     const bb = this.headMesh.geometry.boundingBox;
     const s = this.model.mesh_scale;
@@ -175,31 +200,96 @@ export class RobotScene {
     const headW = (bb.max.x - bb.min.x) * s;
 
     const planeW = headW * 0.72;
-    const planeH = planeW * (H_RATIO);
+    this._addFaceMesh(planeW, planeW * H_RATIO, [cx, cy, frontZ], 0.0015);
+  }
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const mat = new THREE.MeshBasicMaterial({ map: tex });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(planeW, planeH), mat);
+  _addFaceMesh(width, height, [x, y, z], gap) {
+    const mat = new THREE.MeshBasicMaterial({ map: this.faceTexture });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
     // 画面の左右が鏡像にならないよう +z 前面に正対させる
-    mesh.position.set(cx, cy, frontZ + 0.0015);
-    if (this.faceMesh) this.headGroup.remove(this.faceMesh);
-    this.faceMesh = mesh;
-    this.faceTexture = tex;
+    mesh.position.set(x, y, z + gap);
     this.headGroup.add(mesh);
   }
 
-  async _loadMesh(url, color, scale) {
-    const geom = await new Promise((resolve, reject) => {
-      this.loader.load(url, resolve, undefined, reject);
+  _addGlass({ pos, glass }) {
+    const h = glass / 2;
+    const r = 0.004;
+    const outline = new THREE.Shape();
+    outline.moveTo(h, h - r);
+    outline.absarc(h - r, h - r, r, 0, Math.PI / 2);
+    outline.absarc(r - h, h - r, r, Math.PI / 2, Math.PI);
+    outline.absarc(r - h, r - h, r, Math.PI, Math.PI * 1.5);
+    outline.absarc(h - r, r - h, r, Math.PI * 1.5, Math.PI * 2);
+    const mesh = new THREE.Mesh(
+      new THREE.ShapeGeometry(outline),
+      new THREE.MeshBasicMaterial({ color: 0x050608 })
+    );
+    mesh.position.set(...pos);
+    this.headGroup.add(mesh);
+  }
+
+  // 本体の LED。細長い導光部を LED の数に区切って光らせる。
+  _addLeds(bars) {
+    this.ledBars = bars;
+    this.ledMeshes = [];
+    this.setLeds(this.leds);
+  }
+
+  setLeds(leds) {
+    if (leds?.length) this.leds = leds;
+    if (!this.ledBars?.length || !leds?.length) return;
+    const perBar = leds.length / this.ledBars.length;
+    if (!this.ledMeshes.length) {
+      leds.forEach((_, i) => {
+        const { pos, length } = this.ledBars[Math.floor(i / perBar)];
+        const step = length / perBar;
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.0021, 0.0002, step),
+          new THREE.MeshBasicMaterial()
+        );
+        // 頭の上の角にあり、斜め45度の外側を向く
+        mesh.position.set(pos[0], pos[1], pos[2] + length / 2 - ((i % perBar) + 0.5) * step);
+        mesh.rotation.z = -Math.sign(pos[0]) * Math.PI / 4;
+        this.headGroup.add(mesh);
+        this.ledMeshes.push(mesh);
+      });
+    }
+    leds.forEach((rgb, i) => {
+      const mesh = this.ledMeshes[i];
+      mesh.visible = rgb.some((v) => v > 0);
+      mesh.material.color.setRGB(...rgb.map((v) => v / 255), THREE.SRGBColorSpace);
     });
-    geom.computeVertexNormals();
-    const mesh = new THREE.Mesh(geom, this._meshMaterial(color));
-    mesh.scale.set(scale, scale, scale);
-    return mesh;
+  }
+
+  _loadParts(parts) {
+    return Promise.all(parts.map(({ mesh }) => {
+      if (!this.geometries.has(mesh)) {
+        this.geometries.set(mesh, this.loader.loadAsync(`/meshes/${mesh}`).then((geom) => {
+          geom.computeVertexNormals();
+          return geom;
+        }).catch((e) => {
+          this.geometries.delete(mesh); // 次に選んだときに読み直す
+          throw e;
+        }));
+      }
+      return this.geometries.get(mesh);
+    }));
+  }
+
+  _addParts(group, parts, geometries, color) {
+    return parts.map((part, i) => {
+      const mesh = new THREE.Mesh(geometries[i], this._meshMaterial(color));
+      mesh.scale.setScalar(this.model.mesh_scale);
+      mesh.position.set(...part.pos);
+      mesh.quaternion.copy(quatFromWXYZ(part.quat));
+      group.add(mesh);
+      return mesh;
+    });
   }
 
   _clearGroup(group) {
+    // STL の形状と顔のテクスチャは使い回すので残す
+    group.traverse((o) => o.material?.dispose());
     for (let i = group.children.length - 1; i >= 0; i--) {
       group.remove(group.children[i]);
     }
@@ -208,7 +298,7 @@ export class RobotScene {
   // 関節角を階層に反映。FK: 固定 body_quat の後に関節軸まわりの回転を合成する。
   // panGroup.quaternion = fixedQuat * axisAngle(axis, panAngle)
   _applyAngles() {
-    if (!this.model) return;
+    if (!this._panAxis) return;
     this.panGroup.quaternion
       .copy(this._panFixedQuat)
       .multiply(axisAngleQuat(this._panAxis, this.panAngle));

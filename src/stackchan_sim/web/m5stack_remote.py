@@ -1,0 +1,331 @@
+"""Remote control of the official M5Stack StackChan (K151): the device side.
+
+The product is a WebSocket *client*: while its AVATAR app is open it connects to a
+server, which forwards commands from the phone app. :class:`RemoteClient` makes the
+simulator connect the same way, so that a server can be tested without the robot.
+Written for this project from the behaviour of ``m5stack/StackChan`` (0ba4c6b,
+``firmware/main/hal/hal_ws_avatar.cpp``, ``apps/app_avatar`` and
+``stackchan/json``).
+
+A binary message is ``[type: 1 byte][payload length: 4 bytes, big endian][payload]``;
+like the device, the client takes everything after the header as the payload.
+
+Not simulated: audio, camera pictures, received pictures, calls, the direct LAN
+connection and continuous rotation of the yaw servo. LEDs change at once instead of fading.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import enum
+import json
+import logging
+import math
+import random
+import re
+import time
+from collections.abc import Callable, Coroutine
+from typing import Any
+
+from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
+
+from ..m5stack_avatar import Feature
+from ..m5stack_motion import (
+    DEFAULT_DAMPING,
+    DEFAULT_STIFFNESS,
+    read_head,
+    spring_for_speed,
+)
+from . import contract
+from .simloop import SimLoop
+
+# The server's logger, so that messages appear in the same console output.
+_log = logging.getLogger("uvicorn.error")
+
+PATH = "/stackChan/ws"
+#: Token of a device built from the published source; M5Stack's own is not public.
+DEFAULT_TOKEN = "hi-stack-chan"
+
+_HEADER_SIZE = 5
+_MAX_MESSAGE = 256 * 1024
+_RETRY_S = 5.0
+_HEARTBEAT_TIMEOUT_S = 10.0
+_ANGLE_SYNC_S = 2.0  # commands closer together than this keep the head's momentum
+_BUBBLE_S = 6.0
+_SPEAKING_S = 2.0
+_HAPPY_S = 2.0
+_HAPPY_WORDS = {"hello", "hi", "love"}
+_MAX_SPRING = 10_000.0  # only guards against overflow; far above any useful value
+
+
+class DataType(enum.IntEnum):
+    """Message types the simulator acts on."""
+
+    CONTROL_AVATAR = 0x03
+    CONTROL_MOTION = 0x04
+    START_CAMERA = 0x05
+    STOP_CAMERA = 0x06
+    TEXT_MESSAGE = 0x07
+    SET_DEVICE_NAME = 0x0D
+    GET_DEVICE_NAME = 0x0E
+    PING = 0x10
+    PONG = 0x11
+    DANCE = 0x14
+
+
+def encode(kind: int, payload: bytes = b"") -> bytes:
+    """Build a binary message."""
+    return bytes([kind]) + len(payload).to_bytes(4, "big") + payload
+
+
+def websocket_url(server_url: str) -> str:
+    """The address the device connects to on ``server_url`` (http(s) or ws(s))."""
+    base = re.sub(r"^http", "ws", server_url.rstrip("/"))
+    return f"{base}{PATH}?deviceType=StackChan"
+
+
+def _ints(values: Any, *names: str) -> dict[str, int]:
+    """The entries of ``values`` that are integers; others are ignored."""
+    if not isinstance(values, dict):
+        return {}
+    return {
+        name: values[name]
+        for name in names
+        if type(values.get(name)) is int and abs(values[name]) < 2**31
+    }
+
+
+def _spring_value(values: dict, name: str, default: float) -> float:
+    value = values.get(name)
+    if type(value) not in (int, float) or not math.isfinite(value):
+        return default
+    return float(min(max(value, 0.0), _MAX_SPRING))
+
+
+def _color(value: Any) -> tuple[int, int, int]:
+    """``"#RRGGBB"`` -> rgb; anything else is off."""
+    if not isinstance(value, str) or not re.fullmatch(r"#?[0-9a-fA-F]{6}", value):
+        return (0, 0, 0)
+    return tuple(bytes.fromhex(value.removeprefix("#")))
+
+
+class RemoteClient:
+    """Connects ``sim`` to a server as the device and carries out its commands."""
+
+    def __init__(
+        self,
+        sim: SimLoop,
+        server_url: str,
+        make_token: Callable[[], str] = lambda: DEFAULT_TOKEN,
+    ):
+        """``make_token`` is called for each connection: tokens can be short-lived."""
+        self._sim = sim
+        self._server_url = server_url
+        self._make_token = make_token
+        self._device_name = "StackChan"
+        self._last_motion = -math.inf
+        self._sync_angle = True
+        self._dance: asyncio.Task | None = None
+        self._tasks: set[asyncio.Task] = set()
+
+    # -- connection -------------------------------------------------------- #
+    async def run(self) -> None:
+        """Stay connected, retrying every few seconds, until cancelled."""
+        self._sim.idle_face = False  # the AVATAR app shows a still face
+        try:
+            while True:
+                try:
+                    await self._session()
+                except (OSError, WebSocketException) as exc:
+                    _log.warning("遠隔操作サーバーとの接続が切れています: %s", exc)
+                await asyncio.sleep(_RETRY_S)
+        finally:
+            for task in self._tasks:
+                task.cancel()
+            self._sim.idle_face = True
+
+    async def _session(self) -> None:
+        async with connect(
+            websocket_url(self._server_url),
+            additional_headers={"Authorization": self._make_token()},
+            ping_interval=None,  # the server checks the connection, not the device
+            max_size=None,
+        ) as ws:
+            _log.info("遠隔操作サーバーに接続しました: %s", self._server_url)
+            await ws.send('{"type":"hello", "msg":"Hello from StackChan!"}')
+            while True:
+                try:
+                    data = await asyncio.wait_for(ws.recv(), _HEARTBEAT_TIMEOUT_S)
+                except TimeoutError:
+                    _log.warning("サーバーから 10 秒間、何も届いていません")
+                    continue
+                if isinstance(data, str) or not 0 < len(data) <= _MAX_MESSAGE:
+                    continue
+                try:
+                    reply = self.handle(data)
+                except Exception:  # a bad message must not end the connection
+                    _log.exception("遠隔操作の命令を処理できませんでした")
+                    continue
+                if reply is not None:
+                    await ws.send(reply)
+
+    def _start(self, coroutine: Coroutine) -> asyncio.Task:
+        task = asyncio.create_task(coroutine)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    # -- commands ---------------------------------------------------------- #
+    def handle(self, message: bytes) -> bytes | str | None:
+        """Carry out one binary message and return the reply, if it has one."""
+        kind, payload = message[0], message[_HEADER_SIZE:]
+        if kind == DataType.PING:
+            return encode(DataType.PONG)
+        if kind == DataType.GET_DEVICE_NAME:
+            return encode(DataType.GET_DEVICE_NAME, self._device_name.encode())
+        if kind == DataType.START_CAMERA:
+            return "camera stream started"
+        if kind == DataType.STOP_CAMERA:
+            return "camera stream stopped"
+        if len(message) < _HEADER_SIZE:
+            return None
+        if kind == DataType.SET_DEVICE_NAME:
+            self._device_name = payload.decode(errors="replace")
+        elif kind in _JSON_COMMANDS:
+            try:
+                content = json.loads(payload)
+            except (ValueError, RecursionError):
+                _log.warning("遠隔操作の JSON を読めませんでした (種類 0x%02x)", kind)
+                return None
+            _JSON_COMMANDS[kind](self, content)
+        return None
+
+    def _features(self, content: Any) -> list[tuple[Feature, Any]]:
+        if not isinstance(content, dict):
+            return []
+        avatar = self._sim.avatar
+        return [
+            (avatar.left_eye, content.get("leftEye")),
+            (avatar.right_eye, content.get("rightEye")),
+            (avatar.mouth, content.get("mouth")),
+        ]
+
+    def _control_avatar(self, content: Any) -> None:
+        for feature, values in self._features(content):
+            position = _ints(values, "x", "y")
+            if len(position) == 2:
+                feature.set(**position)
+            feature.set(**_ints(values, "rotation", "weight", "size"))
+
+    def _control_motion(self, content: Any) -> None:
+        now = time.monotonic()
+        self._sync_angle = now - self._last_motion > _ANGLE_SYNC_S
+        self._last_motion = now
+        if not isinstance(content, dict):
+            return
+        for axis, name in (("yaw", "yawServo"), ("pitch", "pitchServo")):
+            servo = _ints(content.get(name), "rotate", "angle", "speed")
+            if "rotate" in servo or "angle" not in servo:
+                continue
+            spring = content[name].get("spring")
+            if "speed" in servo:
+                stiffness, damping = spring_for_speed(servo["speed"])
+            else:
+                spring = spring if isinstance(spring, dict) else {}
+                stiffness = _spring_value(spring, "stiffness", DEFAULT_STIFFNESS)
+                damping = _spring_value(spring, "damping", DEFAULT_DAMPING)
+            self._move(**{axis: servo["angle"]}, spring=(stiffness, damping))
+
+    def _move(
+        self,
+        yaw: int | None = None,
+        pitch: int | None = None,
+        *,
+        spring: tuple[float, float],
+    ) -> None:
+        mode = self._sim.mode
+        self._sim.move_head(yaw, pitch, spring, sync=self._sync_angle)
+        if self._sim.mode != mode:
+            self._start(self._sim.broadcast_state())
+
+    # -- text messages ------------------------------------------------------ #
+    def _text_message(self, content: Any) -> None:
+        values = content if isinstance(content, dict) else {}
+        name, text = (
+            value if isinstance(value, str) else ""
+            for value in (values.get("name"), values.get("content"))
+        )
+        # JSON can hold half a surrogate pair, which could not be sent on.
+        bubble = f"{name} says: {text}".encode(errors="replace").decode()
+        self._start(self._show_bubble(bubble))
+        self._start(self._move_mouth())
+        self._start(self._nod())
+        if _HAPPY_WORDS & set(text.lower().split()):
+            self._start(self._look_happy())
+
+    async def _show_bubble(self, text: str) -> None:
+        self._sim.speech_text = text
+        await asyncio.sleep(_BUBBLE_S)
+        self._sim.speech_text = ""
+
+    async def _move_mouth(self) -> None:
+        avatar = self._sim.avatar
+        avatar.talkers += 1
+        await asyncio.sleep(_SPEAKING_S)
+        avatar.talkers -= 1
+
+    async def _look_happy(self) -> None:
+        previous = self._sim.expression
+        self._sim.set_expression(contract.EXPRESSION_BY_INDEX.index("happy"))
+        await asyncio.sleep(_HAPPY_S)
+        self._sim.set_expression(previous)
+
+    async def _nod(self) -> None:
+        """The small head movement that goes with speaking."""
+        await asyncio.sleep(random.uniform(1.0, _SPEAKING_S))
+        if self._sim.head_is_moving:
+            return
+        yaw, pitch = read_head(*self._sim.head_pose())
+        if random.random() < 0.5:
+            pitch += random.randint(-20, 50)
+        else:
+            yaw += random.randint(-40, 40)
+            pitch += random.randint(-20, 20)
+        self._move(yaw, pitch, spring=spring_for_speed(random.randint(100, 200)))
+
+    # -- dances --------------------------------------------------------------- #
+    def _start_dance(self, content: Any) -> None:
+        if not isinstance(content, list) or not content:
+            return
+        if self._dance is not None:
+            self._dance.cancel()
+        self._dance = self._start(self._play_dance(content))
+
+    async def _play_dance(self, keyframes: list) -> None:
+        for keyframe in keyframes:
+            values = keyframe if isinstance(keyframe, dict) else {}
+            self._show_keyframe(values)
+            duration = _ints(values, "durationMs").get("durationMs", 0)
+            await asyncio.sleep(max(duration, 0) / 1000)
+
+    def _show_keyframe(self, keyframe: dict) -> None:
+        """Apply a whole keyframe: unlike in other commands, missing values are 0."""
+        names = ("x", "y", "rotation", "weight", "size")
+        for feature, values in self._features(keyframe):
+            feature.set(**(dict.fromkeys(names, 0) | _ints(values, *names)))
+        for axis, name in (("yaw", "yawServo"), ("pitch", "pitchServo")):
+            servo = _ints(keyframe.get(name), "angle", "speed")
+            spring = spring_for_speed(servo.get("speed", 0))
+            self._move(**{axis: servo.get("angle", 0)}, spring=spring)
+        self._sim.set_leds(
+            _color(keyframe.get("leftRgbColor")), _color(keyframe.get("rightRgbColor"))
+        )
+
+
+_JSON_COMMANDS = {
+    DataType.CONTROL_AVATAR: RemoteClient._control_avatar,
+    DataType.CONTROL_MOTION: RemoteClient._control_motion,
+    DataType.TEXT_MESSAGE: RemoteClient._text_message,
+    DataType.DANCE: RemoteClient._start_dance,
+}

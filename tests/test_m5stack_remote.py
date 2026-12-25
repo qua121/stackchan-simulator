@@ -1,0 +1,200 @@
+"""Tests for the product's remote control connection (web/m5stack_remote.py)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+from websockets.asyncio.server import serve
+
+from stackchan_sim.web import contract, m5stack_remote
+from stackchan_sim.web.m5stack_remote import DataType, RemoteClient, encode
+from stackchan_sim.web.simloop import SimLoop
+
+
+async def _noop(_msg: dict) -> None:
+    return None
+
+
+@pytest.fixture
+def sim() -> SimLoop:
+    return SimLoop(_noop, profile="m5stack")
+
+
+@pytest.fixture
+def client(sim: SimLoop) -> RemoteClient:
+    return RemoteClient(sim, "http://127.0.0.1:1")
+
+
+def _send(client: RemoteClient, kind: int, content: object) -> None:
+    assert client.handle(encode(kind, json.dumps(content).encode())) is None
+
+
+def _device_angles(sim: SimLoop) -> tuple[float, float]:
+    return tuple(round(a) for a in (sim._motion.yaw._goal, sim._motion.pitch._goal))
+
+
+def test_url_and_frame_format() -> None:
+    expected = "://h:1/stackChan/ws?deviceType=StackChan"
+    assert m5stack_remote.websocket_url("http://h:1/") == "ws" + expected
+    assert m5stack_remote.websocket_url("https://h:1") == "wss" + expected
+    assert encode(0x0E, b"abc") == b"\x0e\x00\x00\x00\x03abc"
+
+
+def test_queries_get_replies(client: RemoteClient) -> None:
+    assert client.handle(b"\x10") == encode(DataType.PONG)
+    assert client.handle(encode(DataType.GET_DEVICE_NAME)).endswith(b"StackChan")
+    client.handle(encode(DataType.SET_DEVICE_NAME, "ロボ".encode()))
+    reply = client.handle(encode(DataType.GET_DEVICE_NAME))
+    assert reply == encode(DataType.GET_DEVICE_NAME, "ロボ".encode())
+    assert client.handle(encode(DataType.START_CAMERA)) == "camera stream started"
+
+
+def test_avatar_control_changes_only_what_it_names(client, sim) -> None:
+    _send(client, DataType.CONTROL_AVATAR, {
+        "leftEye": {"x": 50, "y": -300, "weight": 40},
+        "rightEye": {"x": 50, "size": 20, "rotation": 1.5},
+        "mouth": None,
+    })
+    left, right = sim.avatar.left_eye, sim.avatar.right_eye
+    assert (left.x, left.y, left.weight, left.size) == (50, -100, 40, 0)
+    # A position needs both x and y; values that are not integers are ignored.
+    assert (right.x, right.size, right.rotation, right.weight) == (0, 20, 0, 100)
+
+
+def test_motion_control(client, sim) -> None:
+    _send(client, DataType.CONTROL_MOTION, {
+        "yawServo": {"angle": 300, "speed": 1000}, "pitchServo": {"angle": 5000},
+    })
+    assert _device_angles(sim) == (300, 870)
+    assert sim._motion.yaw._stiffness == 650.0
+    assert sim._motion.pitch._stiffness == 170.0
+    _send(client, DataType.CONTROL_MOTION, {
+        "yawServo": {"rotate": 500, "angle": 0},  # rotation is not simulated
+        "pitchServo": {"angle": 100, "spring": {"stiffness": 50, "damping": 1e999}},
+    })
+    assert _device_angles(sim) == (300, 100)
+    assert (sim._motion.pitch._stiffness, sim._motion.pitch._damping) == (50.0, 26.0)
+
+
+def test_dashboards_hear_that_a_dance_leaves_idle_mode() -> None:
+    sent = []
+
+    async def broadcast(message: dict) -> None:
+        sent.append(message)
+
+    async def scenario() -> None:
+        sim = SimLoop(broadcast, profile="m5stack")
+        sim.set_mode(contract.MODE_IDLE)
+        _send(RemoteClient(sim, "http://127.0.0.1:1"), DataType.DANCE, [{}])
+        await asyncio.sleep(0.01)
+
+    asyncio.run(scenario())
+    assert [message["mode"] for message in sent] == [contract.MODE_MANUAL]
+
+
+def test_quick_commands_keep_the_momentum(client, sim) -> None:
+    def velocity_after_second_command(gap: float) -> float:
+        _send(client, DataType.CONTROL_MOTION, {"yawServo": {"angle": 900}})
+        for _ in range(6):
+            sim._tick(8)
+        client._last_motion -= gap
+        _send(client, DataType.CONTROL_MOTION, {"yawServo": {"angle": 901}})
+        return sim._motion.yaw._velocity
+
+    assert velocity_after_second_command(3.0) == 0.0
+    assert velocity_after_second_command(0.0) > 0.0
+
+
+@pytest.mark.parametrize("payload", [
+    b"", b"{", b"\xff", b"null", b"[1]", b'"x"', b'{"yawServo": 3, "leftEye": []}',
+    b'{"yawServo": {"angle": 99999999999999}}', b"[" * 100_000,
+])
+def test_bad_content_is_ignored(client, sim, payload: bytes) -> None:
+    before = _device_angles(sim)
+    for kind in (DataType.CONTROL_AVATAR, DataType.CONTROL_MOTION):
+        assert client.handle(encode(kind, payload)) is None
+        assert client.handle(bytes([kind])) is None
+    assert client.handle(b"\xee") is None
+    assert _device_angles(sim) == before
+
+
+def test_text_message(client, sim, monkeypatch) -> None:
+    monkeypatch.setattr(m5stack_remote, "_BUBBLE_S", 0.06)
+    monkeypatch.setattr(m5stack_remote, "_HAPPY_S", 0.03)
+
+    async def scenario() -> None:
+        sim.idle_face = False
+        _send(client, DataType.TEXT_MESSAGE, {"name": "Ann", "content": "Oh HI there"})
+        await asyncio.sleep(0.01)
+        frame = sim._tick(8)
+        assert frame["speech_text"] == "Ann says: Oh HI there"
+        assert not frame["speaking"]  # nothing is read aloud
+        assert frame["expression"] == 1
+        weights = {sim._tick(8)["avatar"]["mouth"]["weight"] for _ in range(60)}
+        assert max(weights) >= 40
+        await asyncio.sleep(0.03)
+        assert sim.expression == 0
+        await asyncio.sleep(0.05)
+        assert sim.speech_text == ""
+        _send(client, DataType.TEXT_MESSAGE, {"name": "\ud800", "content": 1})
+        await asyncio.sleep(0.01)
+        assert sim.speech_text == "? says: "
+
+    asyncio.run(scenario())
+
+
+def test_dance_plays_keyframes_and_is_replaced(client, sim) -> None:
+    async def scenario() -> None:
+        _send(client, DataType.DANCE, [
+            {"yawServo": {"angle": 200, "speed": 500}, "leftEye": {"weight": 80},
+             "leftRgbColor": "#102030", "rightRgbColor": "bad", "durationMs": 20},
+            {"yawServo": {"angle": -200, "speed": 500}, "durationMs": 20},
+        ])
+        await asyncio.sleep(0.01)
+        assert _device_angles(sim) == (200, 30)  # a missing pitch means 0: the limit
+        assert sim.avatar.left_eye.weight == 80
+        assert sim.avatar.right_eye.weight == 0
+        assert (sim.leds[0], sim.leds[11]) == ((16, 32, 48), (0, 0, 0))
+        await asyncio.sleep(0.03)
+        assert _device_angles(sim) == (-200, 30)
+        _send(client, DataType.DANCE, [{"yawServo": {"angle": 100, "speed": 500}}])
+        await asyncio.sleep(0.04)
+        assert _device_angles(sim) == (100, 30)
+
+    asyncio.run(scenario())
+
+
+def test_connects_and_reconnects_like_the_device(sim, monkeypatch) -> None:
+    monkeypatch.setattr(m5stack_remote, "_RETRY_S", 0.01)
+
+    async def scenario() -> None:
+        sessions: asyncio.Queue = asyncio.Queue()
+
+        async def server(ws) -> None:
+            hello = json.loads(await ws.recv())
+            await ws.send("text is ignored")
+            await ws.send(encode(DataType.PING))
+            pong = await ws.recv()
+            request = ws.request
+            sessions.put_nowait(
+                (request.path, request.headers["Authorization"], hello["type"], pong)
+            )
+
+        async with serve(server, "127.0.0.1", 0) as listening:
+            port = listening.sockets[0].getsockname()[1]
+            client = RemoteClient(sim, f"http://127.0.0.1:{port}", lambda: "secret")
+            task = asyncio.create_task(client.run())
+            for _ in range(2):  # the server hangs up after each session
+                assert await asyncio.wait_for(sessions.get(), 5) == (
+                    "/stackChan/ws?deviceType=StackChan", "secret", "hello",
+                    encode(DataType.PONG),
+                )
+            assert sim.idle_face is False
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert sim.idle_face is True
+
+    asyncio.run(scenario())

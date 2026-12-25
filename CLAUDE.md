@@ -36,7 +36,8 @@ section-level citations to it.
   `web/contract.py` is the **single source of truth** for the API/WS interface —
   change it (not ad-hoc strings) when touching the protocol. `web/compat.py` is a
   independent AI_StackChan2-compatible HTTP API; `web/m5stack_mcp.py` serves the official
-  product's MCP tools at `/mcp`; `web/ai/` holds swappable LLM/TTS/STT
+  product's MCP tools at `/mcp`; `web/m5stack_remote.py` connects to a remote
+  control server as that product; `web/ai/` holds swappable LLM/TTS/STT
   providers. three.js is vendored (no runtime CDN). UI is Japanese.
 
 ## Automation map (what lives where)

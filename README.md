@@ -110,6 +110,36 @@ claude mcp add --transport http stackchan http://127.0.0.1:8000/mcp   # Claude C
 `set_head_angles` の説明文には左がマイナスとありますが、公式の Arduino 用ライブラリの
 例では左がプラスです。シミュレータは左をプラスとして動かします。実機では未確認です。
 
+### M5Stack 製品版の遠隔操作
+
+製品版の本体は、AVATAR アプリを開いている間、遠隔操作サーバーへ WebSocket でつなぎ、
+スマートフォンのアプリからの命令を受け取ります。シミュレータも同じ手順で、本体として
+サーバーにつなげます。サーバー側のプログラムを、実機なしで試すためのものです。
+
+```sh
+uv run python scripts/run_web_dashboard.py --server-url http://127.0.0.1:12800
+```
+
+接続先は `{URL}/stackChan/ws?deviceType=StackChan` です。切れたときは5秒おきにつなぎ直します。
+
+| 種類 | 命令 | シミュレータの動作 |
+|---|---|---|
+| `0x03` | ControlAvatar | 目と口の位置、回転、開き具合、大きさを変える |
+| `0x04` | ControlMotion | 首を動かす（速度指定、ばね指定に対応） |
+| `0x05` `0x06` | カメラの開始と停止 | 本体と同じ文を返す（映像は送らない） |
+| `0x07` | TextMessage | 吹き出しを6秒出し、口を2秒動かす。hello、hi、love で喜ぶ |
+| `0x0D` `0x0E` | 本体の名前の設定と取得 | 起動している間だけ覚える |
+| `0x10` | Ping | `0x11` を返す |
+| `0x14` | DanceSequence | 顔、首、LED を順に動かす |
+
+実機と違う点:
+
+- 音声、カメラの映像、受け取った映像の表示、通話、LAN での直接接続、左右の連続回転には
+  対応していません。
+- LED は 0.3 秒かけてではなく、すぐに変わります。
+- 認証には、公開されているコードをビルドしたときと同じ固定の文字列 `hi-stack-chan` を送ります。
+  M5Stack が運営するサーバーや、認証を有効にした公式サーバーにはつながりません。
+
 ## 実機互換モード（AI_StackChan2 HTTP API）
 
 `run_device_emulator.py` は、外部アプリが実機の「AIスタックチャン」と誤認して
@@ -193,6 +223,7 @@ $env:STACKCHAN_LLM_MODEL    = "gpt-4o-mini"
 | `src/stackchan_sim/ik.py` | 2 自由度 注視 逆運動学（解析解） |
 | `src/stackchan_sim/idle.py` | 待機中の首の動き（AI_StackChan2 の動作を参考） |
 | `src/stackchan_sim/web/m5stack_mcp.py` | M5Stack 製品版の MCP ツール（HTTP で提供） |
+| `src/stackchan_sim/web/m5stack_remote.py` | M5Stack 製品版の遠隔操作（本体側の接続） |
 | `src/stackchan_sim/m5stack_avatar.py` | M5Stack 製品版の顔の状態（表情、瞬き、口の動き） |
 | `src/stackchan_sim/m5stack_motion.py` | M5Stack 製品版の首の動き（公式ファームウェアの動作を参考） |
 | `src/stackchan_sim/sim.py` | ヘッドレス実行＋インタラクティブビューア補助 |
@@ -223,7 +254,7 @@ $env:STACKCHAN_LLM_MODEL    = "gpt-4o-mini"
   [`models/stackchan/NOTICE`](models/stackchan/NOTICE) を参照してください。
 - 足のメッシュ（`feet_SCS0009.stl`）は、本家 [stack-chan](https://github.com/stack-chan/stack-chan)
   （Copyright 2021 Shinya Ishikawa、Apache-2.0）のファイルと同じものです。
-- M5Stack 製品版の MCP ツールの説明文と、顔や首の動きに使う値は、
+- M5Stack 製品版の MCP ツールの説明文、顔や首の動きに使う値、遠隔操作の通信形式は、
   [公式ファームウェア](https://github.com/m5stack/StackChan)（MIT）によります。
 - three.js（MIT, three.js authors）を `web/static/vendor/` に同梱しています。
 - 本プロジェクトは **非公式** の Stack-chan シミュレータであり、Stack-chan 本体

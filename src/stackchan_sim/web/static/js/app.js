@@ -122,7 +122,7 @@ function handleMessage(msg) {
 }
 
 function onTelemetry(m) {
-  if (m.stall > 0) {
+  if (typeof m.stall === 'number' && m.stall > 0) {
     state.stall = m.stall;
     state.graph.setStall(m.stall);
   }

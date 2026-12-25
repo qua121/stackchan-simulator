@@ -3,7 +3,7 @@
 The kinematic skeleton (link transforms, joint axes, meshes) comes from the
 rostack-chan CAD model; masses, joint ranges, and actuator force limits are
 overridden with the report-derived values. Link inertia is left to MuJoCo's
-``inertiafromgeom`` so that each link's centre of mass and inertia tensor are
+``inertiafromgeom`` with exact mesh integration so that each link's centre of mass and inertia tensor are
 integrated from the actual mesh volume (the report's uniform-density-solid
 method).
 """
@@ -58,6 +58,9 @@ def build_mjcf(
   <option gravity="0 0 -9.80665" integrator="implicitfast"/>
 
   <default>
+    <!-- "exact" integrates the solid volume. The default ("legacy") overcounts
+         concave meshes, which misplaces the centre of mass of the hollow head. -->
+    <mesh inertia="exact"/>
     <joint damping="0.02" armature="0.001"/>
     <!-- Robot meshes are visual/inertial only (contype=0). MuJoCo collides
          meshes as convex hulls, so the concave head shell spuriously overlaps

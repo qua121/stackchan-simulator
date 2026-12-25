@@ -4,6 +4,9 @@
   <option gravity="0 0 -9.80665" integrator="implicitfast"/>
 
   <default>
+    <!-- "exact" integrates the solid volume. The default ("legacy") overcounts
+         concave meshes, which misplaces the centre of mass of the hollow head. -->
+    <mesh inertia="exact"/>
     <joint damping="0.02" armature="0.001"/>
     <!-- Robot meshes are visual/inertial only (contype=0). MuJoCo collides
          meshes as convex hulls, so the concave head shell spuriously overlaps

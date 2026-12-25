@@ -30,26 +30,18 @@ class StackchanRobot:
         self.model = mujoco.MjModel.from_xml_string(xml)
         self.data = mujoco.MjData(self.model)
 
-        self.pan_jid = self._jid("pan")
-        self.tilt_jid = self._jid("tilt")
+        self.pan_jid = self._id(mujoco.mjtObj.mjOBJ_JOINT, "pan")
+        self.tilt_jid = self._id(mujoco.mjtObj.mjOBJ_JOINT, "tilt")
         self.pan_qadr = self.model.jnt_qposadr[self.pan_jid]
         self.tilt_qadr = self.model.jnt_qposadr[self.tilt_jid]
-        self.pan_aid = self._aid("pan_act")
-        self.tilt_aid = self._aid("tilt_act")
-        self.head_bid = mujoco.mj_name2id(
-            self.model, mujoco.mjtObj.mjOBJ_BODY, "head"
-        )
-        self.gaze_sid = mujoco.mj_name2id(
-            self.model, mujoco.mjtObj.mjOBJ_SITE, "gaze"
-        )
+        self.pan_aid = self._id(mujoco.mjtObj.mjOBJ_ACTUATOR, "pan_act")
+        self.tilt_aid = self._id(mujoco.mjtObj.mjOBJ_ACTUATOR, "tilt_act")
+        self.head_bid = self._id(mujoco.mjtObj.mjOBJ_BODY, "head")
+        self.gaze_sid = self._id(mujoco.mjtObj.mjOBJ_SITE, "gaze")
         self.reset()
 
-    # -- id helpers -------------------------------------------------------- #
-    def _jid(self, name: str) -> int:
-        return mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, name)
-
-    def _aid(self, name: str) -> int:
-        return mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
+    def _id(self, objtype: mujoco.mjtObj, name: str) -> int:
+        return mujoco.mj_name2id(self.model, objtype, name)
 
     # -- state ------------------------------------------------------------- #
     def reset(self, pan: float = 0.0, tilt: float | None = None) -> None:
@@ -58,8 +50,7 @@ class StackchanRobot:
             tilt = params.TILT_NEUTRAL
         self.data.qpos[self.pan_qadr] = pan
         self.data.qpos[self.tilt_qadr] = tilt
-        self.data.ctrl[self.pan_aid] = pan
-        self.data.ctrl[self.tilt_aid] = tilt
+        self.set_target(pan, tilt)
         mujoco.mj_forward(self.model, self.data)
 
     @property

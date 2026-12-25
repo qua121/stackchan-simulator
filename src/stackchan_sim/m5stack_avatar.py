@@ -1,0 +1,106 @@
+"""Face of the official M5Stack StackChan (K151) firmware.
+
+Independent implementation of the state behind the default face in
+``m5stack/StackChan`` (0ba4c6b, ``firmware/main/stackchan/avatar`` and
+``modifiers``): two eyes and a mouth, each with a position (-100..100), a rotation
+(0.1 deg), a weight (0..100: how far the eyelid or the mouth is open) and a size
+(-100..100). The browser only draws them (``web/static/js/face_renderer.js``).
+
+Not modelled: the small random face changes while idle, and decorations such as
+hearts and sweat drops.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from dataclasses import dataclass, replace
+
+# Emotion -> (eyelid weight, rotation of the left eye; the right eye is mirrored).
+_EMOTIONS = {
+    "neutral": (100, 0),
+    "happy": (72, 1550),
+    "angry": (70, 450),
+    "sad": (70, -400),
+    "doubt": (75, 0),
+    "sleepy": (35, -50),
+}
+
+_BLINK_OPEN_S = 5.2  # plus up to 0.5 s
+_BLINK_CLOSED_S = 0.2
+_BLINK_WEIGHT = 25
+_BREATH_CYCLE_S = 6.6
+_BREATH_STEP_S = 0.6
+_BREATH_AMPLITUDE = 16
+_MOUTH_INTERVAL_S = 0.18
+
+
+def _clamp(value: int, low: int, high: int) -> int:
+    return min(max(value, low), high)
+
+
+@dataclass
+class Feature:
+    x: int = 0
+    y: int = 0
+    rotation: int = 0
+    weight: int = 0
+    size: int = 0
+
+    def set(self, **values: int) -> None:
+        """Set some of the values, limited to their ranges."""
+        for name, value in values.items():
+            if name != "rotation":
+                value = _clamp(value, 0 if name == "weight" else -100, 100)
+            setattr(self, name, value)
+
+
+class Avatar:
+    def __init__(self, rng: random.Random | None = None):
+        self._rng = rng or random.Random()
+        self.left_eye = Feature(weight=100)
+        self.right_eye = Feature(weight=100)
+        self.mouth = Feature()
+        self._next_blink: float | None = None
+        self._next_mouth: float | None = None  # None while silent
+        self._mouth_is_open = False
+
+    def set_emotion(self, name: str) -> None:
+        weight, rotation = _EMOTIONS[name]
+        self.left_eye.set(weight=weight, rotation=rotation)
+        self.right_eye.set(weight=weight, rotation=-rotation)
+
+    def frame(self, t: float, speaking: bool) -> dict[str, dict[str, int]]:
+        """The features to draw at time ``t`` (s), with blinking and breathing."""
+        self._move_mouth(t, speaking)
+        breath_t = t // _BREATH_STEP_S * _BREATH_STEP_S
+        breath = int(
+            _BREATH_AMPLITUDE * math.sin(2 * math.pi * breath_t / _BREATH_CYCLE_S)
+        )
+        blinking = self._blinking(t)
+        result = {}
+        for name in ("left_eye", "right_eye", "mouth"):
+            feature = replace(getattr(self, name))
+            feature.set(y=feature.y + breath)
+            if blinking and name != "mouth":
+                feature.weight = _BLINK_WEIGHT
+            result[name] = vars(feature)
+        return result
+
+    def _blinking(self, t: float) -> bool:
+        if self._next_blink is None or t >= self._next_blink + _BLINK_CLOSED_S:
+            self._next_blink = t + _BLINK_OPEN_S + self._rng.uniform(0.0, 0.5)
+        return t >= self._next_blink
+
+    def _move_mouth(self, t: float, speaking: bool) -> None:
+        if not speaking:
+            if self._next_mouth is not None:
+                self._next_mouth = None
+                self.mouth.weight = 0
+        elif self._next_mouth is None:
+            self._next_mouth = t + _MOUTH_INTERVAL_S
+        elif t >= self._next_mouth:
+            self._next_mouth = t + _MOUTH_INTERVAL_S
+            self._mouth_is_open = not self._mouth_is_open
+            low, high = (40, 80) if self._mouth_is_open else (0, 20)
+            self.mouth.weight = self._rng.randint(low, high)

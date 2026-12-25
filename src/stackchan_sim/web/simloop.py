@@ -21,6 +21,7 @@ import numpy as np
 from .. import ik, params
 from ..controller import ServoController, set_pd_gains
 from ..idle import IdleMotion
+from ..m5stack_avatar import Avatar
 from ..m5stack_motion import HeadMotion, from_device, to_device
 from ..robot import StackchanRobot
 from . import contract
@@ -66,7 +67,9 @@ class SimLoop:
         self.volume = 180
         self.speaker = 3
         self.led = True
-        # Official M5Stack product: body LEDs and reminders.
+        # Official M5Stack product: face, body LEDs and reminders.
+        self.avatar = Avatar()
+        self._avatar_t = 0.0  # keeps running during playback, unlike _t
         self.leds = [(0, 0, 0)] * contract.LED_COUNT
         self.reminders = Reminders()
         self.role = ""
@@ -149,7 +152,8 @@ class SimLoop:
             speech_text=self.speech_text,
             speaking=self.speaking,
             leds=self.leds,
-            reminder=self.reminders.notices[-1] if self.reminders.notices else None,
+            avatar=self._avatar_frame(self.speaking),
+            reminder=self._reminder_notice(),
         )
         if self.rec_state == contract.REC_RECORDING:
             self._frames.append(tuple(frame[f] for f in contract.TELEMETRY_FIELDS))
@@ -196,6 +200,16 @@ class SimLoop:
             return 0.0
         return 0.5 + 0.5 * math.sin(2.0 * math.pi * 8.0 * self._t)
 
+    def _reminder_notice(self) -> str | None:
+        return self.reminders.notices[-1] if self.reminders.notices else None
+
+    def _avatar_frame(self, speaking: bool) -> dict | None:
+        """The product's face, or None for the other configurations."""
+        if not params.MASS_PROFILES[self.profile].m5stack_motion:
+            return None
+        self._avatar_t += 1.0 / contract.TELEMETRY_HZ
+        return self.avatar.frame(self._avatar_t, speaking)
+
     def _gaze_error(self, pivot: np.ndarray) -> float | None:
         desired = self.gaze_target - pivot
         norm = np.linalg.norm(desired)
@@ -218,6 +232,8 @@ class SimLoop:
             rec_state=self.rec_state,
             frame_idx=idx,
             rec_len=len(self._frames),
+            avatar=self._avatar_frame(speaking=False),
+            reminder=self._reminder_notice(),
             **row,
         )
         self._play_idx = idx + 1
@@ -363,6 +379,7 @@ class SimLoop:
         if not 0 <= idx < len(contract.EXPRESSION_BY_INDEX):
             raise ValueError(f"expression index out of range: {idx}")
         self.expression = idx
+        self.avatar.set_emotion(contract.EXPRESSION_BY_INDEX[idx])
 
     def set_setting(
         self,
@@ -406,6 +423,7 @@ class SimLoop:
         self.speech_text = ""
         self.speaking = False
         self._speech_until = 0.0
+        self.avatar = Avatar()
         self.leds = [(0, 0, 0)] * contract.LED_COUNT
         self.reminders = Reminders()
 

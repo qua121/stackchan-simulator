@@ -6,6 +6,8 @@
 // 矩形の眉（Angry/Sad 傾斜・Happy 上げ）、呼吸 sin、表情オーバーレイ
 // （Angry/Sad=三角の瞼、Happy/Sleepy=背景色で欠く）、ランダムサッケード。
 //
+// M5Stack 製品版の構成では、サーバから届く部品の状態で製品版の顔を描く。
+//
 // 表情インデックス（AI_StackChan2 /face 準拠）:
 //   0=neutral 1=happy 2=sleepy 3=doubt 4=sad 5=angry
 const EXPRESSIONS = ['neutral', 'happy', 'sleepy', 'doubt', 'sad', 'angry'];
@@ -28,6 +30,14 @@ const GAZE_PX = 10;          // 視線オフセットの最大px（本家は ×3
 const BROW_W = 42, BROW_H = 8;
 const MOUTH = { minW: 48, maxW: 90, minH: 8, maxH: 56 };
 
+// M5Stack 製品版の既定の顔。画面中央からの座標（公式ファームウェアの値）。
+const PRODUCT = {
+  eyeX: 70, eyeY: -16,
+  mouthY: 26,
+  offset: 16,                    // x, y の ±100 に対応する px
+  eyeMin: 8, eyeMax: 32,         // size の -100 と 100 に対応する直径
+};
+
 export class FaceRenderer {
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -38,6 +48,7 @@ export class FaceRenderer {
     this.expression = 0;
     this.mouthOpen = 0;
     this.gazeMode = 'follow';       // follow | saccade | both
+    this.avatar = null;             // 製品版の顔の部品（null なら本家風の顔）
     this._followX = 0;              // pan/tilt 由来 (-1..1)
     this._followY = 0;
     this._saccadeX = 0;             // ランダム (-1..1)
@@ -60,7 +71,8 @@ export class FaceRenderer {
   onChange(cb) { this._onChange = cb; }
 
   // app.js のテレメトリから呼ばれる
-  update({ expression, mouthOpen, pan, tilt, panRange, tiltRange, gazeMode }) {
+  update({ expression, mouthOpen, pan, tilt, panRange, tiltRange, gazeMode, avatar }) {
+    this.avatar = avatar ?? null;
     if (typeof expression === 'number') this.expression = expression;
     if (typeof mouthOpen === 'number') this.mouthOpen = mouthOpen;
     if (gazeMode) this.gazeMode = gazeMode;
@@ -111,8 +123,48 @@ export class FaceRenderer {
       this._nextSaccade = now + 500 + Math.random() * 2000;
     }
 
-    this._draw(breath);
+    if (this.avatar) this._drawProduct(this.avatar);
+    else this._draw(breath);
     if (this._onChange) this._onChange();
+  }
+
+  // 製品版の顔: 円い目をまぶた（背景色の四角）で隠し、口は開くほど縦長になる
+  _drawProduct({ left_eye: left, right_eye: right, mouth }) {
+    const ctx = this.ctx;
+    ctx.fillStyle = BG;
+    ctx.fillRect(0, 0, W, H);
+
+    const place = (part, x, y, draw) => {
+      ctx.save();
+      ctx.translate(
+        W / 2 + x + (part.x / 100) * PRODUCT.offset,
+        H / 2 + y + (part.y / 100) * PRODUCT.offset,
+      );
+      ctx.rotate((part.rotation / 1800) * Math.PI);
+      draw();
+      ctx.restore();
+    };
+    for (const [eye, side] of [[left, -1], [right, 1]]) {
+      place(eye, side * PRODUCT.eyeX, PRODUCT.eyeY, () => {
+        const d = PRODUCT.eyeMin + ((eye.size + 100) / 200) * (PRODUCT.eyeMax - PRODUCT.eyeMin);
+        ctx.fillStyle = FG;
+        ctx.beginPath();
+        ctx.arc(0, 0, d / 2, 0, Math.PI * 2);
+        ctx.fill();
+        // 縁のにじみが残らないよう、外側へ 1px 広げる
+        ctx.fillStyle = BG;
+        ctx.fillRect(-d / 2 - 1, -d / 2 - 1 - d, d + 2, d + 1 + d * (1 - eye.weight / 100));
+      });
+    }
+    place(mouth, 0, PRODUCT.mouthY, () => {
+      const open = mouth.weight / 100;
+      const w = 90 - 30 * open;
+      const h = 6 + 44 * open;
+      ctx.fillStyle = FG;
+      ctx.beginPath();
+      ctx.roundRect(-w / 2, -h / 2, w, h, 16 * open);
+      ctx.fill();
+    });
   }
 
   _draw(breath) {

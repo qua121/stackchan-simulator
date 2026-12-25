@@ -140,6 +140,46 @@ uv run python scripts/run_web_dashboard.py --server-url http://127.0.0.1:12800
 - 認証には、公開されているコードをビルドしたときと同じ固定の文字列 `hi-stack-chan` を送ります。
   M5Stack が運営するサーバーや、認証を有効にした公式サーバーにはつながりません。
 
+#### 手元の中継サーバー
+
+アプリ側のプログラムを試すときは、付属の中継サーバーを使えます。アプリと本体の間で、
+公式サーバーと同じ決まりで命令を受け渡します。データベースや鍵は要りません。
+
+```sh
+uv run python scripts/run_remote_relay.py                                             # 中継サーバー (:12800)
+uv run python scripts/run_web_dashboard.py --server-url http://127.0.0.1:12800        # 別の端末で
+```
+
+アプリ側は `ws://127.0.0.1:12800/stackChan/ws?deviceType=App&deviceId=好きな名前` に
+つなぎます。首を左へ 30 度、上へ 40 度向ける例です。
+
+```python
+import asyncio, json
+from websockets.asyncio.client import connect
+
+URL = "ws://127.0.0.1:12800/stackChan/ws?deviceType=App&deviceId=sample"
+MAC = b"0" * 12  # 動かす本体（中継サーバーの既定値）
+
+async def main():
+    async with connect(URL) as ws:
+        command = {"yawServo": {"angle": 300, "speed": 500},
+                   "pitchServo": {"angle": 400, "speed": 500}}
+        payload = MAC + json.dumps(command).encode()
+        await ws.send(b"\x04" + len(payload).to_bytes(4, "big") + payload)
+
+asyncio.run(main())
+```
+
+15 秒以上何も送らないクライアントは切断されます。つなぎ続けるときは、5秒おきに届く
+Ping（`0x10`）に `0x11` を返してください。
+
+公式サーバーと違う点:
+
+- 認証はありません。`Authorization` は見ず、本体は URL の `mac`（12 文字、省くと 0 が
+  12 個）で区別します。既定では、このパソコンの中からだけつなげます。
+- 本体の名前は、中継サーバーを通して最後に設定されたものを返します（終了すると消えます）。
+- 遠隔操作以外の HTTP API（投稿、ダンスの保存など）はありません。
+
 ## 実機互換モード（AI_StackChan2 HTTP API）
 
 `run_device_emulator.py` は、外部アプリが実機の「AIスタックチャン」と誤認して
@@ -224,6 +264,7 @@ $env:STACKCHAN_LLM_MODEL    = "gpt-4o-mini"
 | `src/stackchan_sim/idle.py` | 待機中の首の動き（AI_StackChan2 の動作を参考） |
 | `src/stackchan_sim/web/m5stack_mcp.py` | M5Stack 製品版の MCP ツール（HTTP で提供） |
 | `src/stackchan_sim/web/m5stack_remote.py` | M5Stack 製品版の遠隔操作（本体側の接続） |
+| `src/stackchan_sim/web/m5stack_relay.py` | 遠隔操作を手元で試すための中継サーバー |
 | `src/stackchan_sim/m5stack_avatar.py` | M5Stack 製品版の顔の状態（表情、瞬き、口の動き） |
 | `src/stackchan_sim/m5stack_motion.py` | M5Stack 製品版の首の動き（公式ファームウェアの動作を参考） |
 | `src/stackchan_sim/sim.py` | ヘッドレス実行＋インタラクティブビューア補助 |

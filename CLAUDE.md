@@ -37,7 +37,7 @@ section-level citations to it.
   change it (not ad-hoc strings) when touching the protocol. `web/compat.py` is a
   independent AI_StackChan2-compatible HTTP API; `web/m5stack_mcp.py` serves the official
   product's MCP tools at `/mcp`; `web/m5stack_remote.py` connects to a remote
-  control server as that product; `web/ai/` holds swappable LLM/TTS/STT
+  control server as that product (`web/m5stack_relay.py` is a local one); `web/ai/` holds swappable LLM/TTS/STT
   providers. three.js is vendored (no runtime CDN). UI is Japanese.
 
 ## Automation map (what lives where)
@@ -124,6 +124,7 @@ low D-gain, oscillate — reproduced by `scripts/run_pd_demo.py`.
 uv sync
 uv run pytest
 uv run python scripts/run_web_dashboard.py         # dashboard (http://127.0.0.1:8000)
+uv run python scripts/run_remote_relay.py          # local remote control server (:12800)
 uv run python scripts/run_device_emulator.py       # dashboard + AI_StackChan2 API (:80)
 uv run python scripts/run_pd_demo.py --no-show     # saves artifacts/pd_step_response.png
 uv run python scripts/run_gaze_demo.py --headless

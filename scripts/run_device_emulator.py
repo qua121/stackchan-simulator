@@ -5,7 +5,7 @@
 ダッシュボードの3D/顔表示にそのまま反映されます。
 
     uv run python scripts/run_device_emulator.py [--host H] [--port P]
-        [--dashboard-port P] [--no-browser]
+        [--dashboard-port P] [--no-idle-motion] [--no-browser]
 
 例(外部アプリからの利用):
     curl "http://127.0.0.1/speech?say=こんにちは"
@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import uvicorn
 
+from stackchan_sim.web import contract
 from stackchan_sim.web.compat import create_compat_app
 from stackchan_sim.web.server import ConnectionManager, create_app
 from stackchan_sim.web.simloop import SimLoop
@@ -33,6 +34,8 @@ from stackchan_sim.web.simloop import SimLoop
 async def _serve(args: argparse.Namespace) -> None:
     manager = ConnectionManager()
     sim = SimLoop(manager.broadcast)
+    if not args.no_idle_motion:
+        sim.set_mode(contract.MODE_IDLE)
 
     # The dashboard app owns the sim's run loop (started in its lifespan); the
     # compat app shares the same sim object and only mutates its state.
@@ -60,6 +63,8 @@ def main() -> None:
                     help="AI_StackChan2 互換 API のポート (実機は 80)")
     ap.add_argument("--dashboard-port", type=int, default=8000,
                     help="ダッシュボードのポート")
+    ap.add_argument("--no-idle-motion", action="store_true",
+                    help="待機中の首の動きを止めて起動する (手動モード)")
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
 

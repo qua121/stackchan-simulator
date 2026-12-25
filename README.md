@@ -54,6 +54,7 @@ uv run pytest
 
 - three.js によるロボットのリアルタイム 3D 表示
 - スライダーによる手動パン／チルト操作
+- 待機モード（実機のように、スライダーの角度を中心に首を小さく動かす）
 - 注視 IK ターゲティング（ターゲットをクリック／ドラッグして頭部に追従させる）
 - サーボのストール（停動）限界を基準としたトルクゲージ付きのライブテレメトリ
 - PD ゲイン（kp／kv）の調整
@@ -96,6 +97,9 @@ curl "http://127.0.0.1/face?expression=1"   # 1=happy
 ```sh
 curl -H "Content-Type: text/plain" --data "あなたは猫です" "http://127.0.0.1/role_set"
 ```
+
+起動時は待機モードで、実機のように首を左右15度、上下10度の範囲で動かします。止める場合は
+`--no-idle-motion` を付けるか、ダッシュボードで「手動」を選んでください。
 
 発話中は笑顔になり、終わると通常の表情に戻ります。実機と同じく要求は1つずつ処理し、
 **発話が終わるまで次の要求への応答を待たせます**。発話時間は文字数からの概算です。
@@ -145,6 +149,7 @@ $env:STACKCHAN_LLM_MODEL    = "gpt-4o-mini"
 | `src/stackchan_sim/robot.py` | MuJoCo モデルのラッパー `StackchanRobot` |
 | `src/stackchan_sim/controller.py` | サーボモデル（速度レート制限＋トルククランプ）、PD ゲイン |
 | `src/stackchan_sim/ik.py` | 2 自由度 注視 逆運動学（解析解） |
+| `src/stackchan_sim/idle.py` | 待機中の首の動き（AI_StackChan2 の動作を参考） |
 | `src/stackchan_sim/sim.py` | ヘッドレス実行＋インタラクティブビューア補助 |
 | `src/stackchan_sim/web/server.py` | Web ダッシュボード用 FastAPI バックエンド＋WebSocket |
 | `src/stackchan_sim/web/simloop.py` | 非同期シミュレーションループ、録画・再生 |

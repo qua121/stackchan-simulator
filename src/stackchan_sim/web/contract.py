@@ -16,8 +16,8 @@ WebSocket protocol
 --------------------------------------------------------------------------------
 Client -> server messages (JSON objects), discriminated by ``type``:
 
-    {"type": "set_mode",    "mode": "manual" | "gaze"}
-    {"type": "set_target",  "pan": <rad>, "tilt": <rad>}        # manual mode
+    {"type": "set_mode",    "mode": "manual" | "gaze" | "idle"}
+    {"type": "set_target",  "pan": <rad>, "tilt": <rad>}        # manual; idle centre
     {"type": "set_gaze",    "x": <m>, "y": <m>, "z": <m>}       # gaze mode, world
     {"type": "set_servo",   "servo": <servo key>}               # rebuilds model
     {"type": "set_profile", "profile": <profile key>}           # rebuilds model
@@ -70,6 +70,8 @@ MSG_ERROR = "error"
 # --- modes & recording states ---------------------------------------------- #
 MODE_MANUAL = "manual"
 MODE_GAZE = "gaze"
+MODE_IDLE = "idle"  # small random head motion, as on an idle device
+MODES = (MODE_MANUAL, MODE_GAZE, MODE_IDLE)
 
 REC_IDLE = "idle"
 REC_RECORDING = "recording"

@@ -36,3 +36,25 @@ def test_slew_time_follows_servo_speed(mode: str) -> None:
     ideal = goal / sim._controller.max_speed
     # The head lags its command a little, but never beats the speed limit much.
     assert 0.9 * ideal <= sim._t - start <= ideal + 0.2
+
+
+def test_speech_is_happy_then_neutral() -> None:
+    sim = SimLoop(_noop)
+    sim.set_expression(5)
+    sim.speak("こんにちは")
+    frame = sim._tick(8)
+    assert (frame["expression"], frame["speaking"]) == (1, True)
+    assert frame["speech_text"] == "こんにちは"
+    while sim.speaking:
+        frame = sim._tick(8)
+    assert (frame["expression"], frame["mouth_open"]) == (0, 0.0)
+    assert (frame["speaking"], frame["speech_text"]) == (False, "")
+
+
+def test_thinking_bubble_is_not_speech() -> None:
+    sim = SimLoop(_noop)
+    sim.speak("話の途中")  # interrupted by the microphone
+    sim.show_face("doubt", "考え中…")
+    frame = sim._tick(8)
+    assert (frame["speaking"], frame["mouth_open"]) == (False, 0.0)
+    assert (frame["expression"], frame["speech_text"]) == (3, "考え中…")

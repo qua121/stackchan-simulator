@@ -97,6 +97,11 @@ curl "http://127.0.0.1/face?expression=1"   # 1=happy
 curl -H "Content-Type: text/plain" --data "あなたは猫です" "http://127.0.0.1/role_set"
 ```
 
+発話中は笑顔になり、終わると通常の表情に戻ります。実機と同じく要求は1つずつ処理し、
+**発話が終わるまで次の要求への応答を待たせます**。発話時間は文字数からの概算です。
+`/chat` は直近の会話履歴も LLM に送り、待つ間は「考え中…」と表示します。LLM の呼び出しに
+失敗すると「わかりません」と答えます。履歴は `/role_set` で消えます。
+
 各ルートと `/face` のインデックス→表情の対応は、AI_StackChan2 の公開実装を
 **参考に**、互換性確認のため本プロジェクトで**独自実装**したものです（実機の
 ソースコードやアセットは含みません）。`/chat` を実際の AI 応答にするには、
@@ -145,6 +150,7 @@ $env:STACKCHAN_LLM_MODEL    = "gpt-4o-mini"
 | `src/stackchan_sim/web/simloop.py` | 非同期シミュレーションループ、録画・再生 |
 | `src/stackchan_sim/web/contract.py` | API／WS の共通契約（唯一の真実の源） |
 | `src/stackchan_sim/web/compat.py` | AI_StackChan2 互換 HTTP API |
+| `src/stackchan_sim/web/conversation.py` | 会話の流れ（履歴・考え中・失敗時の応答） |
 | `src/stackchan_sim/web/ai/` | 差し替え可能な AI コンポーネント（LLM/TTS/STT 抽象） |
 | `src/stackchan_sim/web/llm.py` | `web/ai` への薄いファサード（後方互換） |
 | `src/stackchan_sim/web/static/js/face_renderer.js` | 本家準拠の顔描画（320×240、本体モニターに貼付） |

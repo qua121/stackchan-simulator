@@ -1,8 +1,8 @@
 """AI component interfaces and configuration.
 
-The chat component is a plain async callable ``(text, role) -> str | None`` (an
-``str`` reply, or ``None`` to fall back to the echo stub) so existing callers
-stay simple. TTS/STT are Protocols for future server-side adapters; the default
+The chat component is a plain async callable ``(messages) -> str | None``, where
+``messages`` is an OpenAI-style list of role/content dicts. ``None`` falls back to
+the echo stub; an exception means the request failed. TTS/STT are Protocols for future server-side adapters; the default
 implementation runs in the browser, so these are ``None`` here unless a server
 adapter is configured.
 """
@@ -12,8 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Protocol, runtime_checkable
 
-# (user_text, system_role) -> assistant_text, or None to fall back to echo.
-ChatBackend = Callable[[str, str], Awaitable["str | None"]]
+# messages -> assistant_text, or None to fall back to echo.
+ChatBackend = Callable[["list[dict[str, str]]"], Awaitable["str | None"]]
 
 
 @runtime_checkable

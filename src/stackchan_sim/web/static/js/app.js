@@ -149,7 +149,7 @@ function onTelemetry(m) {
     });
   }
   updateSpeechBubble(m.speech_text);
-  if (state.audio) state.audio.syncSpeech(m.speech_text);
+  if (state.audio) state.audio.syncSpeech(m.speaking ? m.speech_text : '');
 
   // 数値表示
   dom.roPan.textContent = `${(m.pan * RAD2DEG).toFixed(1)}°`;

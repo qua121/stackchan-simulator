@@ -19,7 +19,7 @@ import asyncio
 import contextlib
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.websockets import WebSocketState
@@ -115,20 +115,17 @@ def create_app(
     if sim is None:
         sim = SimLoop(manager.broadcast)
     chat = ai.from_env().chat  # swappable LLM; None -> echo
-    state = {"task": None}
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
-        state["task"] = asyncio.create_task(sim.run())
+        task = asyncio.create_task(sim.run())
         try:
             yield
         finally:
             sim.stop()
-            task = state["task"]
-            if task is not None:
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
     app.router.lifespan_context = lifespan
     app.state.sim = sim
@@ -174,13 +171,9 @@ def create_app(
                 # Mic->STT result: run it through the chat component, then speak.
                 if msg.get("type") == contract.MSG_USER_UTTERANCE:
                     text = str(msg.get("text", ""))
-                    reply = None
-                    if chat is not None and text:
-                        try:
-                            reply = await chat(text, sim.role)
-                        except Exception:
-                            reply = None
-                    sim.speak(reply or text)
+                    if text:
+                        text = await ai.chat_or_echo(chat, text, sim.role)
+                    sim.speak(text)
                     continue
                 try:
                     changed = _dispatch(sim, msg)
@@ -191,15 +184,13 @@ def create_app(
                     continue
                 if changed:
                     await manager.broadcast(sim.state_message())
-        except WebSocketDisconnect:
-            pass
-        except Exception:
+        except Exception:  # disconnect or non-JSON-object input: end the session
             pass
         finally:
             manager.disconnect(ws)
 
-    # Mount static frontend last so API routes take precedence. The directory is
-    # built by another agent; create a placeholder if missing so startup works.
+    # Mount static frontend last so API routes take precedence. Create the
+    # directory if missing so startup works.
     _STATIC_DIR.mkdir(parents=True, exist_ok=True)
     app.mount("/", StaticFiles(directory=str(_STATIC_DIR), html=True), name="static")
 

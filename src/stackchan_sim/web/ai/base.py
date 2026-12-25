@@ -16,6 +16,17 @@ from typing import Awaitable, Callable, Protocol, runtime_checkable
 ChatBackend = Callable[[str, str], Awaitable["str | None"]]
 
 
+async def chat_or_echo(chat: ChatBackend | None, text: str, role: str) -> str:
+    """Return the chat reply; echo ``text`` if there is no backend or it fails."""
+    reply: str | None = None
+    if chat is not None:
+        try:
+            reply = await chat(text, role)
+        except Exception:
+            pass  # never surface LLM failures to the client
+    return reply or text
+
+
 @runtime_checkable
 class TTSProvider(Protocol):
     """Text-to-speech. Returns audio bytes, or None to defer to the browser."""

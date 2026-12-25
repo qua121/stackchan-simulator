@@ -29,10 +29,25 @@ def target_at(t: float, pivot: np.ndarray) -> np.ndarray:
     az = 0.8 * math.sin(0.5 * t)          # 左右にスイープ
     el = 0.5 + 0.4 * math.sin(0.9 * t)    # 上下に揺動
     r = 0.4
-    d = np.array([math.cos(el) * math.cos(az),
-                  math.cos(el) * math.sin(az),
-                  math.sin(el)])
-    return pivot + r * d
+    return pivot + r * ik.gaze_direction(pan=-az, tilt=el)
+
+
+def print_summary(robot: StackchanRobot, log: dict[str, np.ndarray],
+                  duration: float, pivot: np.ndarray) -> None:
+    """追従誤差・チルト範囲・ピークトルクを出力する。"""
+    # 追従誤差: 視線方向と目標方向のなす角をサンプリング
+    errs = []
+    for i in range(0, len(log["t"]), 50):
+        want = target_at(log["t"][i], pivot) - pivot
+        want /= np.linalg.norm(want)
+        g = ik.gaze_direction(log["pan"][i], log["tilt"][i])
+        errs.append(math.degrees(math.acos(np.clip(g @ want, -1, 1))))
+    errs = np.array(errs)
+    tilt_deg = np.degrees(log["tilt"])
+    print(f"サーボ={robot.servo_spec.name} 継続時間={duration}s")
+    print(f"視線追従誤差: 平均 {errs.mean():.2f} deg, 最大 {errs.max():.2f} deg")
+    print(f"使用したチルト範囲: {tilt_deg.min():.1f}..{tilt_deg.max():.1f} deg")
+    print(f"チルトトルクのピーク |値|: {np.abs(log['tilt_torque']).max()*1000:.1f} mN*m")
 
 
 def main() -> None:
@@ -56,20 +71,7 @@ def main() -> None:
 
     if args.headless:
         log = sim.rollout(robot, args.duration, control)
-        # 追従誤差: 視線方向と目標方向のなす角をサンプリング
-        errs = []
-        for i in range(0, len(log["t"]), 50):
-            t = log["t"][i]
-            tgt = target_at(t, pivot)
-            want = tgt - pivot
-            want /= np.linalg.norm(want)
-            g = ik.gaze_direction(log["pan"][i], log["tilt"][i])
-            errs.append(math.degrees(math.acos(np.clip(g @ want, -1, 1))))
-        errs = np.array(errs)
-        print(f"サーボ={robot.servo_spec.name} 継続時間={args.duration}s")
-        print(f"視線追従誤差: 平均 {errs.mean():.2f} deg, 最大 {errs.max():.2f} deg")
-        print(f"使用したチルト範囲: {np.degrees(log['tilt']).min():.1f}..{np.degrees(log['tilt']).max():.1f} deg")
-        print(f"チルトトルクのピーク |値|: {np.abs(log['tilt_torque']).max()*1000:.1f} mN*m")
+        print_summary(robot, log, args.duration, pivot)
     else:
         print("移動するターゲットを追従します。終了するにはビューアのウィンドウを閉じてください。")
         sim.launch_viewer(robot, control)

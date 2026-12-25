@@ -22,7 +22,6 @@ export class RobotScene {
     this.model = null;          // /api/model のメタデータ
     this.panAngle = 0;
     this.tiltAngle = 0;
-    this.gazeMode = false;
 
     this._initThree();
     this._animate = this._animate.bind(this);
@@ -68,13 +67,15 @@ export class RobotScene {
     grid.rotation.x = Math.PI / 2;
     this.scene.add(grid);
 
-    const axes = new THREE.AxesHelper(0.08);
-    this.scene.add(axes);
+    this.scene.add(new THREE.AxesHelper(0.08));
 
-    // ルート階層
+    // 階層: scene -> baseGroup ; scene -> panGroup -> headGroup
+    // pan/head はベース原点 (ワールド原点) を基準にした body_pos を持つため
+    // panGroup はシーン直下に置く。中身は build() で組み立てる。
     this.baseGroup = new THREE.Group();
     this.panGroup = new THREE.Group();
     this.headGroup = new THREE.Group();
+    this.panGroup.add(this.headGroup);
     this.scene.add(this.baseGroup);
 
     this.loader = new STLLoader();
@@ -98,65 +99,34 @@ export class RobotScene {
     });
   }
 
-  // /api/model から階層を構築する。
-  async build(model, meshBase = '/meshes/') {
+  // /api/model から階層を構築する (起動時に1回だけ呼ぶ)。
+  async build(model) {
     this.model = model;
-    const s = model.mesh_scale;
+    const { pan, tilt } = model.links;
 
-    // 既存メッシュをクリア (サーボ/構成変更で再構築されうる)
-    this._clearGroup(this.baseGroup);
-    this.scene.remove(this.panGroup);
-    this.panGroup = new THREE.Group();
-    this.headGroup = new THREE.Group();
+    await this._addMesh(this.baseGroup, model.base, 0x9fb0c4);
 
-    // --- base ---
-    const baseMesh = await this._loadMesh(meshBase + model.base.mesh, 0x9fb0c4, s);
-    baseMesh.position.set(...model.base.geom_pos);
-    this.baseGroup.add(baseMesh);
-
-    // --- pan ---
-    const pan = model.links.pan;
     this._panFixedQuat = quatFromWXYZ(pan.body_quat);
-    this._panAxis = pan.joint_axis;
     this.panGroup.position.set(...pan.body_pos);
-    const panMesh = await this._loadMesh(meshBase + pan.mesh, 0x6f7d90, s);
-    panMesh.position.set(...pan.geom_pos);
-    this.panGroup.add(panMesh);
+    await this._addMesh(this.panGroup, pan, 0x6f7d90);
 
-    // --- tilt / head ---
-    const tilt = model.links.tilt;
     this._tiltFixedQuat = quatFromWXYZ(tilt.body_quat);
-    this._tiltAxis = tilt.joint_axis;
     this.headGroup.position.set(...tilt.body_pos);
-    const headMesh = await this._loadMesh(meshBase + tilt.mesh, 0xc4ccd6, s);
-    headMesh.position.set(...tilt.geom_pos);
-    this.headGroup.add(headMesh);
-    this.headMesh = headMesh;
+    this.headMesh = await this._addMesh(this.headGroup, tilt, 0xc4ccd6);
 
-    // 階層: scene -> baseGroup ; scene -> panGroup -> headGroup
-    // pan/head はベース原点 (ワールド原点) を基準にした body_pos を持つため
-    // panGroup はシーン直下に置く。
-    this.panGroup.add(this.headGroup);
     this.scene.add(this.panGroup);
 
     // 注視レイ (頭部ローカル +z = gaze_axis_local)
-    this._gazeAxisLocal = new THREE.Vector3(...model.gaze_axis_local).normalize();
-    if (this.gazeArrow) this.headGroup.remove(this.gazeArrow);
-    this.gazeArrow = new THREE.ArrowHelper(
-      this._gazeAxisLocal.clone(),
+    this.headGroup.add(new THREE.ArrowHelper(
+      new THREE.Vector3(...model.gaze_axis_local).normalize(),
       new THREE.Vector3(0, 0, 0),
       0.18,
       0x38d39f,
       0.03,
       0.02
-    );
-    this.headGroup.add(this.gazeArrow);
+    ));
 
     this._applyAngles();
-    this._frameRobot();
-  }
-
-  _frameRobot() {
     this.controls.target.set(0, 0, 0.06);
     this.controls.update();
   }
@@ -164,7 +134,6 @@ export class RobotScene {
   // 顔(FaceRenderer の canvas)を 3D ヘッドのスクリーン面(+z)に貼り付ける。
   // 組み立て後の実機のように、顔は頭部と一体で pan/tilt に追従する。
   attachFaceCanvas(canvas) {
-    if (!this.headMesh) return;
     this.headMesh.geometry.computeBoundingBox();
     const bb = this.headMesh.geometry.boundingBox;
     const s = this.model.mesh_scale;
@@ -175,7 +144,7 @@ export class RobotScene {
     const headW = (bb.max.x - bb.min.x) * s;
 
     const planeW = headW * 0.72;
-    const planeH = planeW * (H_RATIO);
+    const planeH = planeW * H_RATIO;
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -183,38 +152,30 @@ export class RobotScene {
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(planeW, planeH), mat);
     // 画面の左右が鏡像にならないよう +z 前面に正対させる
     mesh.position.set(cx, cy, frontZ + 0.0015);
-    if (this.faceMesh) this.headGroup.remove(this.faceMesh);
-    this.faceMesh = mesh;
     this.faceTexture = tex;
     this.headGroup.add(mesh);
   }
 
-  async _loadMesh(url, color, scale) {
-    const geom = await new Promise((resolve, reject) => {
-      this.loader.load(url, resolve, undefined, reject);
-    });
+  // part ({ mesh, geom_pos }) の STL を読み込み、group に加えて返す。
+  async _addMesh(group, part, color) {
+    const geom = await this.loader.loadAsync(`/meshes/${part.mesh}`);
     geom.computeVertexNormals();
     const mesh = new THREE.Mesh(geom, this._meshMaterial(color));
-    mesh.scale.set(scale, scale, scale);
+    mesh.scale.setScalar(this.model.mesh_scale);
+    mesh.position.set(...part.geom_pos);
+    group.add(mesh);
     return mesh;
-  }
-
-  _clearGroup(group) {
-    for (let i = group.children.length - 1; i >= 0; i--) {
-      group.remove(group.children[i]);
-    }
   }
 
   // 関節角を階層に反映。FK: 固定 body_quat の後に関節軸まわりの回転を合成する。
   // panGroup.quaternion = fixedQuat * axisAngle(axis, panAngle)
   _applyAngles() {
-    if (!this.model) return;
     this.panGroup.quaternion
       .copy(this._panFixedQuat)
-      .multiply(axisAngleQuat(this._panAxis, this.panAngle));
+      .multiply(axisAngleQuat(this.model.links.pan.joint_axis, this.panAngle));
     this.headGroup.quaternion
       .copy(this._tiltFixedQuat)
-      .multiply(axisAngleQuat(this._tiltAxis, this.tiltAngle));
+      .multiply(axisAngleQuat(this.model.links.tilt.joint_axis, this.tiltAngle));
   }
 
   setAngles(pan, tilt) {
@@ -224,12 +185,11 @@ export class RobotScene {
   }
 
   setGazeMode(on) {
-    this.gazeMode = on;
-    if (this.gazeMarker) this.gazeMarker.visible = on;
+    this.gazeMarker.visible = on;
   }
 
   setGazeTarget(x, y, z) {
-    if (this.gazeMarker) this.gazeMarker.position.set(x, y, z);
+    this.gazeMarker.position.set(x, y, z);
   }
 
   // 画面上の正規化座標 (-1..1) から床面 z=0 のワールド点を返す。なければ null。

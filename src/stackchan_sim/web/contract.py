@@ -44,7 +44,7 @@ Server -> client messages:
 
 from __future__ import annotations
 
-from .. import params
+from .. import model, params
 
 
 # --- client -> server message types ---------------------------------------- #
@@ -84,9 +84,9 @@ REC_PAUSED = "paused"
 EXPRESSION_BY_INDEX = ("neutral", "happy", "sleepy", "doubt", "sad", "angry")
 EXPRESSION_NEUTRAL = 0
 
-# Default actuator gains for the web session (match model.build_mjcf defaults).
-DEFAULT_KP = 3.0
-DEFAULT_KV = 0.05
+# Default actuator gains for the web session (same as model.build_mjcf defaults).
+DEFAULT_KP = model.DEFAULT_KP
+DEFAULT_KV = model.DEFAULT_KV
 
 # Telemetry broadcast rate (Hz).
 TELEMETRY_HZ = 60

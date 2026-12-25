@@ -11,6 +11,20 @@ be swapped/operated easily:
 Use :func:`from_env` to build the configured set of components.
 """
 
-from .base import AIComponents, ChatBackend, STTProvider, TTSProvider, from_env
+from .base import (
+    AIComponents,
+    ChatBackend,
+    STTProvider,
+    TTSProvider,
+    chat_or_echo,
+    from_env,
+)
 
-__all__ = ["AIComponents", "ChatBackend", "STTProvider", "TTSProvider", "from_env"]
+__all__ = [
+    "AIComponents",
+    "ChatBackend",
+    "STTProvider",
+    "TTSProvider",
+    "chat_or_echo",
+    "from_env",
+]

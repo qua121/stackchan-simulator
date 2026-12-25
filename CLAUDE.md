@@ -86,7 +86,9 @@ Prefer these over redoing work by hand. Project config under `.claude/` is share
 ## Key modeling decisions (gotchas — and why)
 
 - **Inertia from mesh geometry** (`inertiafromgeom`): the report's uniform-density
-  method; avoids the suspicious rostack-chan auto-inertials.
+  method; avoids the suspicious rostack-chan auto-inertials. Keep
+  `<mesh inertia="exact">`: MuJoCo's default (`legacy`) overcounts concave meshes
+  and misplaces the head's centre of mass.
 - **Mass profiles** reuse the rostack-chan CAD distribution (head 43.8%) rescaled
   to the official total: `report`=187.2 g, `rt`=145 g, `cad`=316 g. Per-part
   masses are unknown in primary sources (documented estimate).
@@ -107,7 +109,7 @@ Prefer these over redoing work by hand. Project config under `.claude/` is share
 ## Behavior note
 
 Base is fixed to the world, so the head can't fall; static hold torque is small
-(~5 mN·m, grows with tilt). The top-heavy effect is **dynamic**: fast slews / high
+(~14 mN·m at 85° tilt, grows with tilt). The top-heavy effect is **dynamic**: fast slews / high
 PD gains saturate the actuator at the stall limit (~226 mN·m for SCS0009) and, with
 low D-gain, oscillate — reproduced by `scripts/run_pd_demo.py`.
 

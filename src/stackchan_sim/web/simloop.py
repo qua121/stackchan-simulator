@@ -21,6 +21,7 @@ import numpy as np
 from .. import ik, params
 from ..controller import ServoController, set_pd_gains
 from ..idle import IdleMotion
+from ..m5stack_motion import HeadMotion, to_device
 from ..robot import StackchanRobot
 from . import contract
 
@@ -78,7 +79,7 @@ class SimLoop:
 
         self._robot, self._controller = self._build(kp, kv)
         self._t = 0.0
-        self._restart_idle()
+        self._restart_motion()
         self._running = False
 
     # -- construction ------------------------------------------------------ #
@@ -157,7 +158,9 @@ class SimLoop:
         """
         if self.mode == contract.MODE_GAZE:
             pivot = self._robot.head_pivot()
-            pan, tilt, _clamped = ik.gaze_ik(self.gaze_target, pivot)
+            pan, tilt, _clamped = ik.gaze_ik(
+                self.gaze_target, pivot, self._robot.limits
+            )
             gaze_err = self._gaze_error(pivot)
         elif self.mode == contract.MODE_IDLE:
             home = (self.manual_pan, self.manual_tilt)
@@ -166,7 +169,9 @@ class SimLoop:
         else:
             pan, tilt = self.manual_pan, self.manual_tilt
             gaze_err = None
-        for _ in range(substeps):
+        for i in range(substeps):
+            if self.mode == contract.MODE_MANUAL and self._motion is not None:
+                pan, tilt = self._motion.target(self._t + i * self._robot.dt)
             self._controller.command(pan, tilt)
             self._robot.step()
         return gaze_err
@@ -228,15 +233,32 @@ class SimLoop:
         if mode == contract.MODE_GAZE:
             self._controller.reset_command()
         elif mode == contract.MODE_IDLE:
-            self._restart_idle()
+            self._restart_motion()
+        else:
+            self._restart_motion()
+            self.set_target(self.manual_pan, self.manual_tilt)
 
-    def _restart_idle(self) -> None:
-        """Start the idle motion from the current head pose."""
-        self._idle = IdleMotion(self._t, self._robot.pan, self._robot.tilt)
+    def _restart_motion(self) -> None:
+        """Restart the motion generators from the current head pose."""
+        pose = (self._t, self._robot.pan, self._robot.tilt)
+        limits = self._robot.limits
+        self._idle = IdleMotion(*pose, limits=limits)
+        profile = params.MASS_PROFILES[self.profile]
+        self._motion = HeadMotion(*pose, limits) if profile.m5stack_motion else None
 
-    def set_target(self, pan: float, tilt: float) -> None:
-        self.manual_pan = float(pan)
-        self.manual_tilt = float(tilt)
+    def set_target(self, pan: float, tilt: float, speed: int | None = None) -> None:
+        """Set the manual target (rad), clamped to the joint limits.
+
+        ``speed`` (0-1000) only applies to the M5Stack product configuration.
+        """
+        limits = self._robot.limits
+        self.manual_pan = min(max(float(pan), limits.pan_min), limits.pan_max)
+        self.manual_tilt = min(max(float(tilt), limits.tilt_min), limits.tilt_max)
+        if self._motion is not None:
+            yaw, pitch = to_device(self.manual_pan, self.manual_tilt)
+            now_yaw, now_pitch = to_device(self._robot.pan, self._robot.tilt)
+            self._motion.yaw.move(yaw, now_yaw, speed)
+            self._motion.pitch.move(pitch, now_pitch, speed)
 
     def set_gaze(self, x: float, y: float, z: float) -> None:
         self.gaze_target = np.array([float(x), float(y), float(z)], dtype=float)
@@ -256,6 +278,9 @@ class SimLoop:
         if profile not in params.MASS_PROFILES:
             raise ValueError(f"unknown profile: {profile!r}")
         self.profile = profile
+        limits = params.MASS_PROFILES[profile].limits
+        self.manual_pan = min(max(self.manual_pan, limits.pan_min), limits.pan_max)
+        self.manual_tilt = min(max(self.manual_tilt, limits.tilt_min), limits.tilt_max)
         self._rebuild()
 
     # -- avatar / speech / device settings (HTTP-compat layer) ------------- #
@@ -326,7 +351,7 @@ class SimLoop:
         self._robot, self._controller = self._build(self.kp, self.kv)
         if self.mode == contract.MODE_MANUAL:
             self._robot.set_target(self.manual_pan, self.manual_tilt)
-        self._restart_idle()
+        self._restart_motion()
 
     def reset(self) -> None:
         self.manual_pan = 0.0
@@ -334,7 +359,7 @@ class SimLoop:
         self._robot.reset(self.manual_pan, self.manual_tilt)
         self._controller.reset_command()
         self._t = 0.0
-        self._restart_idle()
+        self._restart_motion()
         self.expression = contract.EXPRESSION_NEUTRAL
         self.speech_text = ""
         self.speaking = False

@@ -71,7 +71,7 @@ def _dispatch(loop: SimLoop, msg: dict) -> bool:
     if mtype == contract.MSG_SET_MODE:
         loop.set_mode(msg["mode"])
     elif mtype == contract.MSG_SET_TARGET:
-        loop.set_target(msg["pan"], msg["tilt"])
+        loop.set_target(msg["pan"], msg["tilt"], msg.get("speed"))
         return False
     elif mtype == contract.MSG_SET_GAZE:
         loop.set_gaze(msg["x"], msg["y"], msg["z"])

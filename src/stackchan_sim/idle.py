@@ -29,8 +29,14 @@ class IdleMotion:
     """Generates pan/tilt targets (rad) for the idle head."""
 
     def __init__(
-        self, t: float, pan: float, tilt: float, rng: random.Random | None = None
+        self,
+        t: float,
+        pan: float,
+        tilt: float,
+        rng: random.Random | None = None,
+        limits: params.JointLimits = params.LIMITS,
     ):
+        self._limits = limits
         self._rng = rng or random.Random()
         self._offset = (0, 0)  # whole degrees, truncated as on the device
         self._next_gaze = t + FIRST_GAZE_S
@@ -56,7 +62,7 @@ class IdleMotion:
         return pan, tilt
 
     def _begin_move(self, t: float, home: tuple[float, float]) -> None:
-        limits = params.LIMITS
+        limits = self._limits
         pan = home[0] + math.radians(self._offset[0])
         tilt = home[1] + math.radians(self._offset[1])
         self._start = self._goal

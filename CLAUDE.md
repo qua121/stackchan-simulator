@@ -92,6 +92,9 @@ Prefer these over redoing work by hand. Project config under `.claude/` is share
 - **Mass profiles** reuse the rostack-chan CAD distribution (head 43.8%) rescaled
   to the official total: `report`=187.2 g, `rt`=145 g, `cad`=316 g. Per-part
   masses are unknown in primary sources (documented estimate).
+- **`m5stack` profile** (official product, K151): own joint limits plus the
+  firmware's spring motion for manual targets (`m5stack_motion.py`). Its device
+  yaw is positive to the robot's left, so `pan = -yaw`.
 - **Collisions disabled on meshes** (`contype=0`): MuJoCo's convex hulls made the
   concave shell spuriously overlap base/floor and pin tilt. ROM safety comes from
   the report's joint limits, not contact.

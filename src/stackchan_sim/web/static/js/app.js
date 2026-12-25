@@ -24,6 +24,8 @@ const dom = {
 
   panSlider: $('pan-slider'), panValue: $('pan-value'),
   tiltSlider: $('tilt-slider'), tiltValue: $('tilt-value'),
+  speedRow: $('speed-row'),
+  speedSlider: $('speed-slider'), speedValue: $('speed-value'),
   gazeX: $('gaze-x'), gazeXValue: $('gaze-x-value'),
   gazeY: $('gaze-y'), gazeYValue: $('gaze-y-value'),
   gazeZ: $('gaze-z'), gazeZValue: $('gaze-z-value'),
@@ -53,6 +55,7 @@ const dom = {
 // --- アプリ状態 ---
 const state = {
   model: null,
+  limits: null, // 選択中の構成の可動範囲
   mode: 'manual',
   ws: null,
   scene: null,
@@ -137,7 +140,7 @@ function onTelemetry(m) {
 
   // 顔 (表情 / 口パク / 視線) — 3Dヘッドのスクリーン面に反映
   if (state.face) {
-    const lim = state.model ? state.model.limits : null;
+    const lim = state.limits;
     state.face.update({
       expression: m.expression,
       mouthOpen: m.mouth_open,
@@ -239,6 +242,16 @@ function updateProfileStats(profileKey) {
   if (!p) return;
   dom.statMass.textContent = `${(p.total * 1000).toFixed(1)} g`;
   dom.statHeadFrac.textContent = `${(p.head_fraction * 100).toFixed(1)} %`;
+
+  // 可動範囲と速度指定の有無は構成ごとに異なる（範囲外の値はサーバ側でも丸める）
+  const lim = p.limits;
+  state.limits = lim;
+  dom.panSlider.min = (lim.pan_min * RAD2DEG).toFixed(1);
+  dom.panSlider.max = (lim.pan_max * RAD2DEG).toFixed(1);
+  dom.tiltSlider.min = (lim.tilt_min * RAD2DEG).toFixed(1);
+  dom.tiltSlider.max = (lim.tilt_max * RAD2DEG).toFixed(1);
+  dom.speedRow.hidden = !p.has_speed;
+  syncManualLabels();
 }
 
 // =====================================================================
@@ -280,6 +293,9 @@ function bindControls() {
   // 手動: pan/tilt (deg -> rad)
   dom.panSlider.addEventListener('input', sendManual);
   dom.tiltSlider.addEventListener('input', sendManual);
+
+  // 速度は次に角度を動かしたときから使う
+  dom.speedSlider.addEventListener('input', syncManualLabels);
 
   // 注視: x/y/z
   for (const s of [dom.gazeX, dom.gazeY, dom.gazeZ]) {
@@ -347,9 +363,15 @@ function clampInput(input, v) {
 function sendManual() {
   const pan = parseFloat(dom.panSlider.value) * DEG2RAD;
   const tilt = parseFloat(dom.tiltSlider.value) * DEG2RAD;
+  const speed = dom.speedRow.hidden ? undefined : Number(dom.speedSlider.value);
+  syncManualLabels();
+  if (!state.applyingState) wsSend({ type: 'set_target', pan, tilt, speed });
+}
+
+function syncManualLabels() {
   dom.panValue.textContent = `${parseFloat(dom.panSlider.value).toFixed(1)}°`;
   dom.tiltValue.textContent = `${parseFloat(dom.tiltSlider.value).toFixed(1)}°`;
-  if (!state.applyingState) wsSend({ type: 'set_target', pan, tilt });
+  dom.speedValue.textContent = dom.speedSlider.value;
 }
 
 function sendGains() {
@@ -388,12 +410,8 @@ function populateSelectors() {
   dom.servoSelect.value = m.default_servo;
 }
 
-function applyLimits() {
+function initManual() {
   const lim = state.model.limits;
-  dom.panSlider.min = (lim.pan_min * RAD2DEG).toFixed(1);
-  dom.panSlider.max = (lim.pan_max * RAD2DEG).toFixed(1);
-  dom.tiltSlider.min = (lim.tilt_min * RAD2DEG).toFixed(1);
-  dom.tiltSlider.max = (lim.tilt_max * RAD2DEG).toFixed(1);
   dom.tiltSlider.value = (lim.tilt_neutral * RAD2DEG).toFixed(1);
   dom.panSlider.value = '0';
   sendManual();
@@ -428,7 +446,7 @@ async function init() {
   state.graph.setStall(state.stall);
 
   populateSelectors();
-  applyLimits();
+  initManual();
   syncGazeLabels();
 
   await state.scene.build(state.model);

@@ -26,6 +26,7 @@ class StackchanRobot:
     ):
         self.profile = profile
         self.servo_spec = params.SERVOS[servo]
+        self.limits = params.MASS_PROFILES[profile].limits
         xml = model.build_mjcf(profile, servo, kp=kp, kv=kv)
         self.model = mujoco.MjModel.from_xml_string(xml)
         self.data = mujoco.MjData(self.model)

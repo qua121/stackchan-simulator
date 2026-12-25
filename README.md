@@ -44,7 +44,7 @@ uv run pytest
 
 上記の CLI スクリプトの出力はすべて日本語です。`run_pd_demo.py` はグラフの
 ラベルも日本語で描画します（Windows のシステム日本語フォントを使用）。各スクリプトは
-`--profile {report,rt,cad}` と `--servo {SCS0009,SG90,RS304MD,XL330-M288-T}` の
+`--profile {report,m5stack,rt,cad}` と `--servo {SCS0009,SG90,RS304MD,XL330-M288-T}` の
 オプションを受け付けます。
 
 ## Web ダッシュボード
@@ -67,6 +67,13 @@ uv run pytest
 `/api/model`（`params.py` から導出）から配信され、three.js はローカルに同梱
 （実行時の CDN 参照なし、MIT ライセンス）、UI には BIZ UDPGothic フォントを
 （システムで利用可能な場合に）指定しています。フォントファイルは同梱しません。
+
+### M5Stack 製品版の機体構成
+
+「機体構成」で「M5Stack 製品版」を選ぶと、公式ファームウェアの可動範囲（左右 ±128 度、
+上下 3〜87 度）と首の動き方を使います。手動制御に、公式と同じ 0〜1000 の速度指定が
+加わります。形状と部品ごとの重さの配分は、製品版のものではなく rostack-chan に
+基づく推定です。
 
 ## 実機互換モード（AI_StackChan2 HTTP API）
 
@@ -150,6 +157,7 @@ $env:STACKCHAN_LLM_MODEL    = "gpt-4o-mini"
 | `src/stackchan_sim/controller.py` | サーボモデル（速度レート制限＋トルククランプ）、PD ゲイン |
 | `src/stackchan_sim/ik.py` | 2 自由度 注視 逆運動学（解析解） |
 | `src/stackchan_sim/idle.py` | 待機中の首の動き（AI_StackChan2 の動作を参考） |
+| `src/stackchan_sim/m5stack_motion.py` | M5Stack 製品版の首の動き（公式ファームウェアの動作を参考） |
 | `src/stackchan_sim/sim.py` | ヘッドレス実行＋インタラクティブビューア補助 |
 | `src/stackchan_sim/web/server.py` | Web ダッシュボード用 FastAPI バックエンド＋WebSocket |
 | `src/stackchan_sim/web/simloop.py` | 非同期シミュレーションループ、録画・再生 |

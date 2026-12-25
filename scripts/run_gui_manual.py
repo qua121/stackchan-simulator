@@ -4,7 +4,7 @@ MuJoCoビューアの「Control」パネルには各アクチュエータ(パン
 スライダーが表示されます。スライダーを動かすと、レポートの可動範囲内で
 頭部の姿勢を変更できます。
 
-    uv run python scripts/run_gui_manual.py [--profile report|rt|cad] [--servo SCS0009|...]
+    uv run python scripts/run_gui_manual.py [--profile report|m5stack|rt|cad] [--servo SCS0009|...]
 """
 
 from __future__ import annotations

@@ -19,7 +19,7 @@ section-level citations to it.
 
 - Package manager: **uv** (`.venv`). Run everything via `uv run ...`. Never pip
   into system/anaconda Python.
-- Physics engine: **MuJoCo 3.9** (Python wheel; PyBullet was rejected — no
+- Physics engine: **MuJoCo 4.2** (Python wheel; PyBullet was rejected — no
   prebuilt wheel for Py3.12 on Windows).
 
 ## Architecture (invariants)

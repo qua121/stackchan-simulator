@@ -20,19 +20,60 @@ rostack-chan.
   transforms and joint axes, inertia computed from mesh geometry, integration
   into this simulation model.
 
+### Stack-chan — Apache License 2.0
+`models/stackchan/meshes/feet_SCS0009.stl` (taken from rostack-chan) is identical
+to `case/case_SCS0009/feet_SCS0009.stl` of the original Stack-chan.
+
+- Source: https://github.com/stack-chan/stack-chan
+- Copyright 2021 Shinya Ishikawa
+- License: Apache License 2.0 (see `models/stackchan/LICENSE`)
+
 ### three.js — MIT License
 Bundled under `web/static/vendor/` (no runtime CDN).
 
 - Source: https://github.com/mrdoob/three.js
-- License: MIT (Copyright the three.js authors)
-- Files: `three.module.js`, `OrbitControls.js`, `STLLoader.js`
+- License: MIT (also in `src/stackchan_sim/web/static/vendor/LICENSE`)
+- Files: `three.module.js`, `OrbitControls.js`, `STLLoader.js` (r160)
+
+  Copyright © 2010-2023 three.js authors
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+  THE SOFTWARE.
 
 ### M5Stack StackChan — MIT License
 The names, descriptions and arguments of the MCP tools in
 `src/stackchan_sim/web/m5stack_mcp.py` are taken from the official firmware so that
-an LLM sees the same tools. No other source code or assets are included.
+an LLM sees the same tools.
 
-- Source: https://github.com/m5stack/StackChan (`firmware/main/hal/hal_mcp.cpp`)
+The following files are written for this project, but use constants and follow the
+behaviour of the official firmware:
+
+- `src/stackchan_sim/m5stack_avatar.py` and the official product's face in
+  `src/stackchan_sim/web/static/js/face_renderer.js` (layout, expressions, blinking,
+  breathing, mouth)
+- `src/stackchan_sim/m5stack_motion.py` (head motion) and `M5STACK_LIMITS` in
+  `src/stackchan_sim/params.py` (angle limits)
+- `src/stackchan_sim/web/reminders.py` (reminders)
+
+No image, sound or 3D assets are included.
+
+- Source: https://github.com/m5stack/StackChan (`firmware/main/hal/`,
+  `firmware/main/stackchan/`)
 - License: MIT
 
   Copyright (c) 2026 M5Stack Technology CO LTD
@@ -57,13 +98,16 @@ an LLM sees the same tools. No other source code or assets are included.
 
 ## Referenced (NOT bundled) projects
 
-These projects were used only as references for behaviour/interface. No source
-code or assets from them are included in this repository.
+These projects were used only as references for behaviour/interface, including by
+reading their published source code. No source code or assets from them are included
+in this repository.
 
 ### AI_StackChan2
 The AI_StackChan2-compatible HTTP API (`web/compat.py`) is an independent
-implementation written to match the publicly observable API behaviour, for
-interoperability. No AI_StackChan2 source code is copied.
+implementation written with reference to the published source code, for
+interoperability. The idle head motion (`idle.py`) and the conversation flow
+(`web/conversation.py`) follow the same firmware. No AI_StackChan2 source code is
+copied.
 
 - Reference: https://github.com/robo8080/AI_StackChan2
 

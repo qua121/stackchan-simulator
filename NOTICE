@@ -9,6 +9,12 @@ This project is an UNOFFICIAL MuJoCo dynamics simulator for Stack-chan
 affiliated with, endorsed by, or maintained by the Stack-chan project or
 its rights holders.
 
+Stack-chan was created by Shinya Ishikawa (ししかわ):
+https://github.com/stack-chan/stack-chan
+"スタックチャン" and "stack-chan" are registered trademarks of Shinya Ishikawa.
+Other product names are trademarks of their respective owners. The names are
+used only to say which robot and software this simulator is compatible with.
+
 --------------------------------------------------------------------------------
 Third-party components
 --------------------------------------------------------------------------------
@@ -29,8 +35,12 @@ rostack-chan authors, licensed under the Apache License, Version 2.0.
     - Inertia computed from mesh geometry (inertiafromgeom)
     - Integration into the Stack-chan MuJoCo simulation model
 
+models/stackchan/meshes/feet_SCS0009.stl is identical to
+case/case_SCS0009/feet_SCS0009.stl of the original Stack-chan (https://github.com/stack-chan/stack-chan), Copyright
+2021 Shinya Ishikawa, licensed under the Apache License, Version 2.0.
+
 This product bundles three.js (https://threejs.org/), Copyright the three.js
-authors, licensed under the MIT License (web/static/vendor/).
+authors, licensed under the MIT License (web/static/vendor/LICENSE).
 
 See THIRD_PARTY_NOTICES.md for the full list of third-party components and
 their licenses.

@@ -8,6 +8,10 @@ MuJoCo 動力学シミュレータです。2 自由度（パン／チルト）�
 > **本プロジェクトは非公式です。** Stack-chan 本体プロジェクトおよび各権利者とは
 > 別個に、独立して開発されています。
 
+ｽﾀｯｸﾁｬﾝは[ししかわ](https://x.com/stack_chan)（石川真也）氏が開発、公開している、
+手乗りサイズのコミュニケーションロボットです。
+作品ページ: <https://github.com/stack-chan/stack-chan>
+
 デフォルト構成：**M5Stack CoreS3 + Feetech SCS0009**（標準モデル、合計 187.2 g）。
 
 ## セットアップ
@@ -217,14 +221,22 @@ $env:STACKCHAN_LLM_MODEL    = "gpt-4o-mini"
   Apache-2.0 の条件に従って再配布しています（改変あり）。詳細は
   [`NOTICE`](NOTICE)、[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)、
   [`models/stackchan/NOTICE`](models/stackchan/NOTICE) を参照してください。
+- 足のメッシュ（`feet_SCS0009.stl`）は、本家 [stack-chan](https://github.com/stack-chan/stack-chan)
+  （Copyright 2021 Shinya Ishikawa、Apache-2.0）のファイルと同じものです。
+- M5Stack 製品版の MCP ツールの説明文と、顔や首の動きに使う値は、
+  [公式ファームウェア](https://github.com/m5stack/StackChan)（MIT）によります。
 - three.js（MIT, three.js authors）を `web/static/vendor/` に同梱しています。
 - 本プロジェクトは **非公式** の Stack-chan シミュレータであり、Stack-chan 本体
   プロジェクトおよび各権利者とは別個に開発されています。
-- AI_StackChan2 互換 API および顔描画は、公開実装・概念を参考にした**独自実装**で、
+- 「スタックチャン」および「stack-chan」は、ししかわ（石川真也）氏の登録商標です。
+  その他の製品名は各社の商標または登録商標です。
+- AI_StackChan2 互換 API および本家風の顔描画は、公開実装・概念を参考にした**独自実装**で、
   それらのソースコードやアセットは含みません。
 
 ## クレジット
 
+- スタックチャン（[stack-chan/stack-chan](https://github.com/stack-chan/stack-chan)）:
+  作者 ししかわ（石川真也）氏。
 - 運動学スケルトン（リンク変換、関節軸）と STL メッシュ
   （`feet_SCS0009.stl`、`bracket_SCS0009_marged.stl`、`stackchan_shell.stl`）:
   Ar-Ray-code 氏による [**rostack-chan**](https://github.com/Ar-Ray-code/rostack-chan)

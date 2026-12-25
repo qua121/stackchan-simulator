@@ -52,10 +52,11 @@ class SimLoop:
 
         # Avatar / speech state, driven by the AI_StackChan2-compatible HTTP
         # layer (see web/compat.py). ``expression`` indexes
-        # contract.EXPRESSION_BY_INDEX; ``speech_text`` is non-empty while the
-        # current utterance plays (until ``_speech_until`` in sim time).
+        # contract.EXPRESSION_BY_INDEX; ``speech_text`` is the bubble text and
+        # ``speaking`` is True until ``_speech_until`` (sim time).
         self.expression = contract.EXPRESSION_NEUTRAL
         self.speech_text = ""
+        self.speaking = False
         self._speech_until = 0.0
         # Device-compatible settings (mirror AI_StackChan2 NVS-stored values).
         self.voice = 3
@@ -63,6 +64,10 @@ class SimLoop:
         self.speaker = 3
         self.led = True
         self.role = ""
+        # Conversation so far, and the messages of the latest request (reported
+        # by /role_get). See web/conversation.py.
+        self.chat_history: list[dict[str, str]] = []
+        self.chat_messages: list[dict[str, str]] = []
         self.api_keys: dict[str, str] = {}
 
         # Recording / playback state.
@@ -134,6 +139,7 @@ class SimLoop:
             expression=self.expression,
             mouth_open=mouth_open,
             speech_text=self.speech_text,
+            speaking=self.speaking,
         )
         if self.rec_state == contract.REC_RECORDING:
             self._frames.append(tuple(frame[f] for f in contract.TELEMETRY_FIELDS))
@@ -162,11 +168,13 @@ class SimLoop:
     def _mouth_open(self) -> float:
         """Lip-sync mouth aperture (0..1); oscillates while speaking, else 0.
 
-        Clears ``speech_text`` once the current utterance has elapsed.
+        Ends the utterance once it has elapsed: like the device, the bubble is
+        cleared and the face returns to neutral.
         """
+        if not self.speaking:
+            return 0.0
         if self._t >= self._speech_until:
-            if self.speech_text:
-                self.speech_text = ""
+            self.show_face("neutral")
             return 0.0
         return 0.5 + 0.5 * math.sin(2.0 * math.pi * 8.0 * self._t)
 
@@ -239,21 +247,37 @@ class SimLoop:
         self._rebuild()
 
     # -- avatar / speech / device settings (HTTP-compat layer) ------------- #
-    def speak(self, text: str, voice: int | None = None) -> float:
-        """Begin a (silent) utterance: show text + lip-sync for a duration.
+    def speak(self, text: str, voice: int | str | None = None) -> float:
+        """Begin a (silent) utterance: happy face, text + lip-sync for a duration.
 
         Returns the chosen utterance duration in seconds. Audio is not produced;
         this emulates the interface so external apps behave as with a real device.
         """
-        self.speech_text = str(text)
+        self.show_face("happy", str(text))
+        self.speaking = True
         if voice is not None:
-            try:
-                self.voice = int(voice)
-            except (TypeError, ValueError):
-                pass
+            self.set_voice(voice)
         duration = max(0.6, min(8.0, 0.12 * len(self.speech_text)))
         self._speech_until = self._t + duration
         return duration
+
+    def set_voice(self, voice: int | str) -> None:
+        """Select the TTS voice; values that are not numbers are ignored."""
+        try:
+            self.voice = int(voice)
+        except (TypeError, ValueError):
+            pass
+
+    def show_face(self, expression: str, bubble: str = "") -> None:
+        """Set the expression by name and the bubble text, ending any utterance."""
+        self.speaking = False
+        self.set_expression(contract.EXPRESSION_BY_INDEX.index(expression))
+        self.speech_text = bubble
+
+    async def wait_until_silent(self) -> None:
+        """Wait for the current utterance to end (returns if the loop is stopped)."""
+        while self.speaking and self._running:
+            await asyncio.sleep(1.0 / contract.TELEMETRY_HZ)
 
     def set_expression(self, index: int) -> None:
         idx = int(index)
@@ -276,7 +300,10 @@ class SimLoop:
             self.led = bool(led)
 
     def set_role(self, role: str) -> None:
+        """Set the role and, like the device, forget the conversation."""
         self.role = str(role)
+        self.chat_history = []
+        self.chat_messages = []
 
     def set_api_keys(self, **keys: str) -> None:
         """Replace all stored keys; like the device, omitted ones become empty."""
@@ -296,6 +323,7 @@ class SimLoop:
         self._t = 0.0
         self.expression = contract.EXPRESSION_NEUTRAL
         self.speech_text = ""
+        self.speaking = False
         self._speech_until = 0.0
 
     # -- recording / playback --------------------------------------------- #

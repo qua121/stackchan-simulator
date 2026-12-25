@@ -34,13 +34,16 @@ the AI_StackChan2 `/face` behaviour and lives in
 
 The handlers mutate a shared :class:`~stackchan_sim.web.simloop.SimLoop`; the
 avatar/speech state then propagates to the browser via the dashboard's telemetry
-stream. No audio or ChatGPT call is made -- the interface is emulated so clients
-behave as they would against real hardware. `/chat` echoes the input as its
-"reply" (no LLM); this is a documented stub, not device-identical text.
+stream. No audio is produced here. Without an LLM, `/chat` echoes the input as its
+"reply"; this is a documented stub, not device-identical text.
+
+The device's web server is single-threaded and is not polled during playback, so
+requests are handled one at a time and wait until the current speech has ended.
 """
 
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import re
@@ -52,6 +55,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
 from . import contract, llm
+from .conversation import converse, request_messages
 from .llm import ChatBackend
 from .simloop import SimLoop
 
@@ -121,11 +125,26 @@ def _arg(args: list[tuple[str, str]], name: str) -> str:
     return next((value for key, value in args if key == name), "")
 
 
-def _chat_json(role: str) -> str:
-    """The device's chat request document for ``role``, pretty-printed."""
-    messages = [{"role": "user", "content": ""}]
-    if role:
-        messages.append({"role": "system", "content": role})
+class _OneAtATime:
+    """ASGI middleware serving requests like the device's blocking main loop."""
+
+    def __init__(self, app, sim: SimLoop):
+        self._app = app
+        self._sim = sim
+        self._lock = asyncio.Lock()
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        async with self._lock:
+            await self._sim.wait_until_silent()
+            await self._app(scope, receive, send)
+
+
+def _chat_json(sim: SimLoop) -> str:
+    """The device's latest chat request document, pretty-printed."""
+    messages = sim.chat_messages or request_messages(sim)
     doc = {"model": _DEVICE_CHAT_MODEL, "messages": messages}
     return json.dumps(doc, ensure_ascii=False, indent=2).replace("\n", "\r\n")
 
@@ -136,13 +155,14 @@ def create_compat_app(
 ) -> FastAPI:
     """Build the AI_StackChan2-compatible FastAPI app around a shared ``sim``.
 
-    ``chat_backend`` is an optional async ``(text, role) -> str | None`` used by
+    ``chat_backend`` is an optional async ``(messages) -> str | None`` used by
     ``/chat``. When omitted it is built from the environment via
     :func:`llm.from_env`; if that is also unconfigured, ``/chat`` echoes its
     input (the device-compatible interface still works without any LLM).
     """
     app = FastAPI(title="AI_StackChan2 compatible API")
     app.state.sim = sim
+    app.add_middleware(_OneAtATime, sim=sim)
     if chat_backend is None:
         chat_backend = llm.from_env()
 
@@ -176,16 +196,9 @@ def create_compat_app(
     @app.api_route("/chat", methods=_ANY_METHOD)
     async def chat(request: Request) -> Response:
         args = await _args(request)
-        text = _arg(args, "text")
-        reply: str | None = None
-        if chat_backend is not None:
-            try:
-                reply = await chat_backend(text, sim.role)
-            except Exception:
-                reply = None  # never 500: fall back to echo on any LLM failure
-        if not reply:
-            reply = text  # echo stub when no LLM is configured/available
-        sim.speak(reply, _arg(args, "voice") or None)
+        if voice := _arg(args, "voice"):
+            sim.set_voice(voice)
+        reply = await converse(sim, chat_backend, _arg(args, "text"))
         return _html(f"{_HEAD}<body>{reply}</body>")
 
     @app.api_route("/setting", methods=_ANY_METHOD)
@@ -218,12 +231,12 @@ def create_compat_app(
     @app.post("/role_set")
     async def role_set(request: Request) -> Response:
         sim.set_role(_arg(await _args(request), "plain"))
-        return _html(f"<html><body><pre>{_chat_json(sim.role)}</pre></body></html>")
+        return _html(f"<html><body><pre>{_chat_json(sim)}</pre></body></html>")
 
     @app.api_route("/role_get", methods=_ANY_METHOD)
     async def role_get() -> Response:
         return _html(
-            f"{_HEAD}<html><body><pre>{_chat_json(sim.role)}</pre></body></html>"
+            f"{_HEAD}<html><body><pre>{_chat_json(sim)}</pre></body></html>"
         )
 
     @app.api_route("/apikey", methods=_ANY_METHOD)

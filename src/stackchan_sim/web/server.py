@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.websockets import WebSocketState
 
 from . import ai, contract
+from .conversation import converse
 from .simloop import SimLoop
 
 _HERE = Path(__file__).resolve().parent
@@ -174,13 +175,8 @@ def create_app(
                 # Mic->STT result: run it through the chat component, then speak.
                 if msg.get("type") == contract.MSG_USER_UTTERANCE:
                     text = str(msg.get("text", ""))
-                    reply = None
-                    if chat is not None and text:
-                        try:
-                            reply = await chat(text, sim.role)
-                        except Exception:
-                            reply = None
-                    sim.speak(reply or text)
+                    if text:
+                        await converse(sim, chat, text)
                     continue
                 try:
                     changed = _dispatch(sim, msg)

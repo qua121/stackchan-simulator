@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
+import httpx
 from fastapi.testclient import TestClient
 
-from stackchan_sim.web import contract
+from stackchan_sim.web import contract, conversation
 from stackchan_sim.web.compat import create_compat_app
 from stackchan_sim.web.simloop import SimLoop
 
@@ -156,35 +158,73 @@ def test_chat_echoes_and_speaks() -> None:
     assert sim.speech_text == "hi"
 
 
-def test_chat_uses_injected_llm_backend() -> None:
+def test_chat_sends_role_and_history() -> None:
     sim = SimLoop(_noop)
     sim.set_role("猫")
-    seen: dict[str, str] = {}
+    seen: list[list[dict]] = []
+    faces: list[tuple[str, str]] = []
 
-    async def fake_backend(text: str, role: str) -> str:
-        seen["text"] = text
-        seen["role"] = role
-        return "にゃーん"
+    async def fake_backend(messages: list[dict]) -> str:
+        seen.append(messages)
+        faces.append((contract.EXPRESSION_BY_INDEX[sim.expression], sim.speech_text))
+        return "にゃー\nん"
 
     client = TestClient(create_compat_app(sim, chat_backend=fake_backend))
     r = client.get("/chat", params={"text": "元気?"})
     assert r.status_code == 200
-    assert "にゃーん" in r.text
-    assert sim.speech_text == "にゃーん"
-    assert seen == {"text": "元気?", "role": "猫"}
+    assert "にゃー ん" in r.text  # newlines become spaces
+    assert sim.speech_text == "にゃー ん"
+    assert faces == [("doubt", "考え中…")]
+    assert seen[0] == [
+        {"role": "system", "content": "猫"},
+        {"role": "user", "content": "元気?"},
+    ]
+
+    for i in range(8):
+        client.get("/chat", params={"text": str(i)})
+    assert seen[1][1:] == [
+        {"role": "user", "content": "元気?"},
+        {"role": "assistant", "content": "にゃー ん"},
+        {"role": "user", "content": "0"},
+    ]
+    assert len(seen[-1]) == 1 + 9  # role, then at most 4 past turns + the question
+    # /role_get reports the latest request; /role_set forgets the conversation.
+    assert _pre_json(client.get("/role_get").text)["messages"][1:] == seen[-1]
+    client.post("/role_set", content="犬".encode(), headers={"Content-Type": "text/plain"})
+    client.get("/chat", params={"text": "はじめまして"})
+    assert [m["content"] for m in seen[-1]] == ["犬", "はじめまして"]
 
 
-def test_chat_falls_back_to_echo_on_llm_error() -> None:
+def test_chat_failure_uses_device_reply(monkeypatch) -> None:
+    monkeypatch.setattr(conversation, "FAILURE_SECONDS", 0.0)
     sim = SimLoop(_noop)
 
-    async def broken_backend(text: str, role: str) -> str:
+    async def broken_backend(messages: list[dict]) -> str:
         raise RuntimeError("boom")
 
     client = TestClient(create_compat_app(sim, chat_backend=broken_backend))
     r = client.get("/chat", params={"text": "hello"})
     assert r.status_code == 200  # never 500
-    assert "hello" in r.text
-    assert sim.speech_text == "hello"
+    assert "わかりません" in r.text
+    assert sim.speech_text == "わかりません"
+
+
+def test_requests_wait_for_speech_to_end() -> None:
+    async def scenario() -> None:
+        sim = SimLoop(_noop)
+        loop_task = asyncio.create_task(sim.run())
+        await asyncio.sleep(0)  # let the loop start
+        transport = httpx.ASGITransport(app=create_compat_app(sim))
+        async with httpx.AsyncClient(transport=transport, base_url="http://d") as client:
+            assert (await client.get("/speech", params={"say": "やあ"})).text == "OK"
+            assert sim.speaking
+            assert sim.expression == 1  # happy while speaking
+            await client.get("/face", params={"expression": "5"})
+            assert not sim.speaking
+            assert sim.expression == 5  # applied after the return to neutral
+        loop_task.cancel()
+
+    asyncio.run(scenario())
 
 
 def test_apikey_set_replaces_all_keys() -> None:

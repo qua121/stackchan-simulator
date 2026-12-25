@@ -1,6 +1,6 @@
 """OpenAI-compatible chat provider.
 
-A chat backend ``(text, role) -> str | None`` that calls any OpenAI-compatible
+A chat backend ``(messages) -> str | None`` that calls any OpenAI-compatible
 ``/v1/chat/completions`` endpoint. Configurable via environment variables so the
 model can be swapped without code changes:
 
@@ -29,11 +29,7 @@ class OpenAICompatChat:
         self._model = model
         self._timeout = timeout
 
-    async def __call__(self, text: str, role: str) -> str | None:
-        messages: list[dict[str, str]] = []
-        if role:
-            messages.append({"role": "system", "content": role})
-        messages.append({"role": "user", "content": text})
+    async def __call__(self, messages: list[dict[str, str]]) -> str | None:
         async with httpx.AsyncClient(timeout=self._timeout) as client:
             resp = await client.post(
                 self._url,

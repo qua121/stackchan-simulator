@@ -121,6 +121,7 @@ def telemetry_frame(
     expression: int = EXPRESSION_NEUTRAL,
     mouth_open: float = 0.0,
     speech_text: str = "",
+    speaking: bool = False,
 ) -> dict:
     """Build a server->client telemetry message.
 
@@ -130,7 +131,8 @@ def telemetry_frame(
 
     ``expression`` is the avatar expression index (see :data:`EXPRESSION_BY_INDEX`),
     ``mouth_open`` is the lip-sync mouth aperture (0..1), and ``speech_text`` is
-    the text currently being "spoken" (empty when silent). These drive the
+    the speech-bubble text (empty when hidden). ``speaking`` is True only while
+    that text is being spoken aloud, as opposed to a "thinking" bubble. These drive the
     M5Avatar-style face rendering and are set via the AI_StackChan2-compatible
     HTTP layer (``/face``, ``/speech``).
     """
@@ -151,6 +153,7 @@ def telemetry_frame(
         "expression": expression,
         "mouth_open": mouth_open,
         "speech_text": speech_text,
+        "speaking": speaking,
     }
 
 

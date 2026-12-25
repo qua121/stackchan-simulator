@@ -112,8 +112,7 @@ class SimLoop:
         if self.rec_state == contract.REC_PLAYING:
             return self._tick_playback()
 
-        gaze_err = self._apply_control()
-        self._robot.step(substeps)
+        gaze_err = self._advance(substeps)
         self._t += substeps * self._robot.dt
 
         pan_vel, tilt_vel = self._robot.qvel
@@ -142,15 +141,23 @@ class SimLoop:
             frame["rec_len"] = len(self._frames)
         return frame
 
-    def _apply_control(self) -> float | None:
-        """Run the per-frame controller; return gaze error (deg) or None."""
+    def _advance(self, substeps: int) -> float | None:
+        """Drive the head for one frame; return gaze error (deg) or None.
+
+        The servo speed limit is applied per physics step: the controller moves
+        its command by one timestep's worth of travel on each call.
+        """
         if self.mode == contract.MODE_GAZE:
             pivot = self._robot.head_pivot()
             pan, tilt, _clamped = ik.gaze_ik(self.gaze_target, pivot)
+            gaze_err = self._gaze_error(pivot)
+        else:
+            pan, tilt = self.manual_pan, self.manual_tilt
+            gaze_err = None
+        for _ in range(substeps):
             self._controller.command(pan, tilt)
-            return self._gaze_error(pivot)
-        self._robot.set_target(self.manual_pan, self.manual_tilt)
-        return None
+            self._robot.step()
+        return gaze_err
 
     def _mouth_open(self) -> float:
         """Lip-sync mouth aperture (0..1); oscillates while speaking, else 0.

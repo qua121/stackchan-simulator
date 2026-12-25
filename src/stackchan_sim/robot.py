@@ -21,8 +21,8 @@ class StackchanRobot:
         profile: str = params.DEFAULT_PROFILE,
         servo: str = params.DEFAULT_SERVO,
         *,
-        kp: float = 3.0,
-        kv: float = 0.05,
+        kp: float = model.DEFAULT_KP,
+        kv: float = model.DEFAULT_KV,
     ):
         self.profile = profile
         self.servo_spec = params.SERVOS[servo]

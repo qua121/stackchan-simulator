@@ -17,6 +17,10 @@ from . import params
 # Repo-relative location of the mesh directory.
 _MESHES_DIR = (Path(__file__).resolve().parents[2] / "models" / "stackchan" / "meshes")
 
+# Default position-actuator PD gains (session defaults, not servo facts).
+DEFAULT_KP = 3.0
+DEFAULT_KV = 0.05
+
 
 def _fmt(values) -> str:
     return " ".join(f"{v:.6g}" for v in values)
@@ -27,8 +31,8 @@ def build_mjcf(
     servo: str = params.DEFAULT_SERVO,
     meshdir: str | Path | None = None,
     *,
-    kp: float = 3.0,
-    kv: float = 0.05,
+    kp: float = DEFAULT_KP,
+    kv: float = DEFAULT_KV,
 ) -> str:
     """Return the MJCF XML text for the requested mass profile and servo.
 

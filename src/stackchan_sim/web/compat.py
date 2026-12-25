@@ -41,7 +41,7 @@ from urllib.parse import parse_qs
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
-from . import contract, llm
+from . import ai, contract, llm
 from .llm import ChatBackend
 from .simloop import SimLoop
 
@@ -109,15 +109,7 @@ def create_compat_app(
     @app.get("/chat", response_class=HTMLResponse)
     async def chat(request: Request) -> str:
         qp = request.query_params
-        text = qp.get("text", "")
-        reply: str | None = None
-        if chat_backend is not None:
-            try:
-                reply = await chat_backend(text, sim.role)
-            except Exception:
-                reply = None  # never 500: fall back to echo on any LLM failure
-        if not reply:
-            reply = text  # echo stub when no LLM is configured/available
+        reply = await ai.chat_or_echo(chat_backend, qp.get("text", ""), sim.role)
         sim.speak(reply, qp.get("voice"))
         return f"<html><body><pre>{html.escape(reply)}</pre></body></html>"
 

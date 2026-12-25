@@ -174,13 +174,9 @@ def create_app(
                 # Mic->STT result: run it through the chat component, then speak.
                 if msg.get("type") == contract.MSG_USER_UTTERANCE:
                     text = str(msg.get("text", ""))
-                    reply = None
-                    if chat is not None and text:
-                        try:
-                            reply = await chat(text, sim.role)
-                        except Exception:
-                            reply = None
-                    sim.speak(reply or text)
+                    if text:
+                        text = await ai.chat_or_echo(chat, text, sim.role)
+                    sim.speak(text)
                     continue
                 try:
                     changed = _dispatch(sim, msg)

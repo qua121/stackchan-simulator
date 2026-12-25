@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import io
 import math
+from collections.abc import Sequence
 from typing import Awaitable, Callable
 
 import numpy as np
@@ -22,7 +23,15 @@ from .. import ik, params
 from ..controller import ServoController, set_pd_gains
 from ..idle import IdleMotion
 from ..m5stack_avatar import Avatar
-from ..m5stack_motion import DEFAULT_SPRING, HeadMotion, from_device, to_device
+from ..m5stack_motion import (
+    DEFAULT_SPRING,
+    HeadMotion,
+    from_device,
+    read_head,
+    spring_for_speed,
+    to_device,
+)
+from ..m5stack_reactions import Reactions
 from ..robot import StackchanRobot
 from . import contract
 from .reminders import Reminders
@@ -67,9 +76,12 @@ class SimLoop:
         self.volume = 180
         self.speaker = 3
         self.led = True
-        # Official M5Stack product: face, body LEDs and reminders.
+        # Official M5Stack product: face, touch, body LEDs and reminders.
         self.avatar = Avatar()
-        self.idle_face = True  # blink and breathe
+        self._reactions = self._new_reactions()
+        # Its AI agent screen, which blinks, breathes and reacts to touch; the remote
+        # control screen does not.
+        self.agent_screen = True
         self._avatar_t = 0.0  # keeps running during playback, unlike _t
         self.leds = [(0, 0, 0)] * contract.LED_COUNT
         self.reminders = Reminders()
@@ -131,6 +143,7 @@ class SimLoop:
         gaze_err = self._advance(substeps)
         self._t += substeps * self._robot.dt
         self.reminders.update(self._t)
+        self._update_reactions()
 
         pan_vel, tilt_vel = self._robot.qvel
         pan_torque, tilt_torque = self._robot.joint_torque
@@ -168,13 +181,14 @@ class SimLoop:
         The servo speed limit is applied per physics step: the controller moves
         its command by one timestep's worth of travel on each call.
         """
-        if self.mode == contract.MODE_GAZE:
+        mode = contract.MODE_MANUAL if self._reacting else self.mode
+        if mode == contract.MODE_GAZE:
             pivot = self._robot.head_pivot()
             pan, tilt, _clamped = ik.gaze_ik(
                 self.gaze_target, pivot, self._robot.limits
             )
             gaze_err = self._gaze_error(pivot)
-        elif self.mode == contract.MODE_IDLE:
+        elif mode == contract.MODE_IDLE:
             home = (self.manual_pan, self.manual_tilt)
             pan, tilt = self._idle.target(self._t, home)
             gaze_err = None
@@ -182,7 +196,7 @@ class SimLoop:
             pan, tilt = self.manual_pan, self.manual_tilt
             gaze_err = None
         for i in range(substeps):
-            if self.mode == contract.MODE_MANUAL and self._motion is not None:
+            if mode == contract.MODE_MANUAL and self._motion is not None:
                 pan, tilt = self._motion.target(self._t + i * self._robot.dt)
             self._controller.command(pan, tilt)
             self._robot.step()
@@ -201,15 +215,19 @@ class SimLoop:
             return 0.0
         return 0.5 + 0.5 * math.sin(2.0 * math.pi * 8.0 * self._t)
 
+    @property
+    def _is_product(self) -> bool:
+        return params.MASS_PROFILES[self.profile].m5stack_motion
+
     def _reminder_notice(self) -> str | None:
         return self.reminders.notices[-1] if self.reminders.notices else None
 
     def _avatar_frame(self, speaking: bool) -> dict | None:
         """The product's face, or None for the other configurations."""
-        if not params.MASS_PROFILES[self.profile].m5stack_motion:
+        if not self._is_product:
             return None
         self._avatar_t += 1.0 / contract.TELEMETRY_HZ
-        return self.avatar.frame(self._avatar_t, speaking, self.idle_face)
+        return self.avatar.frame(self._avatar_t, speaking, self.agent_screen)
 
     def _gaze_error(self, pivot: np.ndarray) -> float | None:
         desired = self.gaze_target - pivot
@@ -260,6 +278,7 @@ class SimLoop:
         self.mode = mode
         if mode == contract.MODE_GAZE:
             self._controller.reset_command()
+            self._restart_motion()
         elif mode == contract.MODE_IDLE:
             self._restart_motion()
         else:
@@ -268,6 +287,7 @@ class SimLoop:
 
     def _restart_motion(self) -> None:
         """Restart the motion generators from the current head pose."""
+        self._reacting = False  # whether a reaction moves the head in another mode
         pose = (self._t, self._robot.pan, self._robot.tilt)
         limits = self._robot.limits
         self._idle = IdleMotion(*pose, limits=limits)
@@ -328,6 +348,48 @@ class SimLoop:
             None if yaw is None else pan, None if pitch is None else tilt, spring, sync
         )
 
+    def _new_reactions(self) -> Reactions:
+        return Reactions(self, contract.EXPRESSION_BY_INDEX.index("happy"))
+
+    def _update_reactions(self) -> None:
+        if not (self.agent_screen and self._is_product):
+            return
+        self._reactions.update(self._t)
+        if (
+            self._reactions.dizzy
+            and not self._reacting
+            and self.mode != contract.MODE_MANUAL
+        ):
+            self._reactions.face_forward()  # the mode was changed meanwhile
+        if self._reacting and not (self._reactions.active or self.head_is_moving):
+            self._restart_motion()  # back to the mode's own motion
+
+    def touch(self, intensity: Sequence[int]) -> None:
+        """Touch the zones on the head (0-3 each) until the next call."""
+        self._reactions.touch(intensity)
+
+    def shake(self) -> None:
+        """Shake the body."""
+        if self.agent_screen and self._is_product:
+            self._reactions.shake()
+
+    def head_angles(self) -> tuple[int, int]:
+        """(yaw, pitch) in 0.1 deg, as the product's servos report them."""
+        return read_head(*self.head_pose())
+
+    def react_with_head(self, yaw: int, pitch: int, speed: int) -> None:
+        """Move for a reaction; gaze and idle mode go on after it."""
+        spring = spring_for_speed(speed)
+        if self.mode == contract.MODE_MANUAL:
+            self.move_head(yaw, pitch, spring)
+            return
+        if not self._reacting:
+            self._restart_motion()
+            self._reacting = True
+        now_yaw, now_pitch = to_device(*self.head_pose())
+        self._motion.yaw.move(yaw, now_yaw, spring)
+        self._motion.pitch.move(pitch, now_pitch, spring)
+
     def set_leds(
         self, left: tuple[int, int, int], right: tuple[int, int, int]
     ) -> None:
@@ -354,6 +416,7 @@ class SimLoop:
     def set_profile(self, profile: str) -> None:
         if profile not in params.MASS_PROFILES:
             raise ValueError(f"unknown profile: {profile!r}")
+        self._reactions.stop()
         self.profile = profile
         limits = params.MASS_PROFILES[profile].limits
         self.manual_pan = min(max(self.manual_pan, limits.pan_min), limits.pan_max)
@@ -443,6 +506,7 @@ class SimLoop:
         self.speaking = False
         self._speech_until = 0.0
         self.avatar = Avatar()
+        self._reactions = self._new_reactions()
         self.leds = [(0, 0, 0)] * contract.LED_COUNT
         self.reminders = Reminders()
 
@@ -458,6 +522,7 @@ class SimLoop:
     def play(self) -> None:
         if not self._frames:
             raise ValueError("no recording to play")
+        self._reactions.stop()
         if self._play_idx >= len(self._frames):
             self._play_idx = 0
         self.rec_state = contract.REC_PLAYING

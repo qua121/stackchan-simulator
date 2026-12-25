@@ -35,6 +35,8 @@ const PRODUCT = {
   eyeX: 70, eyeY: -16,
   mouthY: 26,
   offset: 16,                    // x, y の ±100 に対応する px
+  cheekX: 108, cheekY: 28, cheekColor: '#f7a59e',
+  heartX: 108, heartY: -70, heartColor: '#e13232',
   eyeMin: 8, eyeMax: 32,         // size の -100 と 100 に対応する直径
 };
 
@@ -129,7 +131,7 @@ export class FaceRenderer {
   }
 
   // 製品版の顔: 円い目をまぶた（背景色の四角）で隠し、口は開くほど縦長になる
-  _drawProduct({ left_eye: left, right_eye: right, mouth }) {
+  _drawProduct({ left_eye: left, right_eye: right, mouth, decorations }) {
     const ctx = this.ctx;
     ctx.fillStyle = BG;
     ctx.fillRect(0, 0, W, H);
@@ -144,7 +146,8 @@ export class FaceRenderer {
       draw();
       ctx.restore();
     };
-    for (const [eye, side] of [[left, -1], [right, 1]]) {
+    const { heart, blush, dizzy } = decorations;
+    for (const [eye, side] of dizzy === null ? [[left, -1], [right, 1]] : []) {
       place(eye, side * PRODUCT.eyeX, PRODUCT.eyeY, () => {
         const d = PRODUCT.eyeMin + ((eye.size + 100) / 200) * (PRODUCT.eyeMax - PRODUCT.eyeMin);
         ctx.fillStyle = FG;
@@ -165,6 +168,44 @@ export class FaceRenderer {
       ctx.roundRect(-w / 2, -h / 2, w, h, 16 * open);
       ctx.fill();
     });
+
+    // 飾り。形は公式の画像を写さず、同じ位置と色、近い大きさで描き起こしたもの
+    const decorate = (x, y, rotation, draw) => place({ x: 0, y: 0, rotation }, x, y, draw);
+    if (dizzy !== null) {
+      decorate(-PRODUCT.eyeX, PRODUCT.eyeY, dizzy, () => this._spiral());
+      decorate(PRODUCT.eyeX, PRODUCT.eyeY, dizzy + 450, () => this._spiral());
+    }
+    if (blush) {
+      ctx.fillStyle = PRODUCT.cheekColor;
+      for (const side of [-1, 1]) {
+        decorate(side * PRODUCT.cheekX, PRODUCT.cheekY, 0, () => {
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 19, 9, 0, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+    }
+    if (heart !== null) {
+      ctx.fillStyle = PRODUCT.heartColor;
+      decorate(PRODUCT.heartX, PRODUCT.heartY, heart, () => {
+        ctx.beginPath();
+        ctx.moveTo(0, 17);
+        ctx.bezierCurveTo(-34, -6, -14, -28, 0, -9);
+        ctx.bezierCurveTo(14, -28, 34, -6, 0, 17);
+        ctx.fill();
+      });
+    }
+  }
+
+  _spiral() {
+    const ctx = this.ctx;
+    ctx.strokeStyle = FG;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let a = 0; a <= Math.PI * 5; a += 0.2) {
+      ctx.lineTo(a * Math.cos(a), a * Math.sin(a));
+    }
+    ctx.stroke();
   }
 
   _draw(breath) {

@@ -98,6 +98,12 @@ def _dispatch(loop: SimLoop, msg: dict) -> bool:
     elif mtype == contract.MSG_DISMISS_REMINDER:
         loop.reminders.dismiss()
         return False
+    elif mtype == contract.MSG_TOUCH:
+        loop.touch(msg["intensity"])
+        return False
+    elif mtype == contract.MSG_SHAKE:
+        loop.shake()
+        return False
     elif mtype == contract.MSG_PAUSE:
         loop.pause()
     elif mtype == contract.MSG_SEEK:
@@ -180,6 +186,7 @@ def create_app(
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
         await manager.connect(ws)
+        touching = False
         try:
             await ws.send_json(sim.state_message())
             while True:
@@ -192,6 +199,8 @@ def create_app(
                     continue
                 try:
                     changed = _dispatch(sim, msg)
+                    if msg.get("type") == contract.MSG_TOUCH:
+                        touching = any(msg["intensity"])
                 except Exception as exc:
                     await ws.send_json(
                         {"type": contract.MSG_ERROR, "message": str(exc)}
@@ -205,6 +214,8 @@ def create_app(
             pass
         finally:
             manager.disconnect(ws)
+            if touching:  # the finger on that page is gone with it
+                sim.touch((0, 0, 0))
 
     # Mount static frontend last so API routes take precedence. The directory is
     # built by another agent; create a placeholder if missing so startup works.

@@ -232,6 +232,24 @@ body {
 .notice[hidden] { display: none; }
 .notice__title { font-size: var(--fs-sm); color: var(--c-warn); }
 
+.touch {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--sp-2);
+  cursor: pointer;
+  touch-action: none; /* なぞる間に画面が動かないように */
+  user-select: none;
+}
+#touch-card .hint { margin-bottom: var(--sp-3); }
+.touch__zone {
+  --touch: 0; /* 触れている強さ 0〜1 */
+  padding: var(--sp-3) 0;
+  text-align: center;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--c-accent) calc(var(--touch) * 100%), transparent);
+}
+
 .leds {
   display: grid;
   grid-template-columns: repeat(6, 1fr);

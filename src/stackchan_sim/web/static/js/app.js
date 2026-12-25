@@ -37,6 +37,7 @@ const dom = {
   speechBubble: $('speech-bubble'),
   reminder: $('reminder'), reminderText: $('reminder-text'),
   reminderOkBtn: $('reminder-ok-btn'),
+  touchCard: $('touch-card'), touchStrip: $('touch-strip'), shakeBtn: $('shake-btn'),
   ledCard: $('led-card'), leds: $('leds'),
   ttsToggle: $('tts-toggle'),
   listenBtn: $('listen-btn'),
@@ -271,6 +272,7 @@ function updateProfileStats(profileKey) {
   dom.tiltSlider.max = (lim.tilt_max * RAD2DEG).toFixed(1);
   dom.speedRow.hidden = !p.m5stack;
   dom.ledCard.hidden = !p.m5stack;
+  dom.touchCard.hidden = !p.m5stack;
   dom.gazeModeCard.hidden = p.m5stack; // 製品版の顔は瞳を動かさない
   syncManualLabels();
 }
@@ -316,6 +318,28 @@ function bindControls() {
   dom.tiltSlider.addEventListener('input', sendManual);
 
   dom.reminderOkBtn.addEventListener('click', () => wsSend({ type: 'dismiss_reminder' }));
+
+  // 頭のタッチ: 指の位置に近い場所ほど強く触れたことにする
+  const zones = [...dom.touchStrip.children];
+  const sendTouch = (at) => {
+    const intensity = zones.map((_, i) => (at === null ? 0 : Math.round(3 * Math.max(0, 1 - Math.abs(at - i)))));
+    zones.forEach((el, i) => el.style.setProperty('--touch', intensity[i] / 3));
+    wsSend({ type: 'touch', intensity });
+  };
+  const touchAt = (e) => {
+    const r = dom.touchStrip.getBoundingClientRect();
+    const at = ((e.clientX - r.left) / r.width) * zones.length - 0.5;
+    sendTouch(Math.max(0, Math.min(zones.length - 1, at)));
+  };
+  dom.touchStrip.addEventListener('pointerdown', (e) => {
+    dom.touchStrip.setPointerCapture(e.pointerId);
+    touchAt(e);
+  });
+  dom.touchStrip.addEventListener('pointermove', (e) => {
+    if (dom.touchStrip.hasPointerCapture(e.pointerId)) touchAt(e);
+  });
+  dom.touchStrip.addEventListener('lostpointercapture', () => sendTouch(null));
+  dom.shakeBtn.addEventListener('click', () => wsSend({ type: 'shake' }));
 
   // 速度は次に角度を動かしたときから使う
   dom.speedSlider.addEventListener('input', syncManualLabels);

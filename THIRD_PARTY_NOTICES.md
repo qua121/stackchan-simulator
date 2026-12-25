@@ -27,6 +27,34 @@ Bundled under `web/static/vendor/` (no runtime CDN).
 - License: MIT (Copyright the three.js authors)
 - Files: `three.module.js`, `OrbitControls.js`, `STLLoader.js`
 
+### M5Stack StackChan — MIT License
+The names, descriptions and arguments of the MCP tools in
+`src/stackchan_sim/web/m5stack_mcp.py` are taken from the official firmware so that
+an LLM sees the same tools. No other source code or assets are included.
+
+- Source: https://github.com/m5stack/StackChan (`firmware/main/hal/hal_mcp.cpp`)
+- License: MIT
+
+  Copyright (c) 2026 M5Stack Technology CO LTD
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
 ## Referenced (NOT bundled) projects
 
 These projects were used only as references for behaviour/interface. No source
@@ -38,6 +66,13 @@ implementation written to match the publicly observable API behaviour, for
 interoperability. No AI_StackChan2 source code is copied.
 
 - Reference: https://github.com/robo8080/AI_StackChan2
+
+### xiaozhi-esp32
+The JSON-RPC behaviour of `src/stackchan_sim/web/m5stack_mcp.py` is an independent
+implementation written to match the MCP server that the M5Stack StackChan firmware
+embeds. No xiaozhi-esp32 source code is copied.
+
+- Reference: https://github.com/78/xiaozhi-esp32
 
 ### m5stack-avatar
 The browser face rendering (`web/static/js/face_renderer.js`) is an independent

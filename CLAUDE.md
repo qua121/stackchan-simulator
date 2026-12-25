@@ -35,7 +35,8 @@ section-level citations to it.
 - Web (`web/`): **Python owns all physics/IK/control; the browser only renders.**
   `web/contract.py` is the **single source of truth** for the API/WS interface —
   change it (not ad-hoc strings) when touching the protocol. `web/compat.py` is a
-  clean-room AI_StackChan2 HTTP API; `web/ai/` holds swappable LLM/TTS/STT
+  clean-room AI_StackChan2 HTTP API; `web/m5stack_mcp.py` serves the official
+  product's MCP tools at `/mcp`; `web/ai/` holds swappable LLM/TTS/STT
   providers. three.js is vendored (no runtime CDN). UI is Japanese.
 
 ## Automation map (what lives where)

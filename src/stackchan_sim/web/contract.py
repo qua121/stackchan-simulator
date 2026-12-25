@@ -29,6 +29,7 @@ Client -> server messages (JSON objects), discriminated by ``type``:
     {"type": "pause"}
     {"type": "seek",        "index": <int>}                     # timeline scrub
     {"type": "user_utterance", "text": <str>}                   # mic->STT result
+    {"type": "dismiss_reminder"}                                # OK on the notice
 
 Server -> client messages:
 
@@ -43,6 +44,8 @@ Server -> client messages:
 """
 
 from __future__ import annotations
+
+from collections.abc import Sequence
 
 from .. import params
 
@@ -61,6 +64,7 @@ MSG_PLAY = "play"
 MSG_PAUSE = "pause"
 MSG_SEEK = "seek"
 MSG_USER_UTTERANCE = "user_utterance"
+MSG_DISMISS_REMINDER = "dismiss_reminder"
 
 # --- server -> client message types ---------------------------------------- #
 MSG_TELEMETRY = "telemetry"
@@ -89,6 +93,9 @@ EXPRESSION_NEUTRAL = 0
 # Default actuator gains for the web session (match model.build_mjcf defaults).
 DEFAULT_KP = 3.0
 DEFAULT_KV = 0.05
+
+# RGB LEDs on the body of the official M5Stack product (left 6, then right 6).
+LED_COUNT = 12
 
 # Telemetry broadcast rate (Hz).
 TELEMETRY_HZ = 60
@@ -124,6 +131,8 @@ def telemetry_frame(
     mouth_open: float = 0.0,
     speech_text: str = "",
     speaking: bool = False,
+    leds: Sequence[Sequence[int]] = (),
+    reminder: str | None = None,
 ) -> dict:
     """Build a server->client telemetry message.
 
@@ -137,6 +146,10 @@ def telemetry_frame(
     that text is being spoken aloud, as opposed to a "thinking" bubble. These drive the
     M5Avatar-style face rendering and are set via the AI_StackChan2-compatible
     HTTP layer (``/face``, ``/speech``).
+
+    ``leds`` is the [r, g, b] (0-255) of each of the :data:`LED_COUNT` body LEDs
+    (empty while replaying a recording: keep the last colours), and ``reminder``
+    the text of the reminder notice on screen, or None.
     """
     return {
         "type": MSG_TELEMETRY,
@@ -156,6 +169,8 @@ def telemetry_frame(
         "mouth_open": mouth_open,
         "speech_text": speech_text,
         "speaking": speaking,
+        "leds": [list(rgb) for rgb in leds],
+        "reminder": reminder,
     }
 
 
@@ -233,8 +248,9 @@ def model_metadata() -> dict:
                 "total": mp.total,
                 "head_fraction": mp.head_fraction,
                 "limits": limits(mp.limits),
-                # True when set_target's "speed" has an effect.
-                "has_speed": mp.m5stack_motion,
+                # True for the official product: set_target's "speed" has an
+                # effect and the body has LEDs.
+                "m5stack": mp.m5stack_motion,
             }
             for key, mp in params.MASS_PROFILES.items()
         },

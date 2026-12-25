@@ -35,6 +35,9 @@ const dom = {
 
   canvasHost: $('canvas-host'),
   speechBubble: $('speech-bubble'),
+  reminder: $('reminder'), reminderText: $('reminder-text'),
+  reminderOkBtn: $('reminder-ok-btn'),
+  ledCard: $('led-card'), leds: $('leds'),
   ttsToggle: $('tts-toggle'),
   listenBtn: $('listen-btn'),
   audioHint: $('audio-hint'),
@@ -152,6 +155,9 @@ function onTelemetry(m) {
     });
   }
   updateSpeechBubble(m.speech_text);
+  dom.reminder.hidden = m.reminder == null;
+  dom.reminderText.textContent = m.reminder ?? '';
+  updateLeds(m.leds);
   if (state.audio) state.audio.syncSpeech(m.speaking ? m.speech_text : '');
 
   // 数値表示
@@ -187,6 +193,18 @@ function onState(m) {
   } finally {
     state.applyingState = false;
   }
+}
+
+function updateLeds(leds) {
+  if (!leds) return;
+  while (dom.leds.children.length < leds.length) {
+    const el = document.createElement('div');
+    el.className = 'leds__led';
+    dom.leds.appendChild(el);
+  }
+  leds.forEach((rgb, i) => {
+    dom.leds.children[i].style.backgroundColor = `rgb(${rgb.join(',')})`;
+  });
 }
 
 function updateSpeechBubble(text) {
@@ -243,14 +261,15 @@ function updateProfileStats(profileKey) {
   dom.statMass.textContent = `${(p.total * 1000).toFixed(1)} g`;
   dom.statHeadFrac.textContent = `${(p.head_fraction * 100).toFixed(1)} %`;
 
-  // 可動範囲と速度指定の有無は構成ごとに異なる（範囲外の値はサーバ側でも丸める）
+  // 可動範囲、速度指定、LED の有無は構成ごとに異なる（範囲外の値はサーバ側でも丸める）
   const lim = p.limits;
   state.limits = lim;
   dom.panSlider.min = (lim.pan_min * RAD2DEG).toFixed(1);
   dom.panSlider.max = (lim.pan_max * RAD2DEG).toFixed(1);
   dom.tiltSlider.min = (lim.tilt_min * RAD2DEG).toFixed(1);
   dom.tiltSlider.max = (lim.tilt_max * RAD2DEG).toFixed(1);
-  dom.speedRow.hidden = !p.has_speed;
+  dom.speedRow.hidden = !p.m5stack;
+  dom.ledCard.hidden = !p.m5stack;
   syncManualLabels();
 }
 
@@ -293,6 +312,8 @@ function bindControls() {
   // 手動: pan/tilt (deg -> rad)
   dom.panSlider.addEventListener('input', sendManual);
   dom.tiltSlider.addEventListener('input', sendManual);
+
+  dom.reminderOkBtn.addEventListener('click', () => wsSend({ type: 'dismiss_reminder' }));
 
   // 速度は次に角度を動かしたときから使う
   dom.speedSlider.addEventListener('input', syncManualLabels);

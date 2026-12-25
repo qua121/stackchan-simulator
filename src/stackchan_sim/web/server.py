@@ -6,6 +6,7 @@ Endpoints
 * ``GET  /meshes/{name}``   -- STL meshes (path-traversal safe).
 * ``GET  /api/recording.csv`` -- current telemetry recording as CSV.
 * ``GET  /healthz``         -- liveness probe.
+* ``POST /mcp``             -- MCP tools of the M5Stack product (:mod:`web.m5stack_mcp`).
 * ``WS   /ws``              -- bidirectional control + telemetry stream.
 * ``GET  /``                -- static frontend (mounted, ``index.html``).
 
@@ -24,7 +25,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.websockets import WebSocketState
 
-from . import ai, contract
+from . import ai, contract, m5stack_mcp
 from .conversation import converse
 from .simloop import SimLoop
 
@@ -90,6 +91,9 @@ def _dispatch(loop: SimLoop, msg: dict) -> bool:
         loop.rec_stop()
     elif mtype == contract.MSG_PLAY:
         loop.play()
+    elif mtype == contract.MSG_DISMISS_REMINDER:
+        loop.reminders.dismiss()
+        return False
     elif mtype == contract.MSG_PAUSE:
         loop.pause()
     elif mtype == contract.MSG_SEEK:
@@ -164,6 +168,8 @@ def create_app(
                 "Content-Disposition": 'attachment; filename="recording.csv"'
             },
         )
+
+    app.include_router(m5stack_mcp.create_router(sim))
 
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:

@@ -220,7 +220,7 @@ def _result(sim: SimLoop, method: str, params: dict | None) -> dict:
     raise _RpcError(METHOD_NOT_FOUND, f"Method not implemented: {method}")
 
 
-def _is_local(origin: str) -> bool:
+def is_local_origin(origin: str) -> bool:
     try:
         return urlsplit(origin).hostname in ("localhost", "127.0.0.1", "::1")
     except ValueError:
@@ -235,7 +235,7 @@ def create_router(sim: SimLoop) -> APIRouter:
     async def mcp(request: Request) -> Response:
         # MCP requires this check: it keeps other web sites from driving the robot.
         origin = request.headers.get("origin")
-        if origin is not None and not _is_local(origin):
+        if origin is not None and not is_local_origin(origin):
             return PlainTextResponse("forbidden origin", status_code=403)
         version = request.headers.get("mcp-protocol-version", "")
         if version >= _FIRST_VERSION_WITHOUT_INITIALIZE:

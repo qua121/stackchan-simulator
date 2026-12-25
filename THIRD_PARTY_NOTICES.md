@@ -61,7 +61,7 @@ The names, descriptions and arguments of the MCP tools in
 an LLM sees the same tools.
 
 The following files are written for this project, but use constants and follow the
-behaviour of the official firmware:
+behaviour of the official firmware and server:
 
 - `src/stackchan_sim/m5stack_avatar.py` and the official product's face in
   `src/stackchan_sim/web/static/js/face_renderer.js` (layout, expressions, blinking,
@@ -70,6 +70,9 @@ behaviour of the official firmware:
   `src/stackchan_sim/params.py` (angle limits)
 - `src/stackchan_sim/web/reminders.py` (reminders)
 - `src/stackchan_sim/web/m5stack_remote.py` (remote control messages)
+
+- `src/stackchan_sim/web/m5stack_relay.py` (message routing and notification texts of
+  the official server, `server/internal/web_socket/`)
 
 No image, sound or 3D assets are included.
 

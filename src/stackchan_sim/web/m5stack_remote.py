@@ -47,7 +47,7 @@ PATH = "/stackChan/ws"
 #: Token of a device built from the published source; M5Stack's own is not public.
 DEFAULT_TOKEN = "hi-stack-chan"
 
-_HEADER_SIZE = 5
+HEADER_SIZE = 5
 _MAX_MESSAGE = 256 * 1024
 _RETRY_S = 5.0
 _HEARTBEAT_TIMEOUT_S = 10.0
@@ -60,18 +60,32 @@ _MAX_SPRING = 10_000.0  # only guards against overflow; far above any useful val
 
 
 class DataType(enum.IntEnum):
-    """Message types the simulator acts on."""
+    """Message types of the protocol."""
 
+    OPUS = 0x01
+    JPEG = 0x02
     CONTROL_AVATAR = 0x03
     CONTROL_MOTION = 0x04
     START_CAMERA = 0x05
     STOP_CAMERA = 0x06
     TEXT_MESSAGE = 0x07
+    REQUEST_CALL = 0x09
+    DECLINE_CALL = 0x0A
+    ACCEPT_CALL = 0x0B
+    END_CALL = 0x0C
     SET_DEVICE_NAME = 0x0D
     GET_DEVICE_NAME = 0x0E
+    IN_CALL = 0x0F
     PING = 0x10
     PONG = 0x11
+    VIDEO_MODE_ON = 0x12
+    VIDEO_MODE_OFF = 0x13
     DANCE = 0x14
+    DEVICE_OFFLINE = 0x16
+    DEVICE_ONLINE = 0x17
+    START_AUDIO = 0x18
+    STOP_AUDIO = 0x19
+    AIMED_PHOTO = 0x1A
 
 
 def encode(kind: int, payload: bytes = b"") -> bytes:
@@ -179,7 +193,7 @@ class RemoteClient:
     # -- commands ---------------------------------------------------------- #
     def handle(self, message: bytes) -> bytes | str | None:
         """Carry out one binary message and return the reply, if it has one."""
-        kind, payload = message[0], message[_HEADER_SIZE:]
+        kind, payload = message[0], message[HEADER_SIZE:]
         if kind == DataType.PING:
             return encode(DataType.PONG)
         if kind == DataType.GET_DEVICE_NAME:
@@ -188,7 +202,7 @@ class RemoteClient:
             return "camera stream started"
         if kind == DataType.STOP_CAMERA:
             return "camera stream stopped"
-        if len(message) < _HEADER_SIZE:
+        if len(message) < HEADER_SIZE:
             return None
         if kind == DataType.SET_DEVICE_NAME:
             self._device_name = payload.decode(errors="replace")

@@ -1,10 +1,10 @@
 """AI_StackChan2-compatible HTTP layer.
 
 Independent implementation of the same HTTP routes that the AI_StackChan2 device
-firmware (robo8080/AI_StackChan2) exposes on port 80, written by referring to its
-publicly observable API behaviour so external apps that drive a real
+firmware (robo8080/AI_StackChan2) exposes on port 80, written with reference to its
+published source code so external apps that drive a real
 "AIスタックチャン" over Wi-Fi can talk to this simulator unchanged. No firmware
-source code is copied; this is a clean-room compatibility layer.
+source code is copied.
 
 Routes and the device behaviour they emulate:
 

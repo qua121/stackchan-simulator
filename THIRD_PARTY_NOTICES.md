@@ -68,6 +68,7 @@ behaviour of the official firmware and server:
   breathing, mouth)
 - `src/stackchan_sim/m5stack_motion.py` (head motion) and `M5STACK_LIMITS` in
   `src/stackchan_sim/params.py` (angle limits)
+- `src/stackchan_sim/m5stack_reactions.py` (reactions to touch and shaking)
 - `src/stackchan_sim/web/reminders.py` (reminders)
 - `src/stackchan_sim/web/m5stack_remote.py` (remote control messages)
 

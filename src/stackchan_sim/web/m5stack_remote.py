@@ -146,7 +146,7 @@ class RemoteClient:
     # -- connection -------------------------------------------------------- #
     async def run(self) -> None:
         """Stay connected, retrying every few seconds, until cancelled."""
-        self._sim.idle_face = False  # the AVATAR app shows a still face
+        self._sim.agent_screen = False
         try:
             while True:
                 try:
@@ -157,7 +157,7 @@ class RemoteClient:
         finally:
             for task in self._tasks:
                 task.cancel()
-            self._sim.idle_face = True
+            self._sim.agent_screen = True
 
     async def _session(self) -> None:
         async with connect(

@@ -79,6 +79,15 @@ uv run pytest
 加わります。顔も公式の既定の顔（位置、大きさ、表情、瞬き、呼吸、口の動き）になります。
 形状と部品ごとの重さの配分は、製品版のものではなく rostack-chan に基づく推定です。
 
+頭のタッチと、本体を振る動作も試せます。「頭のタッチと振る動作」の欄で、3か所の
+センサーをなぞると喜んで首を動かし、「本体を振る」を押すと目を回します。反応の内容と
+時間は公式ファームウェアの AI 会話画面と同じです。違う点は次のとおりです。
+
+- 飾り（ハート、ほほ、渦巻きの目）は、公式の画像ではなく描き起こしたものです。
+- 振る動作は加速度を計算せず、「振った」という結果だけを伝えます。
+- 3か所のどちらが顔側かは、公開資料では確認できていません。
+- 遠隔操作サーバーにつないでいる間は、公式の遠隔操作の画面と同じく反応しません。
+
 ### M5Stack 製品版の MCP ツール
 
 製品版の本体が持つ MCP ツールのうち、ロボット操作用の6つを
@@ -266,6 +275,7 @@ $env:STACKCHAN_LLM_MODEL    = "gpt-4o-mini"
 | `src/stackchan_sim/web/m5stack_remote.py` | M5Stack 製品版の遠隔操作（本体側の接続） |
 | `src/stackchan_sim/web/m5stack_relay.py` | 遠隔操作を手元で試すための中継サーバー |
 | `src/stackchan_sim/m5stack_avatar.py` | M5Stack 製品版の顔の状態（表情、瞬き、口の動き） |
+| `src/stackchan_sim/m5stack_reactions.py` | M5Stack 製品版の反応（頭のタッチ、振る動作） |
 | `src/stackchan_sim/m5stack_motion.py` | M5Stack 製品版の首の動き（公式ファームウェアの動作を参考） |
 | `src/stackchan_sim/sim.py` | ヘッドレス実行＋インタラクティブビューア補助 |
 | `src/stackchan_sim/web/server.py` | Web ダッシュボード用 FastAPI バックエンド＋WebSocket |

@@ -125,7 +125,7 @@ def test_text_message(client, sim, monkeypatch) -> None:
     monkeypatch.setattr(m5stack_remote, "_HAPPY_S", 0.03)
 
     async def scenario() -> None:
-        sim.idle_face = False
+        sim.agent_screen = False
         _send(client, DataType.TEXT_MESSAGE, {"name": "Ann", "content": "Oh HI there"})
         await asyncio.sleep(0.01)
         frame = sim._tick(8)
@@ -191,10 +191,10 @@ def test_connects_and_reconnects_like_the_device(sim, monkeypatch) -> None:
                     "/stackChan/ws?deviceType=StackChan", "secret", "hello",
                     encode(DataType.PONG),
                 )
-            assert sim.idle_face is False
+            assert sim.agent_screen is False
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
-            assert sim.idle_face is True
+            assert sim.agent_screen is True
 
     asyncio.run(scenario())

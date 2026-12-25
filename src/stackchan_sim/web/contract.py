@@ -30,6 +30,9 @@ Client -> server messages (JSON objects), discriminated by ``type``:
     {"type": "seek",        "index": <int>}                     # timeline scrub
     {"type": "user_utterance", "text": <str>}                   # mic->STT result
     {"type": "dismiss_reminder"}                                # OK on the notice
+    {"type": "touch", "intensity": [0-3, 0-3, 0-3]}             # official product: head
+                                                    # touch zones, until the next message
+    {"type": "shake"}                                           # official product: body
 
 Server -> client messages:
 
@@ -65,6 +68,8 @@ MSG_PAUSE = "pause"
 MSG_SEEK = "seek"
 MSG_USER_UTTERANCE = "user_utterance"
 MSG_DISMISS_REMINDER = "dismiss_reminder"
+MSG_TOUCH = "touch"
+MSG_SHAKE = "shake"
 
 # --- server -> client message types ---------------------------------------- #
 MSG_TELEMETRY = "telemetry"
@@ -155,7 +160,9 @@ def telemetry_frame(
     ``avatar`` is the face of the official product, or None to draw the
     m5stack-avatar style face from ``expression`` and ``mouth_open``:
     ``{"left_eye" | "right_eye" | "mouth": {"x", "y": -100..100, "rotation": 0.1 deg,
-    "weight": 0..100, "size": -100..100}}``, left as seen by the viewer.
+    "weight": 0..100, "size": -100..100}}``, left as seen by the viewer, plus
+    ``"decorations": {"heart": rotation or None, "blush": bool, "dizzy": rotation or
+    None}``, where "dizzy" (spirals) replaces the eyes.
     """
     return {
         "type": MSG_TELEMETRY,

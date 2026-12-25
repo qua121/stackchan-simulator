@@ -6,8 +6,8 @@ Independent implementation of the state behind the default face in
 (0.1 deg), a weight (0..100: how far the eyelid or the mouth is open) and a size
 (-100..100). The browser only draws them (``web/static/js/face_renderer.js``).
 
-Not modelled: the small random face changes while idle, and decorations such as
-hearts and sweat drops.
+Not modelled: the small random face changes while idle, and the decorations of the
+angry and sad faces.
 """
 
 from __future__ import annotations
@@ -33,6 +33,8 @@ _BREATH_CYCLE_S = 6.6
 _BREATH_STEP_S = 0.6
 _BREATH_AMPLITUDE = 16
 _MOUTH_INTERVAL_S = 0.18
+_HEART_INTERVAL_S = 0.5
+_DIZZY_INTERVAL_S = 0.3
 
 
 def _clamp(value: int, low: int, high: int) -> int:
@@ -61,6 +63,10 @@ class Avatar:
         self.left_eye = Feature(weight=100)
         self.right_eye = Feature(weight=100)
         self.mouth = Feature()
+        self.dizzy = False  # spirals instead of eyes; no blinking
+        self._dizzy_since: float | None = None
+        self._affection_ends = 0.0
+        self._affection_since: float | None = None
         self.talkers = 0  # callers that currently want the mouth to move
         self._next_blink: float | None = None
         self._next_mouth: float | None = None  # None while silent
@@ -71,13 +77,41 @@ class Avatar:
         self.left_eye.set(weight=weight, rotation=rotation)
         self.right_eye.set(weight=weight, rotation=-rotation)
 
+    def show_affection(self, seconds: float) -> None:
+        """Show a heart and blushing cheeks for a while from the next frame."""
+        self._affection_ends = seconds
+        self._affection_since = None
+
+    def _decorations(self, t: float) -> dict[str, int | bool | None]:
+        if self._affection_since is None:
+            self._affection_since = t
+            self._affection_ends += t
+        affection = t < self._affection_ends
+        heart = None
+        if affection:
+            swings = int((t - self._affection_since) / _HEART_INTERVAL_S)
+            heart = 200 if swings % 2 else 150
+        dizzy = None
+        if not self.dizzy:
+            self._dizzy_since = None
+        else:
+            if self._dizzy_since is None:
+                self._dizzy_since = t
+            turns = int((t - self._dizzy_since) / _DIZZY_INTERVAL_S)
+            dizzy = -(300 * turns % 3600)
+        return {"heart": heart, "blush": affection or self.dizzy, "dizzy": dizzy}
+
     def frame(
         self, t: float, speaking: bool, idle: bool = True
-    ) -> dict[str, dict[str, int]]:
-        """The features to draw at time ``t`` (s).
+    ) -> dict[str, dict[str, int | bool | None]]:
+        """The features and decorations to draw at time ``t`` (s).
 
         ``idle`` adds blinking and breathing.
         """
+        features = self._features(t, speaking, idle)
+        return {**features, "decorations": self._decorations(t)}
+
+    def _features(self, t: float, speaking: bool, idle: bool) -> dict[str, dict]:
         self._move_mouth(t, speaking or self.talkers > 0)
         if not idle:
             return {
@@ -88,7 +122,7 @@ class Avatar:
         breath = int(
             _BREATH_AMPLITUDE * math.sin(2 * math.pi * breath_t / _BREATH_CYCLE_S)
         )
-        blinking = self._blinking(t)
+        blinking = self._blinking(t) and not self.dizzy
         result = {}
         for name in ("left_eye", "right_eye", "mouth"):
             feature = replace(getattr(self, name))

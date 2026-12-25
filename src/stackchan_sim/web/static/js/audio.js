@@ -49,11 +49,12 @@ export class SpeechIO {
       const text = ev.results[0][0].transcript;
       if (this.onTranscript) this.onTranscript(text);
     };
-    rec.onend = () => {
+    const finish = () => {
       this._listening = false;
       if (this.onListenEnd) this.onListenEnd();
     };
-    rec.onerror = () => { this._listening = false; if (this.onListenEnd) this.onListenEnd(); };
+    rec.onend = finish;
+    rec.onerror = finish;
     this._recognition = rec;
     this._listening = true;
     rec.start();

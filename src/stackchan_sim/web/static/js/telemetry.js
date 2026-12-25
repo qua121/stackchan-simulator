@@ -18,31 +18,24 @@ function ratioColor(r) {
 /** 円形ゲージ (SVGアーク)。負荷率 = |torque| / stall を 0..100%+ で表示。 */
 export class CircularGauge {
   constructor(host) {
-    this.host = host;
     const size = 120;
     const cx = size / 2, cy = size / 2;
-    this.radius = 48;
-    this.circ = 2 * Math.PI * this.radius;
+    const radius = 48;
+    this.circ = 2 * Math.PI * radius;
     // 円の3/4 (270°) を使うゲージ
     this.arcFraction = 0.75;
 
     const svg = el('svg', { viewBox: `0 0 ${size} ${size}` });
     const g = el('g', { transform: `rotate(135 ${cx} ${cy})` }); // 開始位置を左下に
 
-    this.track = el('circle', {
-      cx, cy, r: this.radius, fill: 'none',
-      stroke: '#232b37', 'stroke-width': 10,
-      'stroke-dasharray': `${this.circ * this.arcFraction} ${this.circ}`,
+    const arc = (stroke, len) => el('circle', {
+      cx, cy, r: radius, fill: 'none',
+      stroke, 'stroke-width': 10,
+      'stroke-dasharray': `${len} ${this.circ}`,
       'stroke-linecap': 'round',
     });
-    this.bar = el('circle', {
-      cx, cy, r: this.radius, fill: 'none',
-      stroke: '#38d39f', 'stroke-width': 10,
-      'stroke-dasharray': `0 ${this.circ}`,
-      'stroke-linecap': 'round',
-    });
-    g.appendChild(this.track);
-    g.appendChild(this.bar);
+    this.bar = arc('#38d39f', 0);
+    g.append(arc('#232b37', this.circ * this.arcFraction), this.bar);
     svg.appendChild(g);
 
     this.pct = el('text', {
@@ -51,13 +44,12 @@ export class CircularGauge {
       'font-size': 20, 'font-weight': 700,
     });
     this.pct.textContent = '0%';
-    this.sub = el('text', {
+    const sub = el('text', {
       x: cx, y: cy + 18, 'text-anchor': 'middle',
       fill: '#9aa6b6', 'font-size': 10,
     });
-    this.sub.textContent = '負荷率';
-    svg.appendChild(this.pct);
-    svg.appendChild(this.sub);
+    sub.textContent = '負荷率';
+    svg.append(this.pct, sub);
 
     host.insertBefore(svg, host.firstChild);
   }
@@ -76,7 +68,6 @@ export class CircularGauge {
 /** チルトトルク履歴のミニ折れ線グラフ (ストール限界に破線)。 */
 export class TorqueGraph {
   constructor(host, capacity = 240) {
-    this.host = host;
     this.capacity = capacity;
     this.data = [];
     this.stall = 0.225;
@@ -86,23 +77,18 @@ export class TorqueGraph {
     this.pad = 4;
 
     const svg = el('svg', { viewBox: `0 0 ${this.W} ${this.H}` });
-    this.svg = svg;
-
-    // ゼロ基準線
-    this.zeroLine = el('line', {
-      x1: this.pad, x2: this.W - this.pad,
-      stroke: '#2c3543', 'stroke-width': 1,
+    const hline = (attrs) => el('line', {
+      x1: this.pad, x2: this.W - this.pad, 'stroke-width': 1, ...attrs,
     });
-    // ストール限界 (±) 破線
-    this.limitPos = el('line', { stroke: '#ff5d5d', 'stroke-width': 1, 'stroke-dasharray': '4 3', opacity: 0.7 });
-    this.limitNeg = el('line', { stroke: '#ff5d5d', 'stroke-width': 1, 'stroke-dasharray': '4 3', opacity: 0.7 });
+    const limit = { stroke: '#ff5d5d', 'stroke-dasharray': '4 3', opacity: 0.7 };
+
+    this.zeroLine = hline({ stroke: '#2c3543' });  // ゼロ基準線
+    this.limitPos = hline(limit);                  // ストール限界 (±) 破線
+    this.limitNeg = hline(limit);
 
     this.path = el('path', { fill: 'none', stroke: '#4ea1ff', 'stroke-width': 1.5 });
 
-    svg.appendChild(this.zeroLine);
-    svg.appendChild(this.limitPos);
-    svg.appendChild(this.limitNeg);
-    svg.appendChild(this.path);
+    svg.append(this.zeroLine, this.limitPos, this.limitNeg, this.path);
     host.appendChild(svg);
 
     this._layout();
@@ -123,14 +109,10 @@ export class TorqueGraph {
   }
 
   _layout() {
-    const y0 = this._yScale(0);
-    this.zeroLine.setAttribute('y1', y0);
-    this.zeroLine.setAttribute('y2', y0);
-    const yp = this._yScale(this.stall);
-    const yn = this._yScale(-this.stall);
-    for (const [ln, y] of [[this.limitPos, yp], [this.limitNeg, yn]]) {
-      ln.setAttribute('x1', this.pad);
-      ln.setAttribute('x2', this.W - this.pad);
+    for (const [ln, torque] of [
+      [this.zeroLine, 0], [this.limitPos, this.stall], [this.limitNeg, -this.stall],
+    ]) {
+      const y = this._yScale(torque);
       ln.setAttribute('y1', y);
       ln.setAttribute('y2', y);
     }

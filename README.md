@@ -86,8 +86,16 @@ curl "http://127.0.0.1/face?expression=1"   # 1=happy
 | `/face?expression=0-5` | GET | 表情（0=neutral,1=happy,2=sleepy,3=doubt,4=sad,5=angry） |
 | `/chat?text=&voice=` | GET | 会話（任意の LLM 連携、未設定時はエコー） |
 | `/setting?volume=&speaker=&led=` | GET | 音量・スピーカ・LED 設定 |
-| `/role` `/role_set` `/role_get` | GET/POST/GET | キャラクター設定 |
-| `/apikey` `/apikey_set` | GET/POST | APIキー設定 |
+| `/role` `/role_set` `/role_get` | GET/POST/GET | キャラクター設定（`/role_set` は本文をそのまま役割として読む） |
+| `/apikey` `/apikey_set` | GET/POST | APIキー設定（`openai` / `voicevox` / `sttapikey`。省いたキーは空になる） |
+
+`/role_set` は実機と同じく、フォーム形式で送ると役割が空になります。curl では
+`Content-Type` を指定してください。`/setting` で `volume` を省くと、実機と同じく
+音量は 180 に戻ります。
+
+```sh
+curl -H "Content-Type: text/plain" --data "あなたは猫です" "http://127.0.0.1/role_set"
+```
 
 各ルートと `/face` のインデックス→表情の対応は、AI_StackChan2 の公開実装を
 **参考に**、互換性確認のため本プロジェクトで**独自実装**したものです（実機の

@@ -272,7 +272,8 @@ class SimLoop:
         self.role = str(role)
 
     def set_api_keys(self, **keys: str) -> None:
-        self.api_keys.update({k: v for k, v in keys.items() if v})
+        """Replace all stored keys; like the device, omitted ones become empty."""
+        self.api_keys = dict(keys)
 
     def _rebuild(self) -> None:
         """Swap in a fresh robot/controller, preserving targets and gains."""

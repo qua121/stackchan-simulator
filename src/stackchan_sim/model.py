@@ -48,7 +48,7 @@ def build_mjcf(
 
     pan = params.KINEMATICS["pan"]
     tilt = params.KINEMATICS["tilt"]
-    lim = params.LIMITS
+    lim = mp.limits
     scale = (params.MESH_SCALE,) * 3
     force = sv.stall_torque_Nm
 

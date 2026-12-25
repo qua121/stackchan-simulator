@@ -17,7 +17,7 @@ WebSocket protocol
 Client -> server messages (JSON objects), discriminated by ``type``:
 
     {"type": "set_mode",    "mode": "manual" | "gaze" | "idle"}
-    {"type": "set_target",  "pan": <rad>, "tilt": <rad>}        # manual; idle centre
+    {"type": "set_target",  "pan": <rad>, "tilt": <rad>, "speed"?: 0-1000}        # manual; idle centre
     {"type": "set_gaze",    "x": <m>, "y": <m>, "z": <m>}       # gaze mode, world
     {"type": "set_servo",   "servo": <servo key>}               # rebuilds model
     {"type": "set_profile", "profile": <profile key>}           # rebuilds model
@@ -191,6 +191,14 @@ def model_metadata() -> dict:
             "mesh": k.mesh,
         }
 
+    def limits(lim: params.JointLimits) -> dict:
+        return {
+            "pan_min": lim.pan_min,
+            "pan_max": lim.pan_max,
+            "tilt_min": lim.tilt_min,
+            "tilt_max": lim.tilt_max,
+        }
+
     return {
         "mesh_scale": params.MESH_SCALE,
         # Gaze convention verified against the model: head local +z is forward,
@@ -204,13 +212,7 @@ def model_metadata() -> dict:
             "pan": link(params.KINEMATICS["pan"]),
             "tilt": link(params.KINEMATICS["tilt"]),
         },
-        "limits": {
-            "pan_min": params.LIMITS.pan_min,
-            "pan_max": params.LIMITS.pan_max,
-            "tilt_min": params.LIMITS.tilt_min,
-            "tilt_max": params.LIMITS.tilt_max,
-            "tilt_neutral": params.TILT_NEUTRAL,
-        },
+        "limits": {**limits(params.LIMITS), "tilt_neutral": params.TILT_NEUTRAL},
         "servos": {
             key: {
                 "name": s.name,
@@ -230,6 +232,9 @@ def model_metadata() -> dict:
                 "head": mp.head,
                 "total": mp.total,
                 "head_fraction": mp.head_fraction,
+                "limits": limits(mp.limits),
+                # True when set_target's "speed" has an effect.
+                "has_speed": mp.m5stack_motion,
             }
             for key, mp in params.MASS_PROFILES.items()
         },

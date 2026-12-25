@@ -99,6 +99,17 @@ LIMITS = JointLimits(
     tilt_max=math.radians(85.0),    # 1.4835 rad
 )
 
+# FACT: angle limits enforced by the official M5Stack StackChan (K151) firmware,
+# m5stack/StackChan 0ba4c6b, firmware/main/hal/hal_servo.cpp: yaw +/-128.0 deg,
+# pitch 3.0..87.0 deg. These are software limits, not the mechanical range. (The
+# product page recommends 5..85 deg; the Arduino BSP allows 0..90 deg.)
+M5STACK_LIMITS = JointLimits(
+    pan_min=-math.radians(128.0),
+    pan_max=math.radians(128.0),
+    tilt_min=math.radians(3.0),
+    tilt_max=math.radians(87.0),
+)
+
 # A safe neutral tilt (mid-range) for initialisation; pan neutral is 0.
 TILT_NEUTRAL = 0.5 * (LIMITS.tilt_min + LIMITS.tilt_max)
 
@@ -125,12 +136,18 @@ _CAD_TOTAL_KG = sum(_CAD_LINK_MASS_KG.values())  # ~0.3160 kg
 
 @dataclass(frozen=True)
 class MassProfile:
-    """Per-link masses (kg). Inertia is computed from mesh geometry by MuJoCo."""
+    """Per-link masses (kg) and joint limits of one robot configuration.
+
+    Inertia is computed from mesh geometry by MuJoCo. ``m5stack_motion`` selects
+    the official firmware's motion (:mod:`stackchan_sim.m5stack_motion`).
+    """
 
     name: str
     base: float
     pan: float
     head: float
+    limits: JointLimits = LIMITS
+    m5stack_motion: bool = False
 
     @property
     def total(self) -> float:
@@ -141,19 +158,29 @@ class MassProfile:
         return self.head / self.total
 
 
-def _scaled_profile(name: str, total_kg: float) -> MassProfile:
+def _scaled_profile(name: str, total_kg: float, **extra) -> MassProfile:
     s = total_kg / _CAD_TOTAL_KG
     return MassProfile(
         name=name,
         base=_CAD_LINK_MASS_KG["base"] * s,
         pan=_CAD_LINK_MASS_KG["pan"] * s,
         head=_CAD_LINK_MASS_KG["head"] * s,
+        **extra,
     )
 
 
 MASS_PROFILES: dict[str, MassProfile] = {
     # Authoritative: official 187.2 g total, CAD-derived distribution.
     "report": _scaled_profile("report", TOTAL_MASS_STANDARD_KG),
+    # Official M5Stack product (K151). FACT: 187.2 g total (docs.m5stack.com/en/
+    # StackChan). The per-link split and the meshes are still the rostack-chan
+    # estimate, not the product's own geometry.
+    "m5stack": _scaled_profile(
+        "M5Stack 製品版",
+        TOTAL_MASS_STANDARD_KG,
+        limits=M5STACK_LIMITS,
+        m5stack_motion=True,
+    ),
     # RT version: official 145 g total.
     "rt": _scaled_profile("rt", TOTAL_MASS_RT_KG),
     # Raw CAD masses as measured in rostack-chan (~316 g total).

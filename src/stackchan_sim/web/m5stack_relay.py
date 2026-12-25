@@ -66,17 +66,17 @@ class _Connection:
     async def run(self, on_message: Callable[[Message], None]) -> None:
         """Send and receive until either side closes or sending fails."""
         receiver = asyncio.create_task(self._receive(on_message))
-        tasks = {
-            receiver,
-            asyncio.create_task(self._send_queued()),
-            asyncio.create_task(self._closing.wait()),
-        }
+        sender = asyncio.create_task(self._send_queued())
+        tasks = {receiver, sender, asyncio.create_task(self._closing.wait())}
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:
             for task in tasks:
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            # Not gather(): that would replace a cancellation from outside by its own.
+            await asyncio.wait(tasks)
+        if not sender.cancelled():
+            sender.exception()  # a failed send only means that the client has gone
         if not receiver.cancelled() and (error := receiver.exception()):
             _log.error("命令を中継できませんでした", exc_info=error)
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import time
 
 import pytest
 
@@ -81,3 +82,24 @@ def test_fast_playback_still_shows_the_last_frame() -> None:
 
     asyncio.run(scenario())
     assert 9 in [frame.get("frame_idx") for frame in frames]
+
+
+@pytest.mark.parametrize("speed", [1, 5])
+def test_simulation_keeps_up_with_real_time(speed: int) -> None:
+    """The time spent on each frame does not slow the simulation down."""
+
+    async def slow_broadcast(_msg: dict) -> None:
+        await asyncio.sleep(0.005)
+
+    async def measure() -> float:
+        sim = SimLoop(slow_broadcast, speed=speed)
+        task = asyncio.create_task(sim.run())
+        await asyncio.sleep(0.1)
+        simulated, real = sim._t, time.monotonic()
+        await asyncio.sleep(1.0)
+        pace = (sim._t - simulated) / (time.monotonic() - real)
+        sim.stop()
+        await task
+        return pace
+
+    assert asyncio.run(measure()) == pytest.approx(speed, rel=0.04)

@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import io
 import math
+import time
 from collections.abc import Sequence
 from typing import Awaitable, Callable
 
@@ -38,6 +39,9 @@ from .reminders import Reminders
 from .traffic import TrafficLog
 
 Broadcast = Callable[[dict], Awaitable[None]]
+
+#: Most simulated time (s) to catch up on at once; after a longer delay it lags behind.
+_MAX_CATCH_UP_S = 0.25
 
 
 class SimLoop:
@@ -90,6 +94,7 @@ class SimLoop:
         # control screen does not.
         self.agent_screen = True
         self._avatar_t = 0.0  # keeps running during playback, unlike _t
+        self._frame_s = 1.0 / contract.TELEMETRY_HZ  # time since the last frame
         self.leds = [(0, 0, 0)] * contract.LED_COUNT
         self.reminders = Reminders()
         self.role = ""
@@ -121,13 +126,29 @@ class SimLoop:
 
     # -- main loop --------------------------------------------------------- #
     async def run(self) -> None:
-        """Step physics in real time and broadcast telemetry until cancelled."""
+        """Step physics in real time and broadcast telemetry until cancelled.
+
+        Each frame simulates the time that has really passed, so that neither the
+        work per frame nor an imprecise sleep slows the simulation down.
+        """
         self._running = True
         period = 1.0 / contract.TELEMETRY_HZ
-        substeps = max(1, round(period / self._robot.dt))
+        last = time.monotonic()
+        next_frame = last + period
+        longest = max(period, _MAX_CATCH_UP_S / self._speed)
+        owed = 0.0  # real time not simulated yet, less than one physics step
         try:
             while self._running:
-                await asyncio.sleep(period)
+                await asyncio.sleep(max(0.0, next_frame - time.monotonic()))
+                now = time.monotonic()
+                next_frame = max(next_frame + period, now)
+                self._frame_s = min(now - last, longest)
+                last = now
+                owed += self._frame_s
+                substeps = int(owed / self._robot.dt)
+                if substeps == 0:
+                    continue
+                owed -= substeps * self._robot.dt
                 try:
                     for _ in range(self._speed):
                         playing = self.rec_state == contract.REC_PLAYING
@@ -244,7 +265,7 @@ class SimLoop:
         """The product's face, or None for the other configurations."""
         if not self._is_product:
             return None
-        self._avatar_t += 1.0 / contract.TELEMETRY_HZ
+        self._avatar_t += self._frame_s
         return self.avatar.frame(self._avatar_t, speaking, self.agent_screen)
 
     def _gaze_error(self, pivot: np.ndarray) -> float | None:

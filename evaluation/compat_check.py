@@ -432,37 +432,47 @@ def curve(start, legs, dur):
     return out
 
 
-async def numbers(speed):
-    """首の動きの差と、実時間に対するシミュレータの時間の進み方 (5回)。"""
-    rms, pace = [], []
+async def motion_error():
+    """首の動きと公式の式との差。
+
+    実機と同じく指令は 20 ms ごとに変わり、命令がその間のどこに来るかで差が変わる。
+    そのため、命令の時刻を 2 ms ずつずらした 10 通りで測る。
+    """
+    result = {}
+    for speed in (150, 500, 1000):
+        ref, errors = curve(0, [(0, 30, *spring(speed))], 3), []
+        for lead in range(10):
+            sim = SimLoop(ConnectionManager().broadcast, profile="m5stack")
+            for _ in range(150 + lead):
+                sim._tick(1)
+            t0, squares = sim._t, []
+            sim.move_head(300, None, spring_for_speed(speed))
+            while (t := sim._t - t0) < 2.9:
+                i, part = int(t / 0.02), t / 0.02 % 1
+                goal = ref[i] * (1 - part) + ref[i + 1] * part
+                squares.append((-math.degrees(sim._robot.pan) - goal) ** 2)
+                sim._tick(1)
+            errors.append(math.sqrt(st.mean(squares)))
+        result[f"速度{speed}で30度動かしたときの、公式の式との差の RMS (度)"] = errors
+    return result
+
+
+async def pace():
+    """実時間に対する、シミュレータの時間の進み方 (5回)。"""
+    values = []
     for _ in range(5):
         sim = SimLoop(ConnectionManager().broadcast, profile="m5stack")
         task = asyncio.create_task(sim.run())
         await asyncio.sleep(0.3)
-        t0, y0, wall0 = sim._t, -math.degrees(sim._robot.pan), time.monotonic()
-        sim.move_head(300, None, spring_for_speed(speed))
-        points = []
-        while time.monotonic() - wall0 < 4:
-            await asyncio.sleep(0.01)
-            points.append((sim._t - t0, -math.degrees(sim._robot.pan)))
-        pace.append((sim._t - t0) / (time.monotonic() - wall0))
-        ref = curve(y0, [(0, 30, *spring(speed))], 5)
-        rms.append(math.sqrt(st.mean((y - ref[int(t / 0.02)]) ** 2 for t, y in points)))
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
-    return {
-        f"速度{speed}で30度動かしたときの、公式の式との差の RMS (度)": (st.mean(rms), st.stdev(rms)),
-        f"実時間に対する時間の進み方 (速度{speed}の測定中)": (st.mean(pace), st.stdev(pace)),
-    }
+        t0, real0 = sim._t, time.monotonic()
+        await asyncio.sleep(5)
+        values.append((sim._t - t0) / (time.monotonic() - real0))
+        sim.stop()
+        await task
+    return {"実時間に対する時間の進み方": values}
 
 
-PARTS = {
-    "ai2": ai2,
-    "product": product,
-    "speed150": lambda: numbers(150),
-    "speed500": lambda: numbers(500),
-    "speed1000": lambda: numbers(1000),
-}
+PARTS = {"ai2": ai2, "product": product, "motion": motion_error, "pace": pace}
 
 
 async def run_part(name, port):
@@ -499,8 +509,8 @@ def report(result):
         for r in result["items"]:
             if r["state"] == state:
                 print(f"  {state}: [{r['area']}] {r['name']} | {r['got']}")
-    for name, (mean, dev) in result["numbers"].items():
-        print(f"{name}: {mean:.4f} ± {dev:.4f}")
+    for name, values in result["numbers"].items():
+        print(f"{name}: {st.mean(values):.4f} ± {st.stdev(values):.4f}")
 
 
 def main():

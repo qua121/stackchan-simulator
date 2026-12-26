@@ -156,7 +156,7 @@ claude mcp add --transport http stackchan http://127.0.0.1:8000/mcp   # Claude C
   いなければエラーを返します。
 - 共通の9つの説明文は、同じ意味でこのプロジェクトが書いたものです。
 - 通信の状態、MAC アドレス、ファームウェアの版などは仮の値です。
-- 音量は値を保存するだけで、ブラウザから出る声の大きさは変わりません。
+- 音量は、ダッシュボードから出る会話の声と通知の音の大きさに反映します。
 - 待機モードでは、首を動かしても待機中の動きが続き、数秒後に別の向きへ動きます（実機と同じ）。
   注視モードでは手動モードに切り替わります。
 - 会話サーバーとの会話中は、首が普段の約6分の1の速さで動きます（公式コードの更新間隔どおり）。
@@ -237,6 +237,8 @@ uv run python scripts/run_web_dashboard.py --server-url http://127.0.0.1:12800
 - カメラの映像の代わりに、時刻と首の角度を書いたテスト用の画像（320×240）を送ります。
 - 通話は画面と応答（`0x0A` 断る、`0x0B` 出る、`0x0C` 切る）だけで、声は流れません（公開されている公式コードでも、本体は通話の音声を扱いません）。
 - 音声と、左右の連続回転には対応していません。
+- 実機の AVATAR アプリの文字には日本語が入っていないため、日本語の吹き出しや相手の名前は実機では
+  正しく出ません。シミュレータでは読めるように出します。
 - 認証には、公開されているコードをビルドしたときと同じ固定の文字列 `hi-stack-chan` を送ります。
   M5Stack が運営するサーバーや、認証を有効にした公式サーバーにはつながりません。
 
@@ -442,6 +444,7 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 | `src/stackchan_sim/m5stack_idle.py` | M5Stack 製品版の待機中の首の動き |
 | `src/stackchan_sim/m5stack_reactions.py` | M5Stack 製品版の反応（頭のタッチ、振る動作） |
 | `src/stackchan_sim/m5stack_motion.py` | M5Stack 製品版の首の動き（公式ファームウェアの動作を参考） |
+| `src/stackchan_sim/m5stack_animation.py` | 上の動きと LED の色の、時間による変わり方 |
 | `src/stackchan_sim/emulator.py` | 仮想スタックチャンを Python から起動・確認する部品 |
 | `src/stackchan_sim/pytest_plugin.py` | 自作アプリのテスト用の pytest フィクスチャ |
 | `src/stackchan_sim/sim.py` | ヘッドレス実行＋インタラクティブビューア補助 |

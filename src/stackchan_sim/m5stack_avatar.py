@@ -175,6 +175,7 @@ class Avatar:
                 self.mouth.weight = 0
         elif self._next_mouth is None:
             self._next_mouth = t + _MOUTH_INTERVAL_S
+            self._mouth_is_open = False
         elif t >= self._next_mouth:
             self._next_mouth = t + _MOUTH_INTERVAL_S
             self._mouth_is_open = not self._mouth_is_open

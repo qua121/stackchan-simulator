@@ -26,6 +26,7 @@ from ..controller import ServoController, set_pd_gains
 from ..idle import IdleMotion
 from ..m5stack_avatar import Avatar
 from ..m5stack_idle import IdleHead
+from ..m5stack_animation import NeonLights
 from ..m5stack_motion import (
     BUSY_PERIOD_S,
     DEFAULT_SPRING,
@@ -48,7 +49,6 @@ Broadcast = Callable[[dict], Awaitable[None]]
 #: Most simulated time (s) to catch up on at once; after a longer delay it lags behind.
 _MAX_CATCH_UP_S = 0.25
 #: Time (s) in which the product's body LEDs fade to a new colour.
-_LED_FADE_S = 0.3
 
 
 _SLEEP_AFTER_S = 300.0
@@ -237,7 +237,7 @@ class SimLoop:
         self._t += substeps * self._robot.dt
         if self.reminders.update(self._t):
             self.play_sound(contract.SOUND_NOTIFICATION)
-        self._update_leds()
+        self._lights.update(self._t, self._update_period())
         self._update_reactions()
         self._update_sleep()
         mouth_open = self._mouth_open()
@@ -281,7 +281,7 @@ class SimLoop:
         """
         mode = contract.MODE_MANUAL if self._reacting else self.mode
         if self._motion is not None:
-            self._motion.period_s = BUSY_PERIOD_S if self.busy else UPDATE_PERIOD_S
+            self._motion.period_s = self._update_period()
         if mode == contract.MODE_GAZE:
             pivot = self._robot.head_pivot()
             pan, tilt, _clamped = ik.gaze_ik(
@@ -431,9 +431,9 @@ class SimLoop:
             yaw, pitch = to_device(self.manual_pan, self.manual_tilt)
             now_yaw, now_pitch = to_device(self._robot.pan, self._robot.tilt)
             if pan is not None:
-                self._motion.yaw.move(yaw, now_yaw if sync else None, spring)
+                self._motion.yaw.move(yaw, now_yaw if sync else None, spring, self._t)
             if tilt is not None:
-                self._motion.pitch.move(pitch, now_pitch if sync else None, spring)
+                self._motion.pitch.move(pitch, now_pitch if sync else None, spring, self._t)
 
     # -- official M5Stack product ------------------------------------------ #
     def head_pose(self) -> tuple[float, float]:
@@ -523,9 +523,9 @@ class SimLoop:
         """Start a move without changing the manual target; None = leave alone."""
         now_yaw, now_pitch = to_device(*self.head_pose())
         if yaw is not None:
-            self._motion.yaw.move(yaw, now_yaw, spring)
+            self._motion.yaw.move(yaw, now_yaw, spring, self._t)
         if pitch is not None:
-            self._motion.pitch.move(pitch, now_pitch, spring)
+            self._motion.pitch.move(pitch, now_pitch, spring, self._t)
 
     def _move_idle_head(self) -> None:
         """Let the idle product's head look around, except while it speaks."""
@@ -543,30 +543,22 @@ class SimLoop:
         self, left: tuple[int, int, int], right: tuple[int, int, int]
     ) -> None:
         """Fade to these colours from the present ones."""
-        half = contract.LED_COUNT // 2
-        goal = [left] * half + [right] * half
-        if goal == self._led_goal:
-            return  # a fade to it goes on
-        self._led_start, self._led_goal = self.leds, goal
-        self._led_since = self._t
+        self._lights.move(left, right, self._t)
 
     def set_led(self, index: int, color: tuple[int, int, int]) -> None:
         """Change one LED at once."""
-        colors = list(self.leds)
-        colors[index] = color
-        self.leds = self._led_start = self._led_goal = colors
+        self._lights.set(index, color)
 
     def _clear_leds(self) -> None:
-        self.leds = [(0, 0, 0)] * contract.LED_COUNT
-        self._led_start = self._led_goal = self.leds
-        self._led_since = 0.0
+        self._lights = NeonLights(contract.LED_COUNT)
 
-    def _update_leds(self) -> None:
-        progress = min((self._t - self._led_since) / _LED_FADE_S, 1.0)
-        self.leds = [
-            tuple(int(a + (b - a) * progress) for a, b in zip(start, goal))
-            for start, goal in zip(self._led_start, self._led_goal)
-        ]
+    @property
+    def leds(self) -> list[tuple[int, int, int]]:
+        return self._lights.colors
+
+    def _update_period(self) -> float:
+        """Time between the updates of the product's head and LEDs."""
+        return BUSY_PERIOD_S if self.busy else UPDATE_PERIOD_S
 
     def _load_product_settings(self) -> None:
         # The device starts with 10 instead of a stored 0.
@@ -623,7 +615,7 @@ class SimLoop:
         spring = spring_for_speed(speed)
         if self.mode == contract.MODE_IDLE and self._motion is not None:
             _yaw, pitch = to_device(*self.head_pose())
-            self._motion.pitch.move(0, pitch, spring)
+            self._motion.pitch.move(0, pitch, spring, self._t)
         else:
             self.move_head(None, 0, spring)
 

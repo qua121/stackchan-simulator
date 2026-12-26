@@ -19,8 +19,9 @@ from __future__ import annotations
 import math
 
 from . import params
+from .m5stack_animation import TICK_S, Spring
 
-UPDATE_PERIOD_S = 0.02
+UPDATE_PERIOD_S = TICK_S
 #: While the AI screen is not on standby, the firmware waits 100 ms more before each
 #: update (hal/hal.cpp:156), so that the head moves at a sixth of the speed.
 BUSY_PERIOD_S = 0.12
@@ -30,7 +31,6 @@ DEFAULT_SPRING = (DEFAULT_STIFFNESS, DEFAULT_DAMPING)
 MAX_SPEED = 1000
 _MIN_STIFFNESS = 10.0
 _MAX_STIFFNESS = 650.0
-_REST = 0.1  # settled below this offset (0.1 deg) and speed (0.1 deg/s)
 _STEPS_PER_UNIT = 0.32  # servo steps per 0.1 deg
 
 
@@ -41,36 +41,14 @@ def spring_for_speed(speed: int) -> tuple[float, float]:
     return stiffness, 2.0 * math.sqrt(stiffness)
 
 
-def _spring_step(
-    y: float, v: float, stiffness: float, damping: float, dt: float
-) -> tuple[float, float]:
-    """Exact step of ``y'' = -stiffness * y - damping * y'`` (unit mass)."""
-    a = damping / 2.0
-    disc = a * a - stiffness
-    r = math.sqrt(abs(disc))
-    if r * dt < 1e-6:  # critically damped
-        c, s = 1.0, dt
-    elif disc > 0:
-        c, s = math.cosh(r * dt), math.sinh(r * dt) / r
-    else:
-        c, s = math.cos(r * dt), math.sin(r * dt) / r
-    decay = math.exp(-a * dt)
-    return (
-        decay * ((c + a * s) * y + s * v),
-        decay * (-stiffness * s * y + (c - a * s) * v),
-    )
-
-
 class AxisMotion:
     """One servo axis. All angles are in 0.1 deg."""
 
     def __init__(self, angle: float, minimum: int, maximum: int):
         self._min = minimum
         self._max = maximum
-        self._value = float(angle)
-        self._velocity = 0.0
-        self._goal: float = self._value
-        self._stiffness, self._damping = DEFAULT_SPRING
+        self._spring = Spring(angle, DEFAULT_SPRING)
+        self._settling = False  # whether the goal is still to be commanded exactly
         self.command = self._quantize(angle)
 
     @staticmethod
@@ -82,41 +60,40 @@ class AxisMotion:
         return self._min, self._max
 
     @property
+    def goal(self) -> float:
+        return self._spring.end
+
+    @property
     def done(self) -> bool:
-        return self._value == self._goal and self._velocity == 0.0
+        return self._spring.done
 
     def move(
         self,
         angle: int,
         current: float | None,
         spring: tuple[float, float] = DEFAULT_SPRING,
+        now: float = 0.0,
     ) -> None:
-        """Start moving with a (stiffness, damping) spring.
+        """Start moving with a (stiffness, damping) spring at the time ``now`` (s).
 
-        The move starts from standstill at the measured ``current`` angle, or with
-        None goes on from the present state of the animation, keeping its velocity.
+        The move starts at the measured ``current`` angle, or with None goes on from the
+        present state of the animation, keeping its velocity. In that case the same
+        goal as before changes nothing, not even the spring.
         """
-        self._stiffness, self._damping = spring
+        self._spring.options = spring
         if current is not None:
-            self._value = float(current)
-            self._velocity = 0.0
-        self._goal = float(min(max(int(angle), self._min), self._max))
+            self._spring.teleport(current, now)
+        self._spring.move(min(max(int(angle), self._min), self._max), now)
+        self._settling = True
 
     def update(self) -> None:
         """Advance the animation by one 50 Hz tick."""
-        if self.done:
-            return
-        offset, self._velocity = _spring_step(
-            self._value - self._goal,
-            self._velocity,
-            self._stiffness,
-            self._damping,
-            UPDATE_PERIOD_S,
-        )
-        self._value = self._goal + offset
-        if abs(offset) <= _REST and abs(self._velocity) <= _REST:
-            self._value, self._velocity = self._goal, 0.0
-        self.command = self._quantize(self._value)
+        if not self._spring.done:
+            self._spring.advance(UPDATE_PERIOD_S)
+            self.command = self._quantize(self._spring.value)
+        elif self._settling:
+            self._settling = False
+            self.command = self._quantize(self._spring.end)
 
 
 def to_device(pan: float, tilt: float) -> tuple[int, int]:

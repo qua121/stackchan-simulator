@@ -221,12 +221,13 @@ export class FaceRenderer {
 
     if (this.avatar) this._drawProduct(this.avatar);
     else this._draw(breath);
-    if (this.avatar && this._call) this._drawCall(now);
     if (this.videoShown && this._video) {
       // 実機と同じく、拡大縮小せずに画面の中央へ置く
       const { width, height } = this._video;
       this.ctx.drawImage(this._video, Math.round((W - width) / 2), Math.round((H - height) / 2));
     }
+    // 通話の画面は映像より後に作られるので、上に重なる
+    if (this.avatar && this._call) this._drawCall(now);
     if (this.previewShown && this._preview?.width) {
       // 実機と同じく、幅を画面に合わせて中央へ置く。縦にはみ出す分は見えない
       const h = (this._preview.height * W) / this._preview.width;

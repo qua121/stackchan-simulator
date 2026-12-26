@@ -36,6 +36,21 @@ def test_api_model() -> None:
         assert data["default_profile"] == params.DEFAULT_PROFILE
 
 
+def test_every_shape_is_complete_and_its_meshes_are_served() -> None:
+    with TestClient(app) as client:
+        profiles = client.get("/api/model").json()["profiles"]
+        for profile in profiles.values():
+            shape = profile["shape"]
+            links = shape["links"]
+            for part in shape["base"] + links["pan"]["parts"] + links["tilt"]["parts"]:
+                assert set(part) == {"mesh", "pos", "quat"}
+                assert client.get(f"/meshes/{part['mesh']}").status_code == 200
+        assert profiles["report"]["shape"]["screen"] is None
+        product = profiles["m5stack"]["shape"]
+        assert set(product["screen"]) == {"pos", "size", "glass"}
+        assert [bar["pos"][0] > 0 for bar in product["light_bars"]] == [True, False]
+
+
 def test_meshes_ok() -> None:
     with TestClient(app) as client:
         r = client.get("/meshes/feet_SCS0009.stl")

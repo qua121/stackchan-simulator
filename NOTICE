@@ -39,6 +39,12 @@ models/stackchan/meshes/feet_SCS0009.stl is identical to
 case/case_SCS0009/feet_SCS0009.stl of the original Stack-chan (https://github.com/stack-chan/stack-chan), Copyright
 2021 Shinya Ishikawa, licensed under the Apache License, Version 2.0.
 
+This product includes STL meshes of the official M5Stack StackChan and CoreS3
+from M5_Hardware (https://github.com/m5stack/M5_Hardware), Copyright (c) 2021
+M5Stack, licensed under the MIT License:
+  models/stackchan/meshes/StackChan-*.stl (unmodified)
+  models/stackchan/meshes/CoreS3-Frame.stl (one part of CoreS3.stl)
+
 This product bundles three.js (https://threejs.org/), Copyright the three.js
 authors, licensed under the MIT License (web/static/vendor/LICENSE).
 

@@ -1,7 +1,7 @@
 """Build the Stack-chan MJCF model from :mod:`stackchan_sim.params`.
 
-The kinematic skeleton (link transforms, joint axes, meshes) comes from the
-rostack-chan CAD model; masses, joint ranges, and actuator force limits are
+The kinematic skeleton (link transforms, joint axes, meshes) comes from the shape of
+the profile (the rostack-chan CAD model, or the official product's); masses, joint ranges, and actuator force limits are
 overridden with the report-derived values. Link inertia is left to MuJoCo's
 ``inertiafromgeom`` with exact mesh integration so that each link's centre of mass and inertia tensor are
 integrated from the actual mesh volume (the report's uniform-density-solid
@@ -12,10 +12,51 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
+
 from . import params
 
 # Repo-relative location of the mesh directory.
 _MESHES_DIR = (Path(__file__).resolve().parents[2] / "models" / "stackchan" / "meshes")
+
+
+_STL_TRIANGLE = np.dtype([("normal", "<f4", 3), ("v", "<f4", (3, 3)), ("attr", "<u2")])
+
+
+def mesh_volume(name: str) -> float:
+    """Volume enclosed by a mesh file, in the file's units (mm^3)."""
+    raw = (_MESHES_DIR / name).read_bytes()
+    count = int.from_bytes(raw[80:84], "little")
+    triangles = np.frombuffer(raw, _STL_TRIANGLE, count, offset=84)["v"]
+    return float(np.linalg.det(triangles.astype(float)).sum() / 6)
+
+
+def _names(link: str, count: int) -> list[str]:
+    return [link] + [f"{link}_{i}" for i in range(1, count)]
+
+
+def _mesh_assets(link: str, parts: tuple[params.Part, ...]) -> str:
+    scale = _fmt((params.MESH_SCALE,) * 3)
+    return "\n".join(
+        f'    <mesh name="{name}" file="{part.mesh}" scale="{scale}"/>'
+        for name, part in zip(_names(link, len(parts)), parts)
+    )
+
+
+def _geoms(
+    link: str, geom: str, parts: tuple[params.Part, ...], mass: float, indent: int
+) -> str:
+    """The parts of a link; its mass is spread over them by volume."""
+    volumes = [mesh_volume(part.mesh) for part in parts] if len(parts) > 1 else [1.0]
+    return "\n".join(
+        " " * indent
+        + f'<geom name="{geom_name}" type="mesh" mesh="{mesh}" pos="{_fmt(part.pos)}" '
+        f'quat="{_fmt(part.quat)}" mass="{mass * volume / sum(volumes):.6g}" '
+        'material="shell"/>'
+        for geom_name, mesh, part, volume in zip(
+            _names(geom, len(parts)), _names(link, len(parts)), parts, volumes
+        )
+    )
 
 
 def _fmt(values) -> str:
@@ -46,10 +87,9 @@ def build_mjcf(
     sv = params.SERVOS[servo]
     md = Path(meshdir) if meshdir is not None else _MESHES_DIR
 
-    pan = params.KINEMATICS["pan"]
-    tilt = params.KINEMATICS["tilt"]
+    shape = mp.shape
+    pan, tilt = shape.pan, shape.tilt
     lim = mp.limits
-    scale = (params.MESH_SCALE,) * 3
     force = sv.stall_torque_Nm
 
     return f"""<mujoco model="stackchan-{profile}-{servo}">
@@ -70,9 +110,9 @@ def build_mjcf(
   </default>
 
   <asset>
-    <mesh name="base"   file="{params.BASE_MESH}"      scale="{_fmt(scale)}"/>
-    <mesh name="pan"    file="{pan.mesh}"  scale="{_fmt(scale)}"/>
-    <mesh name="tilt"   file="{tilt.mesh}" scale="{_fmt(scale)}"/>
+{_mesh_assets("base", shape.base)}
+{_mesh_assets("pan", pan.parts)}
+{_mesh_assets("tilt", tilt.parts)}
     <texture name="grid" type="2d" builtin="checker" rgb1="0.2 0.3 0.4"
              rgb2="0.1 0.15 0.2" width="300" height="300"/>
     <material name="grid" texture="grid" texrepeat="8 8" reflectance="0.1"/>
@@ -85,20 +125,17 @@ def build_mjcf(
           contype="1" conaffinity="1"/>
 
     <body name="base" pos="0 0 0">
-      <geom name="base_geom" type="mesh" mesh="base" pos="{_fmt(params.BASE_GEOM_POS)}"
-            mass="{mp.base:.6g}" material="shell"/>
+{_geoms("base", "base_geom", shape.base, mp.base, 6)}
 
       <body name="pan_link" pos="{_fmt(pan.body_pos)}" quat="{_fmt(pan.body_quat)}">
         <joint name="pan" type="hinge" axis="{_fmt(pan.joint_axis)}"
                range="{lim.pan_min:.6g} {lim.pan_max:.6g}"/>
-        <geom name="pan_geom" type="mesh" mesh="pan" pos="{_fmt(pan.geom_pos)}"
-              mass="{mp.pan:.6g}" material="shell"/>
+{_geoms("pan", "pan_geom", pan.parts, mp.pan, 8)}
 
         <body name="head" pos="{_fmt(tilt.body_pos)}" quat="{_fmt(tilt.body_quat)}">
           <joint name="tilt" type="hinge" axis="{_fmt(tilt.joint_axis)}"
                  range="{lim.tilt_min:.6g} {lim.tilt_max:.6g}"/>
-          <geom name="head_geom" type="mesh" mesh="tilt" pos="{_fmt(tilt.geom_pos)}"
-                mass="{mp.head:.6g}" material="shell"/>
+{_geoms("tilt", "head_geom", tilt.parts, mp.head, 10)}
           <!-- Frame marking the head's gaze direction (forward = +x of this site). -->
           <site name="gaze" pos="0 0 0" size="0.005"/>
         </body>

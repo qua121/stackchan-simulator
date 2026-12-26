@@ -52,6 +52,8 @@ _UNCHANGED = -9999  # default yaw/pitch of set_head_angles: leave that axis alon
 
 _SCREEN_SIZE = {"width": 320, "height": 240}
 _SSID = "simulator"
+_BOARD = "m5stack-stack-chan"
+_VERSION = "0.0.0-simulator"
 _REBOOT_DELAY_S = 1.0
 _reboots: set[asyncio.Task] = set()
 
@@ -113,7 +115,7 @@ def _get_system_info(_sim: SimLoop) -> str:
             "chip_info": {"model": 9, "cores": 2, "revision": 0, "features": 0},
             "application": {
                 "name": "stack-chan",
-                "version": "0.0.0-simulator",
+                "version": _VERSION,
                 "compile_time": "",
                 "idf_version": "",
                 "elf_sha256": "0" * 64,
@@ -122,8 +124,8 @@ def _get_system_info(_sim: SimLoop) -> str:
             "ota": {"label": "ota_0"},
             "display": {"monochrome": False, **_SCREEN_SIZE},
             "board": {
-                "type": "m5stack-stack-chan",
-                "name": "m5stack-stack-chan",
+                "type": _BOARD,
+                "name": _BOARD,
                 "manufacturer": "m5stack",
                 "ssid": _SSID,
                 "rssi": -50,
@@ -398,7 +400,7 @@ async def _result(sim: SimLoop, method: str, params: dict | None) -> dict:
         return {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "stackchan-simulator", "version": "0.1.0"},
+            "serverInfo": {"name": _BOARD, "version": _VERSION},
         }
     if method == "tools/list":
         return {

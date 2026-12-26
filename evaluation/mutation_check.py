@@ -19,6 +19,8 @@ SRC = "src/stackchan_sim"
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/compat.py", '  <meta charset="UTF-8">\n', '<meta charset="UTF-8">\n',
+     "ai2", "/chat の HTML の見出し部分が実機と同じ"),
     (f"{SRC}/web/simloop.py", "_PREVIEW_S = 6.0", "_PREVIEW_S = 5.0",
      "product", "利用者向けツール self.screen.preview_image"),
     (f"{SRC}/web/m5stack_agent.py", '    "crying": "sad",\n', "",

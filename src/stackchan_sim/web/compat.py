@@ -73,15 +73,26 @@ _MAX_SPEAKER = 60
 # Model name the device reports in its chat JSON (/role_set, /role_get).
 _DEVICE_CHAT_MODEL = "gpt-4o-mini"
 
-_HEAD = '<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"/></head>'
+# The start of the device's pages, to the letter.
+_HEAD = """
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>AIｽﾀｯｸﾁｬﾝ</title>
+</head>"""
+# Like the device, some pages contain text from the request as it is. This keeps a
+# browser from running scripts in it.
+_NO_SCRIPTS = {"content-security-policy": "sandbox"}
 
 
 def _text(body: str, status_code: int = 200) -> Response:
     return Response(body, status_code, headers={"content-type": "text/plain"})
 
 
-def _html(body: str, status_code: int = 200) -> Response:
-    return Response(body, status_code, headers={"content-type": "text/html"})
+def _html(body: str, status_code: int = 200, headers: dict | None = None) -> Response:
+    headers = {"content-type": "text/html", **(headers or {})}
+    return Response(body, status_code, headers=headers)
 
 
 def _to_int(value: str) -> int:
@@ -202,7 +213,7 @@ def create_compat_app(
         if voice := _arg(args, "voice"):
             sim.set_voice(voice)
         reply = await converse(sim, chat_backend, _arg(args, "text"))
-        return _html(f"{_HEAD}<body>{reply}</body>")
+        return _html(f"{_HEAD}<body>{reply}</body>", headers=_NO_SCRIPTS)
 
     @app.api_route("/setting", methods=_ANY_METHOD)
     async def setting(request: Request) -> Response:
@@ -272,7 +283,7 @@ def create_compat_app(
             f"Arguments: {len(args)}",
             *(f" {key}: {value}" for key, value in args),
         ]
-        body = html.escape("\n".join(lines) + "\n", quote=False)
-        return _html(f"{_HEAD}<body>{body}</body>", 404)
+        body = "\n".join(lines) + "\n"
+        return _html(f"{_HEAD}<body>{body}</body>", 404, _NO_SCRIPTS)
 
     return app

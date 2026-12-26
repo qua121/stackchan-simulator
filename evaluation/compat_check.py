@@ -135,7 +135,7 @@ async def ai2():
         async def think(): return faces[0] == (3, "考え中…"), faces
         await item(A, "考え中の顔と文字", "main.cpp:308-309", think())
         async def head():
-            return "<title>AIｽﾀｯｸﾁｬﾝ</title>" in chat.r.text, chat.r.text
+            return chat.r.text.startswith('\n<!DOCTYPE html>\n<html lang="ja">\n<head>\n  <meta charset="UTF-8">\n  <title>AIｽﾀｯｸﾁｬﾝ</title>\n</head><body>'), chat.r.text
         await item(A, "/chat の HTML の見出し部分が実機と同じ", "main.cpp:99-105", head())
         async def happy():
             return sim.expression == 1 and sim.speaking
@@ -541,7 +541,9 @@ async def product():
         await item(M, "知らないツールのエラー", "mcp_server.cc:566", err(-32602, await rpc("tools/call", {"name": "x"})))
         await item(M, "引数の型違いのエラー", "mcp_server.cc:590", err(-32602, await rpc("tools/call", {"name": "self.robot.stop_reminder", "arguments": {"id": "a"}})))
         await item(M, "知らないメソッドのエラー", "mcp_server.cc:465", err(-32601, await rpc("x")))
-        rec(M, "initialize の serverInfo.name が機種名", "mcp_server.cc:424", False, "stackchan-simulator (実機の値は BOARD_NAME)")
+        async def name():
+            g = (await rpc("initialize"))["result"]["serverInfo"]; return g["name"] == "m5stack-stack-chan", g
+        await item(M, "initialize の serverInfo.name が機種名", "mcp_server.cc:424, main/CMakeLists.txt の BOARD_NAME", name())
         rec(M, "リマインダーの通知音", "hal.cpp:196", None, "該当する実装なし")
         common = "xiaozhi v2.5.2 mcp_server.cc:40-94"
         users = {x["name"]: x for x in (await rpc("tools/list", {"withUserTools": True}))["result"]["tools"]}

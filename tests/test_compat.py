@@ -258,3 +258,12 @@ def test_not_found_echoes_request() -> None:
         "File Not Found\n\nURI: /does-not-exist\nMethod: GET\nArguments: 1\n a: 1\n"
         in r.text
     )
+
+
+def test_text_of_a_request_is_returned_as_it_is_but_cannot_run() -> None:
+    client, _sim = _client()
+    script = "<script>alert(1)</script>"
+    for path, name in (("/does-not-exist", "a"), ("/chat", "text")):
+        r = client.get(path, params={name: script})
+        assert script in r.text
+        assert r.headers["content-security-policy"] == "sandbox"

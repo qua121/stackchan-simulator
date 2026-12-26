@@ -1,0 +1,526 @@
+"""公式ファームウェアのコードと、シミュレータの外から見える動作を照合する。
+
+    uv run python evaluation/compat_check.py [--json artifacts/compat.json]
+
+1項目が1つの動作で、結果は「一致」「不一致」「未対応」。点数は 一致 / 全項目。
+期待値は次の版の公式コードから書いた。シミュレータのコードや tests/ からは写さない。
+
+    robo8080/AI_StackChan2 3022de6   M5Unified_AI_StackChan/src/main.cpp
+    m5stack/StackChan 0ba4c6b        firmware/main
+    78/xiaozhi-esp32 v2.5.2          main/mcp_server.cc
+
+部分ごとに別のプロセスで並行に動かす。--part で一部だけ、--port で使うポートの先頭を
+変えられる。項目の決まりは evaluation/規則.md を参照。
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import math
+import statistics as st
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+import httpx
+import uvicorn
+from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
+from stackchan_sim.m5stack_motion import spring_for_speed
+from stackchan_sim.web.compat import create_compat_app
+from stackchan_sim.web.m5stack_remote import RemoteClient
+from stackchan_sim.web.server import ConnectionManager, create_app
+from stackchan_sim.web.simloop import SimLoop
+
+PORT = 18000  # 先頭のポート。--port で変わる
+RESULTS: list[dict] = []
+def rec(area, name, source, ok, got=""):
+    RESULTS.append(dict(area=area, name=name, source=source,
+                        state={True: "一致", False: "不一致", None: "未対応"}[ok], got=str(got)[:160]))
+
+async def item(area, name, source, coro):
+    try:
+        out = await coro
+        ok, got = out if isinstance(out, tuple) else (out, "")
+    except Exception as e:
+        ok, got = False, f"{type(e).__name__}: {e}"
+    rec(area, name, source, bool(ok), got)
+
+async def start(app, port):
+    s = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    s.install_signal_handlers = lambda: None
+    t = asyncio.create_task(s.serve())
+    while not s.started: await asyncio.sleep(.02)
+    return s, t
+
+async def until(cond, timeout=10):
+    t0 = time.monotonic()
+    while not cond():
+        if time.monotonic() - t0 > timeout: return False
+        await asyncio.sleep(.01)
+    return True
+
+# ---- 1. AI_StackChan2 -------------------------------------------------------
+async def ai2():
+    seen, mode = [], {"v": "ok"}
+    async def backend(messages):
+        seen.append(messages); await asyncio.sleep(.3)
+        if mode["v"] == "fail": raise RuntimeError
+        if mode["v"] == "garbage": return json.loads("<html>")["choices"]
+        return "一行目\n二行目"
+    m = ConnectionManager(); sim = SimLoop(m.broadcast)
+    servers = [await start(create_app(sim=sim, manager=m), PORT),
+               await start(create_compat_app(sim, backend), PORT + 1)]
+    A = "HTTP (AI_StackChan2)"
+    async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{PORT + 1}", timeout=30) as h:
+        def typ(r, t): return r.headers["content-type"] == t
+        async def simple(path, t, body=None, method="GET", **k):
+            r = await h.request(method, path, **k)
+            return r.status_code == 200 and typ(r, t) and (body is None or r.text == body), (r.status_code, r.text)
+        await item(A, "/ が 200 の HTML を返す", "main.cpp:227", simple("/", "text/html"))
+        async def root_text():
+            r = await h.get("/"); return "hello from m5stack!" in r.text, r.text
+        await item(A, "/ の本文が実機と同じ", "main.cpp:228", root_text())
+        await item(A, "/inline の応答", "main.cpp:1061", simple("/inline", "text/plain", "this works as well"))
+        for i, n in enumerate(["neutral", "happy", "sleepy", "doubt", "sad", "angry"]):
+            async def face(i=i):
+                r = await h.get("/face", params={"expression": i}); return r.text == "OK" and sim.expression == i, sim.expression
+            await item(A, f"/face {i} ({n})", "main.cpp:586-593", face())
+        async def oor():
+            await h.get("/face?expression=4"); await h.get("/face?expression=9"); return sim.expression == 4
+        await item(A, "/face の範囲外は表情を変えない", "main.cpp:585", oor())
+        async def nonum():
+            await h.get("/face?expression=4"); await h.get("/face?expression=abc"); return sim.expression == 0
+        await item(A, "/face の数字以外は 0 扱い", "main.cpp:585", nonum())
+        async def speech():
+            r = await h.get("/speech", params={"say": "こんにちは", "voice": "5"})
+            ok = r.text == "OK" and typ(r, "text/plain") and sim.expression == 1 and sim.speaking
+            return ok, (r.text, sim.expression)
+        await item(A, "/speech が OK を返し、笑顔で話す", "main.cpp:247-261", speech())
+        async def after(): return await until(lambda: not sim.speaking) and sim.expression == 0
+        await item(A, "話し終わると通常の顔に戻る", "main.cpp loop()", after())
+        async def bubble():
+            # 実機の /speech は avatar.setSpeechText を呼ばない
+            await h.get("/speech", params={"say": "ふきだし"}); t = sim.speech_text
+            await until(lambda: not sim.speaking); return t == "", t
+        await item(A, "/speech では吹き出しを出さない", "main.cpp:247-261", bubble())
+        async def voice(): return sim.voice == 5, sim.voice
+        await item(A, "/speech の voice で声が変わる", "main.cpp:251-253", voice())
+        async def blocks():
+            await h.get("/speech", params={"say": "あ" * 10}); t = time.monotonic()
+            await h.get("/inline"); d = time.monotonic() - t; return d > .8, f"{d:.2f}s"
+        await item(A, "発話中は次の要求を待たせる", "main.cpp loop()", blocks())
+        async def anym():
+            r = await h.post("/face", data={"expression": "5"}); return r.text == "OK" and sim.expression == 5
+        await item(A, "GET 以外の方法と本文の引数を受け付ける", "main.cpp:1067", anym())
+        faces = []
+        async def chat():
+            task = asyncio.create_task(h.get("/chat", params={"text": "質問"}))
+            await asyncio.sleep(.15); faces.append((sim.expression, sim.speech_text))
+            r = await task; chat.r = r
+            return r.status_code == 200 and typ(r, "text/html") and "一行目 二行目" in r.text, r.text
+        await item(A, "/chat が HTML で答え、改行を空白にする", "main.cpp:348-399", chat())
+        async def think(): return faces[0] == (3, "考え中…"), faces
+        await item(A, "考え中の顔と文字", "main.cpp:308-309", think())
+        async def head():
+            return "<title>AIｽﾀｯｸﾁｬﾝ</title>" in chat.r.text, chat.r.text
+        await item(A, "/chat の HTML の見出し部分が実機と同じ", "main.cpp:99-105", head())
+        async def happy():
+            return sim.expression == 1 and sim.speaking
+        await item(A, "/chat の答えを笑顔で話す", "main.cpp loop()", happy())
+        async def chatbubble(): return sim.speech_text == "", sim.speech_text
+        await item(A, "/chat の答えを吹き出しに出さない", "main.cpp:1302-1309", chatbubble())
+        async def rolehist():
+            r = await h.get("/role_get"); return "質問" in r.text and "一行目 二行目" not in r.text, r.text[-150:]
+        await item(A, "/role_get に最後の質問までの会話が入る", "main.cpp:356-378, 571", rolehist())
+        async def hist():
+            for i in range(6): await h.get("/chat", params={"text": f"q{i}"})
+            u = [x for x in seen[-1] if x["role"] in ("user", "assistant") and x["content"]]
+            # push のあと 10 件を超えたら先頭2件を消すので、送る履歴は 9 件
+            return len(u) == 9 and u[-1]["content"] == "q5", len(u)
+        await item(A, "会話の履歴は5往復まで", "main.cpp:36, 358-364", hist())
+        async def fail():
+            mode["v"] = "fail"; task = asyncio.create_task(h.get("/chat", params={"text": "x"}))
+            await until(lambda: sim.expression == 4, 8); s = (sim.expression, sim.speech_text); r = await task
+            mode["v"] = "ok"; return "わかりません" in r.text and s == (4, "わかりません"), s
+        await item(A, "/chat の失敗時の顔と文", "main.cpp:329-337", fail())
+        async def garbage():
+            mode["v"] = "garbage"; task = asyncio.create_task(h.get("/chat", params={"text": "x"}))
+            await until(lambda: sim.expression == 4, 8); s = (sim.expression, sim.speech_text); r = await task
+            mode["v"] = "ok"; return "エラーです" in r.text and s == (4, "エラーです"), s
+        await item(A, "/chat の答えを読めないときの顔と文", "main.cpp:317-329", garbage())
+        async def role(body="猫です", **k):
+            r = await h.post("/role_set", content=body.encode(), headers={"content-type": "text/plain"}); role.r = r
+            doc = json.loads(r.text.split("<pre>")[1].split("</pre>")[0])
+            want = [{"role": "user", "content": ""}] + ([{"role": "system", "content": body}] if body else [])
+            return typ(r, "text/html") and doc == {"model": "gpt-4o-mini", "messages": want}, doc
+        await item(A, "/role_set の応答の JSON", "main.cpp:530-568", role())
+        async def cleared(): return sim.chat_history == []
+        await item(A, "/role_set で履歴が消える", "main.cpp:548", cleared())
+        async def rget():
+            r = await h.get("/role_get"); return "猫です" in r.text and typ(r, "text/html"), r.text[:80]
+        await item(A, "/role_get の応答", "main.cpp:571-581", rget())
+        await item(A, "/role_set の空の本文で役割が消える", "main.cpp:544", role(""))
+        await item(A, "/role の画面", "main.cpp:503", simple("/role", "text/html"))
+        await item(A, "/apikey の画面", "main.cpp:466", simple("/apikey", "text/html"))
+        async def keys():
+            r = await h.post("/apikey_set", data={"openai": "a", "voicevox": "b", "sttapikey": "c"})
+            r2 = await h.post("/apikey_set", data={"openai": "z"})
+            return r.text == "OK" and sim.api_keys.get("openai") == "z" and sim.api_keys.get("voicevox") == ""
+        await item(A, "/apikey_set は省いたキーを空にする", "main.cpp:471-500", keys())
+        async def nf_get():
+            a = await h.get("/apikey_set"); b = await h.get("/role_set"); return a.status_code == b.status_code == 404
+        await item(A, "POST 専用の2つは GET で 404", "main.cpp:1071,1073", nf_get())
+        async def nf():
+            r = await h.get("/nai?a=1"); w = "File Not Found\n\nURI: /nai\nMethod: GET\nArguments: 1\n a: 1\n"
+            return r.status_code == 404 and typ(r, "text/html") and w in r.text, r.text
+        await item(A, "404 の本文", "main.cpp:231-245", nf())
+        for q, attr, want in [("volume=100", "volume", 100), ("speaker=7", "volume", 180), ("volume=999", "volume", 255),
+                              ("speaker=99", "speaker", 60)]:
+            async def setting(q=q, attr=attr, want=want):
+                r = await h.get("/setting?" + q); g = getattr(sim, attr); return r.text == "OK" and g == want, g
+            await item(A, f"/setting?{q} で {attr} が {want}", "main.cpp:596-637", setting())
+        for q in ("on", "off"):
+            async def led(q=q):
+                # 実機は値を保存するだけ。使う処理はコメントアウトされている (main.cpp:903)
+                before = list(sim.leds); r = await h.get("/setting?led=" + q); return r.text == "OK" and list(sim.leds) == before
+            await item(A, f"/setting?led={q} は OK を返し、見た目は変わらない", "main.cpp:618-622, 903", led())
+        async def speaker():
+            await h.get("/setting?speaker=7"); await h.get("/speech?say=a"); return sim.voice == 7, sim.voice
+        await item(A, "/setting の speaker で次の発話の声が変わる", "main.cpp:604-612", speaker())
+        async def raw():
+            r = await h.get("/nai", params={"a": "<b>"}); return " a: <b>" in r.text, r.text
+        await item(A, "404 の本文で引数をそのまま返す", "main.cpp:231-245", raw())
+    for s, t in servers: s.should_exit = True
+    await asyncio.gather(*(t for _, t in servers))
+    U = "本体の機能 (AI_StackChan2)"
+    fresh = SimLoop(ConnectionManager().broadcast)
+    sim.set_setting(volume=90, speaker=9); sim.set_api_keys(openai="k"); sim.set_role("猫")
+    for n, attr, src in [("音量", "volume", "main.cpp:612"), ("声", "speaker", "main.cpp:623"),
+                         ("API キー", "api_keys", "main.cpp:485-491"), ("役割", "role", "main.cpp:505-520")]:
+        rec(U, f"{n}が再起動後も残る", src, getattr(fresh, attr) == getattr(sim, attr), "新しく起動すると初期値")
+    async def idle():
+        fresh.set_mode("idle"); p = []
+        for _ in range(3600): f = fresh._tick(8); p.append((math.degrees(f["pan"]), math.degrees(f["tilt"])))
+        w = [max(x) - min(x) for x in zip(*p[300:])]; return 20 < w[0] <= 31 and 12 < w[1] <= 21, w
+    await item(U, "待機中に首を左右15度、上下10度まで動かす", "main.cpp:705-735", idle())
+    for n, s in [("独り言モード(画面の左を押す)", "1140-1160"), ("電池残量を話す(ボタン C)", "1122-1137"),
+                 ("ウェイクワードの有効化と登録", "1240-1290"), ("画面の上を押して音声で会話", "1170-1215"),
+                 ("画面の中央を押して首を正面に固定", "1310-1316"), ("音声合成に失敗したあとの /chat は busy を返す", "380-388"), ("Wi-Fi 未接続時の SmartConfig", "796-830"),
+                 ("SD カードの wifi.txt と apikey.txt", "900-985"),
+                 ("stack-chan.local の名前で接続", "23-25"), ("VOICEVOX の音声を実際に鳴らす", "Voicevox_tts")]:
+        rec(U, n, "main.cpp:" + s, None, "コードを読んで判断。該当する実装なし")
+
+# ---- 2. M5Stack 製品版 --------------------------------------------------------
+def frame(kind, payload=b""): return bytes([kind]) + len(payload).to_bytes(4, "big") + payload
+
+async def product():
+    inbox, conns = [], []
+    async def server(ws):
+        conns.append((time.monotonic(), ws, dict(ws.request.headers), ws.request.path))
+        try:
+            async for x in ws: inbox.append(x)
+        except Exception: pass
+    m = ConnectionManager(); sim = SimLoop(m.broadcast, profile="m5stack")
+    srv = await serve(server, "127.0.0.1", PORT + 3)
+    remote = RemoteClient(sim, f"http://127.0.0.1:{PORT + 3}")
+    s, t = await start(create_app(sim, m, remote), PORT + 2)
+    W = "遠隔操作 (M5Stack 製品版)"
+    await until(lambda: len(inbox) > 0)
+    async def path(): return conns[0][3] == "/stackChan/ws?deviceType=StackChan", conns[0][3]
+    await item(W, "接続先の URL", "hal_ws_avatar.cpp:87", path())
+    async def hello(): return inbox[0] == '{"type":"hello", "msg":"Hello from StackChan!"}', inbox[0]
+    await item(W, "接続直後の挨拶", "hal_ws_avatar.cpp connect()", hello())
+    async def auth(): v = {k.lower(): x for k, x in conns[0][2].items()}.get("authorization"); return v == "hi-stack-chan", v
+    await item(W, "公開版の Authorization ヘッダー", "hal_ws_avatar.cpp:129, secret_logic", auth())
+    async def send(b, wait=.3):
+        inbox.clear(); await conns[-1][1].send(b); await asyncio.sleep(wait); return list(inbox)
+    J = lambda o: json.dumps(o).encode()
+    async def reply(b, want): g = await send(b); return want in g, g
+    await item(W, "Ping に Pong を返す", "HeartbeatPing", reply(frame(0x10), frame(0x11)))
+    await item(W, "本体の名前の初期値", "GetDeviceName", reply(frame(0x0E), frame(0x0E, b"StackChan")))
+    async def name(): await send(frame(0x0D, "ねこ".encode())); return await reply(frame(0x0E), frame(0x0E, "ねこ".encode()))
+    await item(W, "本体の名前を変える", "SetDeviceName", name())
+    async def namekeep():
+        r2 = RemoteClient(SimLoop(m.broadcast, profile="m5stack"), "http://127.0.0.1:1")
+        return r2.handle(frame(0x0E)) == frame(0x0E, "ねこ".encode()), "再起動で初期値"
+    await item(W, "本体の名前が再起動後も残る", "SetDeviceName (Settings)", namekeep())
+    await item(W, "カメラ開始の返事の文", "StartCameraStream", reply(frame(5), "camera stream started"))
+    async def jpeg(): g = await send(frame(5), 1.2); return any(isinstance(x, bytes) and x[0] == 2 for x in g), g
+    await item(W, "カメラ開始後に映像 (JPEG) を送る", "captureAndSendFrame", jpeg())
+    await item(W, "カメラ停止の返事の文", "StopCameraStream", reply(frame(6), "camera stream stopped"))
+    async def avatar():
+        await send(frame(3, J({"leftEye": {"x": 10, "y": -20, "rotation": 300, "weight": 40, "size": 5}, "mouth": {"weight": 60}})))
+        e = sim.avatar.left_eye; return (e.x, e.y, e.rotation, e.weight, e.size, sim.avatar.mouth.weight) == (10, -20, 300, 40, 5, 60), vars(e)
+    await item(W, "顔の部品を動かす", "json_helper.cpp:16-46", avatar())
+    deg = lambda: (-math.degrees(sim._robot.pan), math.degrees(sim._robot.tilt))
+    async def motion(cmd, want, wait=2.5):
+        await send(frame(4, J(cmd)), wait); g = deg(); return all(abs(a - b) < 1 for a, b in zip(g, want)), [round(x, 2) for x in g]
+    await item(W, "首を速度指定で動かす", "json_helper.cpp:92-96", motion({"yawServo": {"angle": 300, "speed": 500}, "pitchServo": {"angle": 400, "speed": 500}}, (30, 40)))
+    async def path_of(cmds, legs, axis=0, limit=1.5):
+        """命令を送り、公式の式で別に計算した角度と、動く途中も比べる。"""
+        await asyncio.sleep(2.1); y0, t0, pts = deg()[axis], sim._t, []; times = []
+        for cmd, wait in cmds:
+            times.append(sim._t - t0); await conns[-1][1].send(frame(4, J(cmd))); end = sim._t + wait
+            while sim._t < end: await asyncio.sleep(.01); pts.append((sim._t - t0, deg()[axis]))
+        ref = curve(y0, [(t, *leg) for t, leg in zip(times, legs)], pts[-1][0] + .1)
+        rms = math.sqrt(st.mean((y - ref[int(t / .02)]) ** 2 for t, y in pts)); return rms < limit, f"差の RMS {rms:.2f} 度"
+    await item(W, "首をばね指定で動かす", "json_helper.cpp:99-115",
+               path_of([({"yawServo": {"angle": -200, "spring": {"stiffness": 30, "damping": 6}}}, 2.5)], [(-20, 30, 6)]))
+    await item(W, "首を既定のばねで動かす", "json_helper.cpp:118", motion({"pitchServo": {"angle": 200}}, (-20, 20)))
+    await item(W, "遅い速度指定の動き方", "servo.cpp:120-160", path_of([({"yawServo": {"angle": 100, "speed": 100}}, 2.5)], [(10, *spring(100))]))
+    await item(W, "2秒以内の次の命令は首の勢いを保つ", "app_avatar.cpp:291-303",
+               path_of([({"yawServo": {"angle": -300, "speed": 300}}, .3), ({"yawServo": {"angle": 0, "speed": 300}}, 2)],
+                       [(-30, *spring(300)), (0, *spring(300))]))
+    for n, cmd, want in [("左", {"yawServo": {"angle": 2000, "speed": 800}}, (128, 20)), ("右", {"yawServo": {"angle": -2000, "speed": 800}}, (-128, 20)),
+                         ("上", {"pitchServo": {"angle": 2000, "speed": 800}}, (-128, 87)), ("下", {"pitchServo": {"angle": -2000, "speed": 800}}, (-128, 3))]:
+        await item(W, f"可動範囲の端で止まる ({n})", "hal_servo.cpp:349, servo.cpp:113", motion(cmd, want, 2.5))
+    async def rotate():
+        await motion({"yawServo": {"angle": 0, "speed": 800}, "pitchServo": {"angle": 200}}, (0, 20)); a = deg()[0]; await send(frame(4, J({"yawServo": {"rotate": 500}})), 1); b = deg()[0]; return abs(a - b) > 5, (a, b)
+    await item(W, "左右の連続回転", "json_helper.cpp:78-82", rotate())
+    async def text():
+        await send(frame(7, J({"name": "Kua", "content": "Hello there"}))); a = (sim.speech_text, sim.expression, sim.avatar.talkers > 0)
+        await asyncio.sleep(2.2); b = sim.expression; await asyncio.sleep(4.2)
+        return a == ("Kua says: Hello there", 1, True) and b == 0 and sim.speech_text == "", (a, b)
+    await item(W, "文字の表示、口の動き、喜ぶ顔と時間", "app_avatar.cpp onWsTextMessage", text())
+    async def mark(): await send(frame(7, J({"name": "K", "content": "hello!"}))); return sim.expression == 0, sim.expression
+    await item(W, "hello! のように記号が付くと喜ばない", "app_avatar.cpp:27-43", mark())
+    async def opus(): await send(frame(1, b"xx")); return await reply(frame(0x10), frame(0x11))
+    await item(W, "届いた音声 (Opus) は無視して動き続ける", "hal_ws_avatar.cpp:213-221", opus())
+    async def dance():
+        kf = lambda y, c, w: {"yawServo": {"angle": y, "speed": 800}, "pitchServo": {"angle": 300, "speed": 800}, "leftEye": {"weight": w},
+                              "leftRgbColor": c, "rightRgbColor": "#000000", "durationMs": 1500}
+        await send(frame(0x14, J([kf(200, "#0A0000", 50), kf(-200, "#000A00", 80)])), 1.2); a = (deg()[0], sim.avatar.left_eye.weight)
+        await asyncio.sleep(1.6); b = deg()[0]; return abs(a[0] - 20) < 1 and a[1] == 50 and abs(b + 20) < 1, (a, b)
+    await item(W, "ダンス(顔と首)", "dance.h", dance())
+    async def zero():
+        await send(frame(3, J({"rightEye": {"weight": 70}}))); await send(frame(0x14, J([{"leftEye": {"weight": 50}, "durationMs": 100}])))
+        return sim.avatar.left_eye.weight == 50 and sim.avatar.right_eye.weight == 0, sim.avatar.right_eye.weight
+    await item(W, "ダンスで省いた値は 0 になる", "json_helper.cpp parse_feature, animation.h", zero())
+    async def fade():
+        sim.set_leds((0, 0, 0), (0, 0, 0)); k = {"leftRgbColor": "#C80000", "rightRgbColor": "#C80000", "durationMs": 1000}
+        inbox.clear(); await conns[-1][1].send(frame(0x14, J([k]))); await asyncio.sleep(.1); v = sim.leds[0][0]; return 0 < v < 200, v
+    await item(W, "ダンスの LED が 0.3 秒かけて変わる", "dance.h / neon_light", fade())
+    for n, src in [("着信の表示", "RequestCall (0x09)"), ("通話に出る、断る", "AcceptCall / DeclineCall"),
+                   ("通話を切る", "EndCall (0x0C)"), ("受け取った映像の表示", "Jpeg (0x02)"),
+                   ("映像モードの切り替え", "VideoModeOn / Off"), ("アプリの LAN の住所を受けて直接つなぐ", "AppLanAddress (0x1B)"),
+                   ("映像モードの映像の間隔 (0.7 秒)", "hal_ws_avatar.cpp:176"), ("10秒何も届かないと画面に知らせる", "hal_ws_avatar.cpp:172"),
+                   ("画面を押すとダンスが止まる", "app_avatar.cpp:249-256")]:
+        rec(W, n, src, None, "コードを読んで判断。該当する実装なし")
+    async def bad(): await send(frame(4, b"{bad")); return await reply(frame(0x10), frame(0x11))
+    await item(W, "壊れた JSON のあとも動く", "json_helper.cpp:131-135", bad())
+    async def reconnect():
+        n = len(conns); t0 = time.monotonic(); await conns[-1][1].close(); ok = await until(lambda: len(conns) > n, 9)
+        d = conns[-1][0] - t0; return ok and d < 1, f"{d:.2f}s"
+    # 5秒は切断からではなく、前につなごうとした時から数える
+    await item(W, "長くつながったあとに切れたら、すぐつなぎ直す", "startRemoteTask", reconnect())
+    async def again():
+        n = len(conns); t0 = time.monotonic(); await conns[-1][1].close(); ok = await until(lambda: len(conns) > n, 9)
+        d = conns[-1][0] - t0; return ok and 4 <= d <= 5.6, f"{d:.2f}s"
+    await item(W, "つないだ直後に切れたら、5秒おきにつなぎ直す", "startRemoteTask", again())
+
+    M = "MCP ツール (M5Stack 製品版)"
+    async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{PORT + 2}", timeout=10) as h:
+        async def rpc(method, params=None):
+            return (await h.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}})).json()
+        async def call(tool, **a):
+            r = await rpc("tools/call", {"name": tool, "arguments": a}); return r.get("result", r.get("error"))
+        txt = lambda r: r["content"][0]["text"]
+        tools = {x["name"]: x for x in (await rpc("tools/list"))["result"]["tools"]}
+        I = lambda d, a=None, b=None: {k: v for k, v in dict(type="integer", default=d, minimum=a, maximum=b).items() if v is not None}
+        want = {"self.robot.get_head_angles": {}, "self.robot.set_head_angles": {"yaw": I(-9999, -9999, 128), "pitch": I(-9999, -9999, 90), "speed": I(150, 100, 1000)},
+                "self.robot.set_led_color": {c: I(0, 0, 168) for c in ("red", "green", "blue")},
+                "self.robot.create_reminder": {"duration_seconds": I(60, 1, 86400), "message": {"type": "string", "default": "Time's up!"}, "repeat": {"type": "boolean", "default": False}},
+                "self.robot.get_reminders": {}, "self.robot.stop_reminder": {"id": I(-1)}}
+        for n, props in want.items():
+            async def d(n=n, props=props): g = tools[n]["inputSchema"]["properties"]; return g == props, g
+            await item(M, f"{n.split('.')[-1]} の引数の定義", "hal_mcp.cpp", d())
+        async def heads():
+            await call("self.robot.set_head_angles", yaw=25, pitch=35, speed=600); await asyncio.sleep(2)
+            g = json.loads(txt(await call("self.robot.get_head_angles"))); return abs(g["yaw"] - 25) <= 1 and abs(g["pitch"] - 35) <= 1, g
+        await item(M, "首を動かして角度を読む", "hal_mcp.cpp:28-71", heads())
+        async def omit():
+            await call("self.robot.set_head_angles", yaw=-10, speed=600); await asyncio.sleep(2); g = deg(); return abs(g[0] + 10) < 1 and abs(g[1] - 35) < 1, g
+        await item(M, "省いた軸は動かない", "hal_mcp.cpp:62-67", omit())
+        async def rng(): r = await call("self.robot.set_head_angles", speed=99); return r.get("code") == -32602, r
+        await item(M, "範囲外の引数をエラーにする", "xiaozhi mcp_server", rng())
+        async def led(): await call("self.robot.set_led_color", red=1, green=2, blue=3); await asyncio.sleep(.6); return [tuple(x) for x in sim.leds] == [(1, 2, 3)] * 12, sim.leds[0]
+        await item(M, "LED の色", "hal_mcp.cpp:73-94", led())
+        async def ledfade():
+            await call("self.robot.set_led_color"); await asyncio.sleep(.6)
+            await call("self.robot.set_led_color", red=160); await asyncio.sleep(.1); v = sim.leds[0][0]; return 0 < v < 160, v
+        await item(M, "LED の色が 0.3 秒かけて変わる", "neon_light.cpp:11-39", ledfade())
+        async def rem():
+            i = int(txt(await call("self.robot.create_reminder", duration_seconds=1, message="お茶")))
+            a = json.loads(txt(await call("self.robot.get_reminders"))); await asyncio.sleep(1.4)
+            return a == [{"id": i, "duration_ms": 1000, "message": "お茶", "repeat": False}] and sim.reminders.notices == ["お茶"], a
+        await item(M, "リマインダーの作成、一覧、通知", "hal_mcp.cpp:96-139", rem())
+        async def stop():
+            i = int(txt(await call("self.robot.create_reminder", duration_seconds=60))); await call("self.robot.stop_reminder", id=i)
+            return json.loads(txt(await call("self.robot.get_reminders"))) == []
+        await item(M, "リマインダーの停止", "hal_mcp.cpp:141-151", stop())
+        async def repeat():
+            i = int(txt(await call("self.robot.create_reminder", duration_seconds=1, message="", repeat=True))); await asyncio.sleep(2.8)
+            n = sim.reminders.notices.count("Time's up!"); left = json.loads(txt(await call("self.robot.get_reminders")))
+            await call("self.robot.stop_reminder", id=i); return n == 2 and [r["id"] for r in left] == [i], n
+        await item(M, "リマインダーの繰り返しと、空の文の既定値", "hal_mcp.cpp:107-116", repeat())
+        async def err(code, r): return r.get("error", {}).get("code") == code, r
+        await item(M, "知らないツールのエラー", "mcp_server.cc:566", err(-32602, await rpc("tools/call", {"name": "x"})))
+        await item(M, "引数の型違いのエラー", "mcp_server.cc:590", err(-32602, await rpc("tools/call", {"name": "self.robot.stop_reminder", "arguments": {"id": "a"}})))
+        await item(M, "知らないメソッドのエラー", "mcp_server.cc:465", err(-32601, await rpc("x")))
+        rec(M, "initialize の serverInfo.name が機種名", "mcp_server.cc:424", False, "stackchan-simulator (実機の値は BOARD_NAME)")
+        rec(M, "リマインダーの通知音", "hal.cpp:196", None, "該当する実装なし")
+        for n in ("self.get_device_status", "self.audio_speaker.set_volume", "self.screen.set_brightness", "self.screen.set_theme", "self.camera.take_photo"):
+            rec(M, f"共通ツール {n}", "xiaozhi v2.5.2 mcp_server.cc:40-94", True if n in tools else None)
+        for n in ("get_system_info", "reboot", "upgrade_firmware", "screen.get_info", "screen.snapshot", "screen.preview_image", "assets.set_download_url"):
+            rec(M, f"利用者向けツール self.{n}", "xiaozhi v2.5.2 mcp_server.cc:124-327", True if "self." + n in tools else None)
+    s.should_exit = True; await t; srv.close()
+
+    P = "本体の画面と動き (M5Stack 製品版)"
+    sim = SimLoop(ConnectionManager().broadcast, profile="m5stack")
+    def run(seconds): return [sim._tick(8) for _ in range(math.ceil(seconds / .016))]
+    async def blink():
+        w = [f["avatar"]["left_eye"]["weight"] for f in run(12)]; n = sum(a == 100 and b == 25 for a, b in zip(w, w[1:]))
+        return n == 2 and set(w) == {25, 100}, (n, sorted(set(w)))
+    await item(P, "瞬き (5.2〜5.7 秒おき)", "blink.h", blink())
+    async def breath(): y = [f["avatar"]["mouth"]["y"] for f in run(7)]; return min(y) < -10 and max(y) > 10, (min(y), max(y))
+    await item(P, "呼吸で顔が上下する", "breath.h", breath())
+    async def pet():
+        a = sim.head_angles()
+        for z in ([3, 0, 0], [0, 3, 0], [0, 0, 3]): sim.touch(z); f = run(.1)[-1]
+        m = max(max(abs(math.degrees(x["pan"]) * 10 + a[0]), abs(math.degrees(x["tilt"]) * 10 - a[1])) for x in run(1.5)); sim.touch([0, 0, 0]); e = run(4)[-1]
+        return f["expression"] == 1 and f["avatar"]["decorations"]["heart"] is not None and m > 20 and e["expression"] == 0, (f["expression"], m)
+    await item(P, "頭をなでると喜び、首を動かす", "head_pet.h", pet())
+    async def shake():
+        sim.shake(); f = run(.2)[-1]["avatar"]["decorations"]; e = run(4.5)[-1]["avatar"]["decorations"]; return f["dizzy"] is not None and e["dizzy"] is None, f
+    await item(P, "本体を振ると目を回し、元に戻る", "imu.h", shake())
+    for n, src in [("待機中の表情の変化", "idle_expression.h"), ("待機中の首の動き", "idle_motion.h"),
+                   ("止まったあとに首の力を抜く", "servo.cpp:60-68"), ("首が押さえられたときの保護", "hal_servo.cpp"),
+                   ("会話サーバー (xiaozhi) への接続", "xiaozhi application.cc"), ("会話: 聞き取りと文字起こしの表示", "stackchan_display.cc"),
+                   ("会話: 届いた音声を鳴らし、口を動かす", "stackchan_display.cc"), ("会話: サーバーの emotion による表情", "stackchan_display.cc:321-379"),
+                   ("会話: 答えの文の吹き出し", "stackchan_display.cc:381-401"), ("画面を押して会話を始める、終える", "stackchan_display.cc:256-267"),
+                   ("聞き取り中と発話中の LED", "stackchan_display.cc:506-530"), ("300秒触らないと眠る", "stackchan.cc PowerSaveTimer")]:
+        rec(P, n, src, None, "コードを読んで判断。該当する実装なし")
+    rec(P, "MCP は会話画面、遠隔操作は AVATAR 画面だけで動く", "app_ai_agent.cpp, app_avatar.cpp", False, "同時に両方使える")
+
+# ---- 3. 首の動きの数値とばらつき ------------------------------------------------
+def spring(speed):
+    """servo.cpp map_speed_to_spring_options の (stiffness, damping)。"""
+    k = 10 + (min(max(speed, 0), 1000) / 1000) ** 2 * 640
+    return k, 2 * math.sqrt(k)
+
+
+def curve(start, legs, dur):
+    """公式のばねの式を 0.1 ms 刻みで積分した角度 (度、20 ms ごと)。
+
+    ``legs`` は (始まる時刻, 目標, stiffness, damping) の並び。途中の命令では速度を保つ。
+    """
+    x, v, dt, out, legs = start, 0.0, 1e-4, [], list(legs)
+    _, goal, k, c = legs.pop(0)
+    for i in range(int(dur / dt)):
+        if legs and i * dt >= legs[0][0]:
+            _, goal, k, c = legs.pop(0)
+        if i % 200 == 0:
+            out.append(x)
+        v += (-k * (x - goal) - c * v) * dt
+        x += v * dt
+    return out
+
+
+async def numbers(speed):
+    """首の動きの差と、実時間に対するシミュレータの時間の進み方 (5回)。"""
+    rms, pace = [], []
+    for _ in range(5):
+        sim = SimLoop(ConnectionManager().broadcast, profile="m5stack")
+        task = asyncio.create_task(sim.run())
+        await asyncio.sleep(0.3)
+        t0, y0, wall0 = sim._t, -math.degrees(sim._robot.pan), time.monotonic()
+        sim.move_head(300, None, spring_for_speed(speed))
+        points = []
+        while time.monotonic() - wall0 < 4:
+            await asyncio.sleep(0.01)
+            points.append((sim._t - t0, -math.degrees(sim._robot.pan)))
+        pace.append((sim._t - t0) / (time.monotonic() - wall0))
+        ref = curve(y0, [(0, 30, *spring(speed))], 5)
+        rms.append(math.sqrt(st.mean((y - ref[int(t / 0.02)]) ** 2 for t, y in points)))
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    return {
+        f"速度{speed}で30度動かしたときの、公式の式との差の RMS (度)": (st.mean(rms), st.stdev(rms)),
+        f"実時間に対する時間の進み方 (速度{speed}の測定中)": (st.mean(pace), st.stdev(pace)),
+    }
+
+
+PARTS = {
+    "ai2": ai2,
+    "product": product,
+    "speed150": lambda: numbers(150),
+    "speed500": lambda: numbers(500),
+    "speed1000": lambda: numbers(1000),
+}
+
+
+async def run_part(name, port):
+    """別のプロセスで1つの部分を動かし、結果を受け取る。"""
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, __file__, "--worker", name, "--port", str(port),
+        stdout=asyncio.subprocess.PIPE,
+    )
+    out, _ = await process.communicate()
+    if process.returncode:
+        raise SystemExit(f"{name} の照合が途中で止まりました")
+    return json.loads(out.decode().splitlines()[-1])
+
+
+async def run_all(names, port):
+    parts = await asyncio.gather(*(run_part(n, port + 10 * i) for i, n in enumerate(names)))
+    return {
+        "items": [r for p in parts for r in p["items"]],
+        "numbers": {k: v for p in parts for k, v in p["numbers"].items()},
+    }
+
+
+def report(result):
+    areas = {}
+    for r in result["items"]:
+        areas.setdefault(r["area"], Counter())[r["state"]] += 1
+    total = Counter(r["state"] for r in result["items"])
+    for area, count in [*areas.items(), ("合計", total)]:
+        n = sum(count.values())
+        print(f"{area}: 一致 {count['一致']} / 不一致 {count['不一致']} / 未対応 {count['未対応']} / 計 {n}")
+    if result["items"]:
+        print(f"点数: {100 * total['一致'] / len(result['items']):.1f}%")
+    for state in ("不一致", "未対応"):
+        for r in result["items"]:
+            if r["state"] == state:
+                print(f"  {state}: [{r['area']}] {r['name']} | {r['got']}")
+    for name, (mean, dev) in result["numbers"].items():
+        print(f"{name}: {mean:.4f} ± {dev:.4f}")
+
+
+def main():
+    global PORT
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--part", action="append", choices=PARTS, help="この部分だけ照合する")
+    ap.add_argument("--port", type=int, default=18000, help="使うポートの先頭 (50個使う)")
+    ap.add_argument("--json", type=Path, help="結果を保存するファイル")
+    ap.add_argument("--worker", choices=PARTS, help=argparse.SUPPRESS)
+    args = ap.parse_args()
+    PORT = args.port
+    if args.worker:
+        nums = asyncio.run(PARTS[args.worker]()) or {}
+        print(json.dumps({"items": RESULTS, "numbers": nums}))
+        return
+    result = asyncio.run(run_all(args.part or list(PARTS), args.port))
+    report(result)
+    if args.json:
+        args.json.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

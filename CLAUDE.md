@@ -124,6 +124,7 @@ low D-gain, oscillate — reproduced by `scripts/run_pd_demo.py`.
 ```sh
 uv sync
 uv run pytest
+uv run python evaluation/compat_check.py          # score vs official firmware (rules: evaluation/規則.md)
 uv run python scripts/run_web_dashboard.py         # dashboard (http://127.0.0.1:8000)
 uv run python scripts/run_remote_relay.py          # local remote control server (:12800)
 uv run python scripts/run_device_emulator.py       # dashboard + AI_StackChan2 API (:80)

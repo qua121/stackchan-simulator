@@ -5,7 +5,8 @@ This module is the single source of truth for:
 1. ``model_metadata()`` -- the JSON payload served at ``GET /api/model``. The
    frontend uses it to build the kinematic tree and run forward kinematics, so
    that ``params`` stays the only place physical constants are defined.
-2. The WebSocket message protocol (``/ws``), documented below and expressed as
+2. :class:`Status` -- served at ``GET /api/status.json`` for tests of external apps.
+3. The WebSocket message protocol (``/ws``), documented below and expressed as
    string ``type`` constants plus the :func:`telemetry_frame` builder.
 
 Both the backend (Agent A) and the frontend (Agent B) depend ONLY on this file's
@@ -58,6 +59,7 @@ Server -> client messages:
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from .. import params
 
@@ -127,6 +129,23 @@ TELEMETRY_FIELDS = (
     "tilt_torque",
     "gaze_err",
 )
+
+
+@dataclass(frozen=True)
+class Status:
+    """What the robot is doing, for programs that check the effect of their requests."""
+
+    t: float  # simulated time, s
+    profile: str
+    mode: str  # one of MODES
+    pan_deg: float  # measured head angles in the simulator's convention
+    tilt_deg: float
+    expression: str  # one of EXPRESSION_BY_INDEX
+    speech_text: str  # the bubble, also while thinking; empty when hidden
+    speaking: bool
+    last_speech: str  # the latest utterance, kept after it ends; empty before any
+    leds: list[list[int]]  # [r, g, b] (0-255) of each body LED
+    reminder: str | None  # the notice on screen
 
 
 def telemetry_frame(

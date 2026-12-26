@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 
 import pytest
@@ -58,3 +59,25 @@ def test_thinking_bubble_is_not_speech() -> None:
     frame = sim._tick(8)
     assert (frame["speaking"], frame["mouth_open"]) == (False, 0.0)
     assert (frame["expression"], frame["speech_text"]) == (3, "考え中…")
+
+
+def test_fast_playback_still_shows_the_last_frame() -> None:
+    frames: list[dict] = []
+
+    async def scenario() -> None:
+        async def keep(message: dict) -> None:
+            frames.append(message)
+
+        sim = SimLoop(keep, speed=7)
+        sim.rec_start()
+        for _ in range(10):
+            sim._tick(1)
+        sim.rec_stop()
+        sim.play()
+        task = asyncio.create_task(sim.run())
+        while sim.rec_state == contract.REC_PLAYING:
+            await asyncio.sleep(0.005)
+        task.cancel()
+
+    asyncio.run(scenario())
+    assert 9 in [frame.get("frame_idx") for frame in frames]

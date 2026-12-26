@@ -6,6 +6,7 @@ Endpoints
 * ``GET  /meshes/{name}``   -- STL meshes (path-traversal safe).
 * ``GET  /api/recording.csv`` -- current telemetry recording as CSV.
 * ``GET  /api/traffic.json`` -- log of the messages of external apps.
+* ``GET  /api/status.json``  -- what the robot is doing now.
 * ``GET  /healthz``         -- liveness probe.
 * ``POST /mcp``             -- MCP tools of the M5Stack product (:mod:`web.m5stack_mcp`).
 * ``WS   /ws``              -- bidirectional control + telemetry stream.
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -119,6 +121,7 @@ def create_app(
     sim: SimLoop | None = None,
     manager: ConnectionManager | None = None,
     remote: RemoteClient | None = None,
+    chat: ai.ChatBackend | None = None,
 ) -> FastAPI:
     """Build the dashboard app.
 
@@ -126,14 +129,16 @@ def create_app(
     AI_StackChan2-compatible HTTP layer in :mod:`web.compat`) can share the same
     simulation instance. When omitted, a fresh pair is created. This app owns the
     sim's run loop (started in its lifespan), and that of ``remote``, the product's
-    connection to a remote control server, if given.
+    connection to a remote control server, if given. ``chat`` answers what is said to
+    the microphone; when omitted it is built from the environment.
     """
     app = FastAPI(title="Stack-chan dashboard")
     if manager is None:
         manager = ConnectionManager()
     if sim is None:
         sim = SimLoop(manager.broadcast)
-    chat = ai.from_env().chat  # swappable LLM; None -> echo
+    if chat is None:
+        chat = ai.from_env().chat  # swappable LLM; None -> echo
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -182,6 +187,10 @@ def create_app(
                 "Content-Disposition": 'attachment; filename="recording.csv"'
             },
         )
+
+    @app.get("/api/status.json")
+    async def status_json() -> dict:
+        return dataclasses.asdict(sim.status())
 
     @app.get("/api/traffic.json")
     async def traffic_json() -> JSONResponse:

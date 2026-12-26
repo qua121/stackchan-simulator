@@ -51,7 +51,12 @@ class SimLoop:
         servo: str = params.DEFAULT_SERVO,
         kp: float = contract.DEFAULT_KP,
         kv: float = contract.DEFAULT_KV,
+        speed: int = 1,
     ):
+        """``speed`` is how many times faster than real time to simulate."""
+        if speed < 1 or speed != int(speed):
+            raise ValueError(f"speed must be a whole number from 1: {speed}")
+        self._speed = int(speed)
         self._broadcast = broadcast
         self.profile = profile
         self.servo = servo
@@ -72,6 +77,7 @@ class SimLoop:
         self.speech_text = ""
         self.speaking = False
         self._speech_until = 0.0
+        self.last_speech = ""
         # Device-compatible settings (mirror AI_StackChan2 NVS-stored values).
         self.voice = 3
         self.volume = 180
@@ -123,7 +129,11 @@ class SimLoop:
             while self._running:
                 await asyncio.sleep(period)
                 try:
-                    frame = self._tick(substeps)
+                    for _ in range(self._speed):
+                        playing = self.rec_state == contract.REC_PLAYING
+                        frame = self._tick(substeps)
+                        if playing and self.rec_state != contract.REC_PLAYING:
+                            break  # show the last frame of the recording
                     await self._broadcast(frame)
                     if new := self.traffic.take_new():
                         await self._broadcast(
@@ -440,6 +450,7 @@ class SimLoop:
         """
         self.show_face("happy", str(text))
         self.speaking = True
+        self.last_speech = self.speech_text
         if voice is not None:
             self.set_voice(voice)
         duration = max(0.6, min(8.0, 0.12 * len(self.speech_text)))
@@ -513,6 +524,7 @@ class SimLoop:
         self.speech_text = ""
         self.speaking = False
         self._speech_until = 0.0
+        self.last_speech = ""
         self.avatar = Avatar()
         self._reactions = self._new_reactions()
         self.leds = [(0, 0, 0)] * contract.LED_COUNT
@@ -556,6 +568,22 @@ class SimLoop:
         return buf.getvalue()
 
     # -- state ------------------------------------------------------------- #
+    def status(self) -> contract.Status:
+        pan, tilt = self.head_pose()
+        return contract.Status(
+            t=self._t,
+            profile=self.profile,
+            mode=self.mode,
+            pan_deg=math.degrees(pan),
+            tilt_deg=math.degrees(tilt),
+            expression=contract.EXPRESSION_BY_INDEX[self.expression],
+            speech_text=self.speech_text,
+            speaking=self.speaking,
+            last_speech=self.last_speech,
+            leds=[list(rgb) for rgb in self.leds],
+            reminder=self._reminder_notice(),
+        )
+
     def state_message(self) -> dict:
         return contract.state_frame(
             mode=self.mode,

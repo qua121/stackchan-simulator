@@ -1,0 +1,200 @@
+"""The simulated Stack-chan as a device on this computer, for apps and their tests.
+
+    with Emulator() as stackchan:
+        requests.get(f"{stackchan.api_url}/face?expression=1")
+        assert stackchan.status().expression == "happy"
+
+It runs in the background of the calling program and needs no screen; the dashboard is
+served too. In pytest, use the ``stackchan`` fixture (see :mod:`.pytest_plugin`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import socket
+import threading
+import time
+from collections.abc import Callable
+from typing import TypeVar
+
+import uvicorn
+
+from . import params
+from .web import contract, m5stack_mcp
+from .web.ai import ChatBackend
+from .web.compat import create_compat_app
+from .web.contract import Status
+from .web.server import ConnectionManager, create_app
+from .web.simloop import SimLoop
+
+_START_TIMEOUT_S = 30.0
+_POLL_S = 0.01
+
+_T = TypeVar("_T")
+
+
+async def _echo(messages: list[dict[str, str]]) -> str:
+    return messages[-1]["content"]
+
+
+class Emulator:
+    """A simulated robot serving the AI_StackChan2 API, the MCP tools and the dashboard.
+
+    A port of 0 takes a free one. ``speed`` is how many times faster than real time
+    to simulate at most, so that speech and motion take less long. ``chat_backend``
+    answers ``/chat`` and the dashboard's microphone; without it, and whatever the
+    environment variables say, the input is echoed, so that tests are repeatable and
+    call no outside service.
+    """
+
+    def __init__(
+        self,
+        *,
+        profile: str = params.DEFAULT_PROFILE,
+        idle_motion: bool = False,
+        speed: int = 1,
+        host: str = "127.0.0.1",
+        port: int = 0,
+        dashboard_port: int = 0,
+        chat_backend: ChatBackend | None = None,
+    ) -> None:
+        manager = ConnectionManager()
+        self._sim = SimLoop(manager.broadcast, profile=profile, speed=speed)
+        if idle_motion:
+            self._sim.set_mode(contract.MODE_IDLE)
+        self._host = host
+        self._ports = (dashboard_port, port)
+        # The dashboard app runs the simulation, which the other app shares.
+        chat = chat_backend or _echo
+        self._apps = (
+            create_app(sim=self._sim, manager=manager, chat=chat),
+            create_compat_app(self._sim, chat),
+        )
+        self._servers: list[uvicorn.Server] = []
+        self._thread: threading.Thread | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    # -- life cycle -------------------------------------------------------- #
+    def start(self) -> None:
+        """Start serving; returns once requests are answered."""
+        if self._thread is not None:
+            raise RuntimeError("エミュレータは一度だけ起動できます")
+        sockets: list[socket.socket] = []
+        try:
+            for port in self._ports:
+                sockets.append(_listen(self._host, port))
+        except OSError:
+            for sock in sockets:
+                sock.close()
+            raise
+        self._ports = tuple(sock.getsockname()[1] for sock in sockets)
+        self._servers = [
+            uvicorn.Server(
+                uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=1)
+            )
+            for app in self._apps
+        ]
+        self._thread = threading.Thread(
+            target=lambda: asyncio.run(self._serve(sockets)),
+            name="stackchan-emulator",
+            daemon=True,
+        )
+        self._thread.start()
+        deadline = time.monotonic() + _START_TIMEOUT_S
+        while not all(server.started for server in self._servers):
+            if not self._thread.is_alive() or time.monotonic() > deadline:
+                self.stop()
+                raise RuntimeError("エミュレータを起動できませんでした")
+            time.sleep(_POLL_S)
+
+    async def _serve(self, sockets: list[socket.socket]) -> None:
+        self._loop = asyncio.get_running_loop()
+        await asyncio.gather(
+            *(
+                server.serve(sockets=[sock])
+                for server, sock in zip(self._servers, sockets)
+            )
+        )
+
+    def wait(self) -> None:
+        """Wait until the emulator ends, which it does by itself only after a failure."""
+        while self._thread is not None and self._thread.is_alive():
+            self._thread.join(1)  # Windows does not deliver Ctrl+C in an endless wait
+
+    def stop(self) -> None:
+        """Stop serving. Does nothing if not running."""
+        for server in self._servers:
+            server.should_exit = True
+        if self._thread is not None:
+            self._thread.join()
+
+    def __enter__(self) -> Emulator:
+        self.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.stop()
+
+    # -- addresses --------------------------------------------------------- #
+    def _url(self, port: int) -> str:
+        # Listening on every address is not an address to connect to.
+        host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(self._host, self._host)
+        host = f"[{host}]" if ":" in host else host
+        return f"http://{host}:{port}"
+
+    @property
+    def api_url(self) -> str:
+        """Base URL of the AI_StackChan2-compatible API, without a final slash."""
+        return self._url(self._ports[1])
+
+    @property
+    def dashboard_url(self) -> str:
+        return self._url(self._ports[0])
+
+    @property
+    def mcp_url(self) -> str:
+        """URL of the official product's MCP tools."""
+        return self.dashboard_url + m5stack_mcp.PATH
+
+    # -- observation ------------------------------------------------------- #
+    def _read(self, read: Callable[[], _T]) -> _T:
+        """Call ``read`` in the simulation's thread, between two of its steps."""
+
+        if threading.current_thread() is self._thread:  # called by chat_backend
+            return read()
+
+        async def call() -> _T:
+            return read()
+
+        if self._loop is None or not self._thread.is_alive():
+            raise RuntimeError("エミュレータは動いていません")
+        return asyncio.run_coroutine_threadsafe(call(), self._loop).result(10)
+
+    def status(self) -> Status:
+        """What the robot is doing now."""
+        return self._read(self._sim.status)
+
+    def wait_until(
+        self, condition: Callable[[Status], object], timeout: float = 10.0
+    ) -> Status:
+        """Wait until ``condition(status)`` holds, and return that status.
+
+        Raises ``TimeoutError`` after ``timeout`` real seconds.
+        """
+        deadline = time.monotonic() + timeout
+        while not condition(status := self.status()):
+            if time.monotonic() > deadline:
+                raise TimeoutError(
+                    f"{timeout:g} 秒待っても条件を満たしませんでした。現在の状態: {status}"
+                )
+            time.sleep(_POLL_S)
+        return status
+
+    def traffic(self) -> list[dict]:
+        """The messages exchanged so far, oldest first (see ``web/contract.py``)."""
+        return self._read(lambda: self._sim.traffic.entries)
+
+
+def _listen(host: str, port: int) -> socket.socket:
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    return socket.create_server((host, port), family=family)

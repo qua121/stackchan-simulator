@@ -32,6 +32,9 @@ section-level citations to it.
   this; regenerate via the `regenerate-model` skill).
 - `robot.py` / `controller.py` / `ik.py` / `sim.py` sit on top. Scripts/tests add
   `src` to `sys.path` (`tests/conftest.py`).
+- `emulator.py` runs the whole device in a background thread for other programs;
+  `pytest_plugin.py` offers it as the `stackchan` fixture (public API: other projects'
+  tests depend on it and on `contract.Status`).
 - Web (`web/`): **Python owns all physics/IK/control; the browser only renders.**
   `web/contract.py` is the **single source of truth** for the API/WS interface —
   change it (not ad-hoc strings) when touching the protocol. `web/compat.py` is a

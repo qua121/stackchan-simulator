@@ -1,0 +1,88 @@
+"""Tests for the emulator as used in other projects' tests (emulator.py)."""
+
+from __future__ import annotations
+
+import json
+import socket
+import threading
+
+import httpx
+import pytest
+from websockets.sync.client import connect
+
+from stackchan_sim.emulator import Emulator
+from stackchan_sim.web.simloop import SimLoop
+
+
+@pytest.fixture
+def stackchan_options() -> dict:
+    return {"speed": 20}
+
+
+def test_app_can_check_what_the_robot_did(stackchan) -> None:
+    httpx.get(f"{stackchan.api_url}/speech", params={"say": "こんにちは"})
+    assert stackchan.status().last_speech == "こんにちは"
+    status = stackchan.wait_until(lambda status: not status.speaking)
+    assert (status.speech_text, status.expression) == ("", "neutral")
+    assert [e["title"] for e in stackchan.traffic()] == ["GET /speech?say=こんにちは"]
+
+
+def test_mcp_moves_the_head_and_other_languages_can_read_it(stackchan) -> None:
+    arguments = {"yaw": 30, "pitch": 20, "speed": 500}
+    call = {"name": "self.robot.set_head_angles", "arguments": arguments}
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}
+    assert "result" in httpx.post(stackchan.mcp_url, json=request).json()
+    stackchan.wait_until(lambda status: abs(status.pan_deg + 30) < 1)
+    status = httpx.get(f"{stackchan.dashboard_url}/api/status.json").json()
+    assert status["pan_deg"] == pytest.approx(-30, abs=1.5)
+    assert (status["expression"], status["leds"][0]) == ("neutral", [0, 0, 0])
+
+
+def test_chat_never_uses_the_llm_of_the_environment(monkeypatch) -> None:
+    monkeypatch.setenv("STACKCHAN_LLM_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("STACKCHAN_LLM_API_KEY", "x")
+
+    async def answer(messages) -> str:
+        assert stackchan.status().speech_text == "考え中…"
+        return f"{messages[-1]['content']}ですね"
+
+    for backend, spoken in ((None, "晴れ"), (answer, "晴れですね")):
+        with Emulator(speed=20, chat_backend=backend) as stackchan:
+            httpx.get(f"{stackchan.api_url}/chat", params={"text": "晴れ"})
+            assert stackchan.status().last_speech == spoken
+            with connect(stackchan.dashboard_url.replace("http", "ws") + "/ws") as ws:
+                ws.send(json.dumps({"type": "user_utterance", "text": "雨"}))
+                expected = spoken.replace("晴れ", "雨")
+                stackchan.wait_until(lambda status: status.last_speech == expected)
+
+
+def test_urls_can_be_connected_to_when_serving_every_address() -> None:
+    with Emulator(host="0.0.0.0") as stackchan:
+        assert stackchan.api_url.startswith("http://127.0.0.1:")
+        assert httpx.get(f"{stackchan.api_url}/inline").status_code == 200
+
+
+def test_wait_gives_up_with_the_current_state(stackchan) -> None:
+    with pytest.raises(TimeoutError, match="expression='neutral'"):
+        stackchan.wait_until(lambda status: status.expression == "sad", timeout=0.05)
+
+
+def test_port_in_use_is_reported_and_nothing_is_left_running() -> None:
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        emulator = Emulator(port=taken.getsockname()[1])
+        with pytest.raises(OSError):
+            emulator.start()
+    with Emulator() as stackchan:
+        url = stackchan.dashboard_url
+        assert httpx.get(f"{url}/healthz").json() == {"ok": True}
+    with pytest.raises(httpx.ConnectError):
+        httpx.get(f"{url}/healthz")
+    with pytest.raises(RuntimeError):
+        stackchan.status()
+    assert "stackchan-emulator" not in [t.name for t in threading.enumerate()]
+
+
+@pytest.mark.parametrize("speed", [0, -1, 1.5])
+def test_speed_must_be_a_whole_number(speed) -> None:
+    with pytest.raises(ValueError):
+        SimLoop(None, speed=speed)

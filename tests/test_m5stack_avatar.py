@@ -86,7 +86,7 @@ def test_face_and_reminder_stay_alive_during_playback() -> None:
     sim.rec_start()
     for _ in range(420):  # 7 s: longer than the time between blinks
         sim._tick(1)
-    sim.speak("こんにちは")
+    sim.speak("こんにちは" * 3)  # does not end during the 0.84 s of playback
     sim.reminders.notices.append("お茶")
     sim.play()
     frames = [sim._tick(1) for _ in range(420)]

@@ -193,18 +193,17 @@ class SimLoop:
 
     def _tick(self, substeps: int) -> dict:
         """Advance one telemetry frame and return the message to broadcast."""
-        if self.rec_state == contract.REC_PLAYING:
-            return self._tick_playback()
-
         gaze_err = self._advance(substeps)
         self._t += substeps * self._robot.dt
         self.reminders.update(self._t)
         self._update_leds()
         self._update_reactions()
+        mouth_open = self._mouth_open()
+        if self.rec_state == contract.REC_PLAYING:
+            return self._tick_playback()  # only what is shown comes from the recording
 
         pan_vel, tilt_vel = self._robot.qvel
         pan_torque, tilt_torque = self._robot.joint_torque
-        mouth_open = self._mouth_open()
         frame = contract.telemetry_frame(
             t=self._t,
             pan=self._robot.pan,
@@ -323,8 +322,7 @@ class SimLoop:
         )
         self._play_idx = idx + 1
         if self._play_idx >= len(self._frames):
-            self._play_idx = len(self._frames) - 1
-            self.rec_state = contract.REC_PAUSED
+            self.rec_state = contract.REC_PAUSED  # play() starts again from the top
         return frame
 
     async def _safe_broadcast(self, msg: dict) -> None:

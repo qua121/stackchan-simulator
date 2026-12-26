@@ -146,6 +146,12 @@
             <button class="btn" id="head-btn" aria-pressed="false">首を正面に固定</button>
             <button class="btn" id="battery-btn">電池残量を話す</button>
           </div>
+          <p class="hint">独り言は 40〜69 秒おきに LLM を呼び出します。首の固定は待機モードで効きます。</p>
+        </section>
+
+        <!-- 電池 -->
+        <section class="card">
+          <h2 class="card__title">電池</h2>
           <div class="slider-row">
             <div class="slider-row__head">
               <span class="slider-row__name">電池残量</span>
@@ -157,7 +163,7 @@
             <input type="checkbox" id="charging-toggle" />
             <span>充電中</span>
           </label>
-          <p class="hint">独り言は 40〜69 秒おきに LLM を呼び出します。首の固定は待機モードで効きます。</p>
+          <p class="hint">製品版は、充電していないとき、会話のない状態が5分続くと眠ります。</p>
         </section>
 
         <!-- PDゲイン -->

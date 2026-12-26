@@ -667,8 +667,13 @@ async def product():
               and .7 < at[0] < 1.3 and min(gaps) > 3.7 and 4 < st.median(gaps) < 9)
         return ok, [round(v, 1) for v in (min(yaw), max(yaw), min(pitch), max(pitch), at[0], min(gaps), st.median(gaps))]
     await item(P, "待機中の首の動き", "idle_motion.h", idlehead())
-    for n, src in [("止まったあとに首の力を抜く", "servo.cpp:60-68"), ("首が押さえられたときの保護", "hal_servo.cpp"),
-                   ("300秒触らないと眠る", "stackchan.cc PowerSaveTimer")]:
+    async def sleep():
+        look = lambda f: (f["expression"], f["speech_text"], round(math.degrees(f["tilt"])))
+        sim.reset(); sim.set_battery(50, False); sim.set_mode("idle"); awake = look(run(299)[-1]); f = run(8); asleep = look(f[-1]); still = {round(math.degrees(x["pan"])) for x in run(60)}
+        sim.set_battery(50, True); woken = look(run(1)[-1]); run(310); charged = look(run(.1)[-1]); sim.set_battery(50, False); again = look(run(299)[-1]); sim.set_mode("manual")
+        return awake[1] == again[1] == charged[1] == woken[1] == "" and asleep[:2] == (2, "Zzz…") and asleep[2] <= 3 and len(still) == 1 and woken[0] == 0, (awake, asleep, still, woken, charged, again)
+    await item(P, "300秒触らないと眠る", "stackchan.cc:342-471, power_save_timer.cc, stackchan_display.cc:348", sleep())
+    for n, src in [("止まったあとに首の力を抜く", "servo.cpp:60-68"), ("首が押さえられたときの保護", "hal_servo.cpp")]:
         rec(P, n, src, None, "コードを読んで判断。該当する実装なし")
     rec(P, "MCP は会話画面、遠隔操作は AVATAR 画面だけで動く", "app_ai_agent.cpp, app_avatar.cpp", False, "同時に両方使える")
 

@@ -47,7 +47,6 @@ _SILENCE = b"\xfb\x03" + b"\xff\xfe" * 3
 _LISTENING_LED = (0, 50, 0)
 _SPEAKING_LED = (0, 0, 50)
 _OFF = (0, 0, 0)
-_SLEEPY_SPEED = 80
 
 NOT_CONNECTED_TEXT = "Unable to connect to service, please try again later"
 TIMEOUT_TEXT = "Waiting for response timeout"
@@ -215,6 +214,7 @@ class AgentClient:
                 sim.speech_text = ""
                 self._show_face("neutral")
         else:
+            sim.wake_up()
             sim.idle_paused = True
             if self._was_sleepy:
                 sim.speech_text = ""
@@ -367,8 +367,7 @@ class AgentClient:
         self._show_face(_FACES.get(emotion, "neutral"))
         if emotion == "sleepy":
             self._was_sleepy = True
-            self._sim.speech_text = "Zzz…"
-            self._sim.lower_head(_SLEEPY_SPEED)
+            self._sim.show_sleepy()
 
     def _reboot(self) -> None:
         """Start again as after switching on, without a conversation."""

@@ -19,6 +19,12 @@ SRC = "src/stackchan_sim"
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/m5stack_remote.py", "if self._free:", "if False:",
+     "scenario", "ダンス、メッセージ、ダンスの順に送る"),
+    (f"{SRC}/web/m5stack_mcp.py", '"message": "{r.message}"', '"message": {json.dumps(r.message)}',
+     "scenario", "リマインダーを並べて作り、時間切れと停止を確認"),
+    (f"{SRC}/web/m5stack_mcp.py", "names = names[names.index(cursor) :] if cursor in _TOOLS else []", "pass",
+     "scenario", "ツール一覧の途中取得と、形の崩れた要求"),
     (f"{SRC}/web/simloop.py", "self.role = self.memory[\"role\"]", "self.role = \"\"",
      "scenario", "役割を設定して電源を入れ直す"),
     (f"{SRC}/web/m5stack_firmware.py", "return image[position : position + len(digest)] == digest", "return True",

@@ -136,6 +136,37 @@ def _color(value: Any) -> tuple[int, int, int]:
     return tuple(bytes.fromhex(value.removeprefix("#")))
 
 
+class Effects:
+    """Temporary effects, numbered like the device's: the number freed last is used first."""
+
+    def __init__(self, start: Callable[[Coroutine], asyncio.Task]):
+        self._start = start
+        self._running: list[asyncio.Task | None] = []
+        self._free: list[int] = []
+
+    def add(self, coroutine: Coroutine) -> int:
+        task = self._start(coroutine)
+        if self._free:
+            number = self._free.pop()
+            self._running[number] = task
+        else:
+            number = len(self._running)
+            self._running.append(task)
+        task.add_done_callback(lambda _: self._release(number, task))
+        return number
+
+    def remove(self, number: int) -> None:
+        """Stop the effect that has this number now, if any, without tidying up after it."""
+        if task := self._running[number]:
+            task.cancel()
+            self._release(number, task)
+
+    def _release(self, number: int, task: asyncio.Task) -> None:
+        if self._running[number] is task:
+            self._running[number] = None
+            self._free.append(number)
+
+
 class RemoteClient:
     """Connects ``sim`` to a server as the device and carries out its commands."""
 
@@ -160,8 +191,9 @@ class RemoteClient:
         self._call_over_lan = False  # whether the last call came from the app itself
         self._last_heard = -math.inf
         self._toasts = 0  # shown so far
-        self._dance: asyncio.Task | None = None
         self._tasks: set[asyncio.Task] = set()
+        self._effects = Effects(self._start)
+        self._dance: int | None = None  # its number, kept when the dance has ended
 
     # -- connection -------------------------------------------------------- #
     async def run(self) -> None:
@@ -350,7 +382,8 @@ class RemoteClient:
         ringing = sim.caller is not None and sim.call_accepted_at is None
         if area == contract.AREA_FACE:
             if self._dance is not None and not ringing:
-                self._dance.cancel()
+                self._effects.remove(self._dance)
+                self._dance = None
         elif area == contract.AREA_ACCEPT and ringing:
             sim.call_accepted_at = sim.t
             sim.speech_text = ""
@@ -447,32 +480,36 @@ class RemoteClient:
         )
         # JSON can hold half a surrogate pair, which could not be sent on.
         bubble = f"{name} says: {text}".encode(errors="replace").decode()
-        self._start(self._show_bubble(bubble))
-        self._start(self._move_mouth())
-        self._start(self._nod())
+        self._effects.add(self._show_bubble(bubble))
+        self._effects.add(self._speak())
         if _HAPPY_WORDS & set(text.lower().split()):
-            self._start(self._look_happy())
+            self._effects.add(self._look_happy())
 
     async def _show_bubble(self, text: str) -> None:
         self._sim.speech_text = text
         await asyncio.sleep(_BUBBLE_S)
         self._sim.speech_text = ""
 
-    async def _move_mouth(self) -> None:
+    async def _speak(self) -> None:
+        """Move the mouth, and once the head."""
         avatar = self._sim.avatar
+        until_nod = random.uniform(1.0, _SPEAKING_S)
         avatar.talkers += 1
-        await asyncio.sleep(_SPEAKING_S)
-        avatar.talkers -= 1
+        try:
+            await asyncio.sleep(until_nod)
+            self._nod()
+            await asyncio.sleep(_SPEAKING_S - until_nod)
+        finally:
+            avatar.talkers -= 1
 
     async def _look_happy(self) -> None:
         previous = self._sim.expression
         self._sim.set_expression(contract.EXPRESSION_BY_INDEX.index("happy"))
-        await asyncio.sleep(_HAPPY_S)
+        await asyncio.sleep(_HAPPY_S + _TICK_S)  # begins a frame after speaking
         self._sim.set_expression(previous)
 
-    async def _nod(self) -> None:
+    def _nod(self) -> None:
         """The small head movement that goes with speaking."""
-        await asyncio.sleep(random.uniform(1.0, _SPEAKING_S))
         if self._sim.head_is_moving:
             return
         yaw, pitch = read_head(*self._sim.head_pose())
@@ -488,8 +525,10 @@ class RemoteClient:
         if not isinstance(content, list) or not content:
             return
         if self._dance is not None:
-            self._dance.cancel()
-        self._dance = self._start(self._play_dance(content))
+            # As on the device, this ends another effect if the dance is over and
+            # its number was given away: a bubble then stays on the screen.
+            self._effects.remove(self._dance)
+        self._dance = self._effects.add(self._play_dance(content))
 
     async def _play_dance(self, keyframes: list) -> None:
         for keyframe in keyframes:

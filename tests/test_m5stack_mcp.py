@@ -129,6 +129,11 @@ def test_reminders(device: Device) -> None:
     assert [r["id"] for r in json.loads(device.call("get_reminders"))] == [2]
     assert device.call("stop_reminder", id=2) == "true"
     assert device.call("get_reminders") == "[]"
+    # The device does not escape the message.
+    device.call("create_reminder", duration_seconds=1, message='say "hi"')
+    assert device.call("get_reminders") == (
+        '[{"id": 3, "duration_ms": 1000, "message": "say "hi"", "repeat": false}]'
+    )
 
 
 def test_transport_rules(device: Device) -> None:
@@ -312,3 +317,24 @@ def test_pages_play_sound_effects() -> None:
         {"type": "sound", "name": "shutter", "volume": 70},
         {"type": "sound", "name": "notification", "volume": 70},
     ]
+
+
+def test_list_starts_at_the_cursor(device: Device) -> None:
+    def names(**params) -> list[str]:
+        tools = device.rpc("tools/list", params)["result"]["tools"]
+        return [t["name"] for t in tools]
+
+    everything = names()
+    assert names(cursor="") == names(cursor=3) == everything
+    assert names(cursor="self.robot.get_reminders") == [
+        "self.robot.get_reminders",
+        "self.robot.stop_reminder",
+    ]
+    assert names(cursor="self.assets.set_download_url", withUserTools=True) == [
+        "self.assets.set_download_url"
+    ]
+    for cursor in ("self.none", "self.reboot"):  # unknown; only user tools from there on
+        assert device.rpc("tools/list", {"cursor": cursor})["error"] == {
+            "code": -32603,
+            "message": "Failed to add tool  because of payload size limit",
+        }

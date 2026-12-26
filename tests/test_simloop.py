@@ -134,3 +134,35 @@ def test_simulation_keeps_up_with_real_time(speed: int) -> None:
         return pace
 
     assert asyncio.run(measure()) == pytest.approx(speed, rel=0.04)
+
+
+def test_product_sleeps_on_battery_until_it_is_charged() -> None:
+    sim = SimLoop(_noop, profile="m5stack")
+
+    def wait(seconds: float) -> str:
+        sim._t += seconds  # nothing else happens meanwhile
+        return sim._tick(8)["speech_text"]
+
+    assert wait(299.0) == ""
+    assert wait(1.0) == "Zzz…"
+    assert contract.EXPRESSION_BY_INDEX[sim.expression] == "sleepy"
+    sim.set_battery(50, charging=True)
+    assert wait(0.0) == ""
+    assert contract.EXPRESSION_BY_INDEX[sim.expression] == "neutral"
+    assert wait(400.0) == ""
+    sim.set_battery(50, charging=False)
+    assert wait(299.0) == ""
+    assert wait(1.0) == "Zzz…"
+    sim.reset()
+    assert wait(299.0) == ""
+
+
+def test_only_the_idle_product_sleeps() -> None:
+    other = SimLoop(_noop)
+    remote = SimLoop(_noop, profile="m5stack")
+    remote.agent_screen = False
+    talking = SimLoop(_noop, profile="m5stack")
+    talking.conversation = contract.CONVERSATION_LISTENING
+    for sim in (other, remote, talking):
+        sim._t += 400.0
+        assert sim._tick(8)["speech_text"] == ""

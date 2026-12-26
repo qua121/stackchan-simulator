@@ -126,6 +126,25 @@ def test_hanging_up_and_resetting_make_it_idle() -> None:
     _talk(reset)
 
 
+def test_a_conversation_ends_the_sleep() -> None:
+    async def scenario(server: Server) -> None:
+        await server.ws.close()
+        await asyncio.sleep(0.05)
+        server.sim._t += 301.0
+        server.sim._tick(8)
+        assert server.sim.speech_text == "Zzz…"
+        server.agent._last_press = float("-inf")
+        await server.agent.press()
+        async with asyncio.timeout(5):
+            while server.sim.conversation == contract.CONVERSATION_IDLE:
+                await asyncio.sleep(0.01)
+        server.sim._tick(8)
+        assert server.sim.speech_text == ""
+        server.sim.reset()
+
+    _talk(scenario)
+
+
 def test_errors_are_shown(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(m5stack_agent, "_HELLO_TIMEOUT_S", 0.05)
 

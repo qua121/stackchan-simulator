@@ -50,6 +50,8 @@ _MAX_CATCH_UP_S = 0.25
 _LED_FADE_S = 0.3
 
 
+_SLEEP_AFTER_S = 300.0
+_SLEEPY_SPEED = 80
 _PREVIEW_S = 6.0
 _SNAPSHOT_TIMEOUT_S = 3.0
 
@@ -129,6 +131,8 @@ class SimLoop:
         # Its conversation server; see web/m5stack_agent.py. None without one.
         self.conversation: str | None = None
         self.idle_paused = False  # stops the small idle changes of face and head
+        self._idle_since = 0.0  # sim time; it falls asleep some time later
+        self._asleep = False
         self.on_reset: list[Callable[[], None]] = []
         self.role = self.memory["role"]
         # Conversation so far, and the messages of the latest request (reported
@@ -225,6 +229,7 @@ class SimLoop:
         self.reminders.update(self._t)
         self._update_leds()
         self._update_reactions()
+        self._update_sleep()
         mouth_open = self._mouth_open()
         if self.rec_state == contract.REC_PLAYING:
             return self._tick_playback()  # only what is shown comes from the recording
@@ -547,7 +552,36 @@ class SimLoop:
         self.brightness = brightness
         self.memory.store(brightness=brightness)
 
-    def lower_head(self, speed: int) -> None:
+    def _update_sleep(self) -> None:
+        """Let the product fall asleep on battery after a while without conversation."""
+        can_sleep = (
+            self.is_product
+            and self.agent_screen
+            and not self.battery_charging
+            and self.conversation in (None, contract.CONVERSATION_IDLE)
+            and not self.speaking
+        )
+        if not can_sleep:
+            self._idle_since = self._t
+        if self._asleep and (self.battery_charging or not self.is_product):
+            self.wake_up()
+        elif not self._asleep and self._t - self._idle_since >= _SLEEP_AFTER_S:
+            self._asleep = self.idle_paused = True
+            self.show_sleepy()
+
+    def wake_up(self) -> None:
+        """End the sleep; it moves by itself again only after a conversation."""
+        self._idle_since = self._t
+        if self._asleep:
+            self._asleep = False
+            self.show_face("neutral")
+
+    def show_sleepy(self) -> None:
+        self.show_face("sleepy")
+        self.speech_text = "Zzz…"
+        self._lower_head(_SLEEPY_SPEED)
+
+    def _lower_head(self, speed: int) -> None:
         """Tilt the product's head to 0 deg, also in idle mode."""
         spring = spring_for_speed(speed)
         if self.mode == contract.MODE_IDLE and self._motion is not None:
@@ -751,7 +785,8 @@ class SimLoop:
         self.vision_service = ("", "")
         self.caller = self.call_accepted_at = None
         self.toast = ""
-        self.idle_paused = False
+        self.idle_paused = self._asleep = False
+        self._idle_since = 0.0
         for notify in self.on_reset:
             notify()
 

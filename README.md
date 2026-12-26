@@ -238,6 +238,11 @@ curl "http://127.0.0.1/face?expression=1"   # 1=happy
 curl -H "Content-Type: text/plain" --data "あなたは猫です" "http://127.0.0.1/role_set"
 ```
 
+実機と同じく、音量、声、`led` の値、役割と、M5Stack 製品版の本体の名前は、終了しても
+`artifacts/device_memory.json` に残り、次の起動で使います（暗号化されません）。初期値から
+始める場合は `--no-memory` を付けるか、このファイルを消してください。実機と違い、
+`/apikey_set` の API キーは保存しません。`run_web_dashboard.py` でも同じです。
+
 起動時は待機モードで、実機のように首を左右15度、上下10度の範囲で動かします。止める場合は
 `--no-idle-motion` を付けるか、ダッシュボードで「手動」を選んでください。
 
@@ -285,7 +290,7 @@ uv add --dev --editable ../stackchan-simulator
 ```
 
 pytest から `stackchan` フィクスチャが使えるようになります。テストごとに、空いている
-ポートで新しい仮想スタックチャンが起動します。
+ポートで新しい仮想スタックチャンが起動します。前のテストの設定は残りません。
 
 ```python
 import httpx
@@ -328,8 +333,8 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 > **LLM 連携に関する注意:** 本プロジェクトは任意の OpenAI 互換 LLM エンドポイントに
 > 接続できます。各 LLM サービスの利用規約・料金・データ保持ポリシーは利用者ご自身で
 > 確認してください。API キーは環境変数で渡し、リポジトリに含めないでください。
-> `/apikey_set` で保存した値や `/chat` の会話内容はメモリ上に保持されます（暗号化
-> されません）。会話内容の取り扱いにご注意ください。
+> `/apikey_set` で保存した値や `/chat` の会話内容は、終了するまでメモリ上に保持されます
+> （暗号化されません）。役割はファイルに残ります。会話内容の取り扱いにご注意ください。
 
 ## ディレクトリ構成
 
@@ -343,6 +348,7 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 | `src/stackchan_sim/idle.py` | 待機中の首の動き（AI_StackChan2 の動作を参考） |
 | `src/stackchan_sim/web/m5stack_mcp.py` | M5Stack 製品版の MCP ツール（HTTP で提供） |
 | `src/stackchan_sim/web/m5stack_remote.py` | M5Stack 製品版の遠隔操作（本体側の接続） |
+| `src/stackchan_sim/web/device_memory.py` | 再起動後も残る設定（音量、声、役割、名前） |
 | `src/stackchan_sim/web/traffic.py` | 外部のアプリとの通信ログ |
 | `src/stackchan_sim/web/m5stack_relay.py` | 遠隔操作を手元で試すための中継サーバー |
 | `src/stackchan_sim/m5stack_avatar.py` | M5Stack 製品版の顔の状態（表情、瞬き、口の動き） |

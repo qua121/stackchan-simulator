@@ -24,6 +24,7 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -33,6 +34,7 @@ from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 from stackchan_sim.m5stack_motion import spring_for_speed
 from stackchan_sim.web.compat import create_compat_app
+from stackchan_sim.web.device_memory import DeviceMemory
 from stackchan_sim.web.m5stack_remote import RemoteClient
 from stackchan_sim.web.server import ConnectionManager, create_app
 from stackchan_sim.web.simloop import SimLoop
@@ -199,11 +201,16 @@ async def ai2():
     for s, t in servers: s.should_exit = True
     await asyncio.gather(*(t for _, t in servers))
     U = "本体の機能 (AI_StackChan2)"
-    fresh = SimLoop(ConnectionManager().broadcast)
-    sim.set_setting(volume=90, speaker=9); sim.set_api_keys(openai="k"); sim.set_role("猫")
-    for n, attr, src in [("音量", "volume", "main.cpp:612"), ("声", "speaker", "main.cpp:623"),
-                         ("API キー", "api_keys", "main.cpp:485-491"), ("役割", "role", "main.cpp:505-520")]:
-        rec(U, f"{n}が再起動後も残る", src, getattr(fresh, attr) == getattr(sim, attr), "新しく起動すると初期値")
+    with TemporaryDirectory() as d:  # 同じ保存先で起動し直す
+        def boot(): return SimLoop(ConnectionManager().broadcast, memory=DeviceMemory(Path(d) / "memory.json"))
+        old = boot()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(create_compat_app(old)), base_url="http://device") as h:
+            await h.get("/setting?volume=90&speaker=9"); await h.post("/apikey_set", data={"openai": "k"})
+            await h.post("/role_set", content="猫".encode(), headers={"Content-Type": "text/plain"})
+        fresh = boot()
+    for n, attr, want, src in [("音量", "volume", 90, "main.cpp:612"), ("声", "voice", 9, "main.cpp:623"),
+                         ("API キー", "api_keys", {"openai": "k", "voicevox": "", "sttapikey": ""}, "main.cpp:485-491"), ("役割", "role", "猫", "main.cpp:505-520")]:
+        rec(U, f"{n}が再起動後も残る", src, getattr(fresh, attr) == want, getattr(fresh, attr))
     async def idle():
         fresh.set_mode("idle"); p = []
         for _ in range(3600): f = fresh._tick(8); p.append((math.degrees(f["pan"]), math.degrees(f["tilt"])))
@@ -247,8 +254,9 @@ async def product():
     async def name(): await send(frame(0x0D, "ねこ".encode())); return await reply(frame(0x0E), frame(0x0E, "ねこ".encode()))
     await item(W, "本体の名前を変える", "SetDeviceName", name())
     async def namekeep():
-        r2 = RemoteClient(SimLoop(m.broadcast, profile="m5stack"), "http://127.0.0.1:1")
-        return r2.handle(frame(0x0E)) == frame(0x0E, "ねこ".encode()), "再起動で初期値"
+        with TemporaryDirectory() as d:  # 同じ保存先で起動し直す
+            def boot(): return RemoteClient(SimLoop(m.broadcast, profile="m5stack", memory=DeviceMemory(Path(d) / "memory.json")), "http://127.0.0.1:1")
+            boot().handle(frame(0x0D, "ねこ".encode())); g = boot().handle(frame(0x0E)); return g == frame(0x0E, "ねこ".encode()), g
     await item(W, "本体の名前が再起動後も残る", "SetDeviceName (Settings)", namekeep())
     await item(W, "カメラ開始の返事の文", "StartCameraStream", reply(frame(5), "camera stream started"))
     async def jpeg(): g = await send(frame(5), 1.2); return any(isinstance(x, bytes) and x[0] == 2 for x in g), g
@@ -297,6 +305,7 @@ async def product():
                               "leftRgbColor": c, "rightRgbColor": "#000000", "durationMs": 1500}
         await send(frame(0x14, J([kf(200, "#0A0000", 50), kf(-200, "#000A00", 80)])), 1.2); a = (deg()[0], sim.avatar.left_eye.weight)
         await asyncio.sleep(1.6); b = deg()[0]; return abs(a[0] - 20) < 1 and a[1] == 50 and abs(b + 20) < 1, (a, b)
+    await asyncio.sleep(2.2)  # 前の文の表示に伴う小さな首の動き(1〜2秒後)が終わるのを待つ
     await item(W, "ダンス(顔と首)", "dance.h", dance())
     async def zero():
         await send(frame(3, J({"rightEye": {"weight": 70}}))); await send(frame(0x14, J([{"leftEye": {"weight": 50}, "durationMs": 100}])))

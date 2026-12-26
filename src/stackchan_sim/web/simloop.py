@@ -36,6 +36,7 @@ from ..m5stack_motion import (
 from ..m5stack_reactions import Reactions
 from ..robot import StackchanRobot
 from . import contract
+from .device_memory import DeviceMemory
 from .reminders import Reminders
 from .traffic import TrafficLog
 
@@ -59,8 +60,12 @@ class SimLoop:
         kp: float = contract.DEFAULT_KP,
         kv: float = contract.DEFAULT_KV,
         speed: int = 1,
+        memory: DeviceMemory | None = None,
     ):
-        """``speed`` is how many times faster than real time to simulate."""
+        """``speed`` is how many times faster than real time to simulate.
+
+        ``memory`` holds the settings kept from the last run; none by default.
+        """
         if speed < 1 or speed != int(speed):
             raise ValueError(f"speed must be a whole number from 1: {speed}")
         self._speed = int(speed)
@@ -86,10 +91,10 @@ class SimLoop:
         self._speech_until = 0.0
         self.last_speech = ""
         # Device-compatible settings (mirror AI_StackChan2 NVS-stored values).
-        self.voice = 3
-        self.volume = 180
-        self.speaker = 3
-        self.led = True
+        self.memory = memory or DeviceMemory()
+        self.volume = self.memory["volume"]
+        self.speaker = self.voice = self.memory["speaker"]
+        self.led = self.memory["led"]
         # Official M5Stack product: face, touch, body LEDs and reminders.
         self.avatar = Avatar()
         self._reactions = self._new_reactions()
@@ -100,7 +105,7 @@ class SimLoop:
         self._frame_s = 1.0 / contract.TELEMETRY_HZ  # time since the last frame
         self._clear_leds()
         self.reminders = Reminders()
-        self.role = ""
+        self.role = self.memory["role"]
         # Conversation so far, and the messages of the latest request (reported
         # by /role_get). See web/conversation.py.
         self.chat_history: list[dict[str, str]] = []
@@ -561,15 +566,20 @@ class SimLoop:
             self.speaker = self.voice = max(0, min(60, int(speaker)))
         if led is not None:
             self.led = bool(led)
+        self.memory.store(volume=self.volume, speaker=self.speaker, led=self.led)
 
     def set_role(self, role: str) -> None:
         """Set the role and, like the device, forget the conversation."""
         self.role = str(role)
+        self.memory.store(role=self.role)
         self.chat_history = []
         self.chat_messages = []
 
     def set_api_keys(self, **keys: str) -> None:
-        """Replace all stored keys; like the device, omitted ones become empty."""
+        """Replace all keys; like the device, omitted ones become empty.
+
+        Unlike on the device, they are forgotten when the simulator ends.
+        """
         self.api_keys = dict(keys)
 
     def _rebuild(self) -> None:

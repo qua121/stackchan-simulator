@@ -131,6 +131,7 @@ function handleMessage(msg) {
     case 'telemetry': onTelemetry(msg); break;
     case 'state': onState(msg); break;
     case 'traffic': onTraffic(msg); break;
+    case 'video_frame': state.face?.setVideoFrame(msg.jpeg); break;
     case 'error': console.warn('[server error]', msg.message); break;
   }
 }
@@ -242,6 +243,7 @@ function onState(m) {
     dom.monologueBtn.setAttribute('aria-pressed', m.monologue);
     dom.headBtn.setAttribute('aria-pressed', m.head_fixed);
     state.scene.setBrightness(m.brightness / 100);
+    if (state.face) state.face.videoShown = m.video_shown;
     dom.batterySlider.value = m.battery_level;
     dom.batteryValue.textContent = `${m.battery_level}%`;
     dom.chargingToggle.checked = m.battery_charging;

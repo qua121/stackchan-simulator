@@ -50,6 +50,8 @@ export class FaceRenderer {
     this.expression = 0;
     this.mouthOpen = 0;
     this.gazeMode = 'follow';       // follow | saccade | both
+    this.videoShown = false;        // 遠隔操作アプリの映像を顔の上に出すか
+    this._video = null;             // 届いた最新の映像 (Image)
     this.avatar = null;             // 製品版の顔の部品（null なら本家風の顔）
     this._followX = 0;              // pan/tilt 由来 (-1..1)
     this._followY = 0;
@@ -86,6 +88,13 @@ export class FaceRenderer {
       const half = (tiltRange.max - tiltRange.min) / 2 || 1;
       this._followY = Math.max(-1, Math.min(1, (tilt - mid) / half));
     }
+  }
+
+  // 遠隔操作アプリから届いた映像 (base64 の JPEG)。読めない映像は無視する
+  setVideoFrame(jpeg) {
+    const image = new Image();
+    image.onload = () => { this._video = image; };
+    image.src = `data:image/jpeg;base64,${jpeg}`;
   }
 
   _gaze() {
@@ -127,6 +136,11 @@ export class FaceRenderer {
 
     if (this.avatar) this._drawProduct(this.avatar);
     else this._draw(breath);
+    if (this.videoShown && this._video) {
+      // 実機と同じく、拡大縮小せずに画面の中央へ置く
+      const { width, height } = this._video;
+      this.ctx.drawImage(this._video, Math.round((W - width) / 2), Math.round((H - height) / 2));
+    }
     if (this._onChange) this._onChange();
   }
 

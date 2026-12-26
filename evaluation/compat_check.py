@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import io
 import json
 import math
 import statistics as st
@@ -30,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import httpx
 import uvicorn
+from PIL import Image
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 from stackchan_sim.m5stack_motion import spring_for_speed
@@ -274,7 +277,10 @@ async def product():
         try:
             async for x in ws: inbox.append(x)
         except Exception: pass
-    m = ConnectionManager(); sim = SimLoop(m.broadcast, profile="m5stack")
+    m = ConnectionManager(); shown = {}
+    async def broadcast(x): shown[x["type"]] = x; await m.broadcast(x)  # 画面に送ったもの
+    got = lambda kind: shown.pop(kind, None)
+    sim = SimLoop(broadcast, profile="m5stack")
     srv = await serve(server, "127.0.0.1", PORT + 3)
     remote = RemoteClient(sim, f"http://127.0.0.1:{PORT + 3}")
     s, t = await start(create_app(sim, m, remote), PORT + 2)
@@ -300,9 +306,22 @@ async def product():
             boot().handle(frame(0x0D, "ねこ".encode())); g = boot().handle(frame(0x0E)); return g == frame(0x0E, "ねこ".encode()), g
     await item(W, "本体の名前が再起動後も残る", "SetDeviceName (Settings)", namekeep())
     await item(W, "カメラ開始の返事の文", "StartCameraStream", reply(frame(5), "camera stream started"))
-    async def jpeg(): g = await send(frame(5), 1.2); return any(isinstance(x, bytes) and x[0] == 2 for x in g), g
+    def pictures(g):
+        g = [x for x in g if isinstance(x, bytes) and x[0] == 2]
+        return [x[5:] for x in g if int.from_bytes(x[1:5], "big") == len(x) - 5 and Image.open(io.BytesIO(x[5:])).size == (320, 240)]
+    async def jpeg(): g = pictures(await send(frame(5), 1.6)); return len(g) in (4, 5) and g[0] != g[-1], f"1.6 秒に {len(g)} 枚"
     await item(W, "カメラ開始後に映像 (JPEG) を送る", "captureAndSendFrame", jpeg())
     await item(W, "カメラ停止の返事の文", "StopCameraStream", reply(frame(6), "camera stream stopped"))
+    async def video():
+        b = io.BytesIO(); Image.new("RGB", (160, 120), "red").save(b, "JPEG"); await send(frame(2, b.getvalue())); g = got("video_frame"); hidden = sim.state_message()["video_shown"]
+        await send(frame(2, b"broken")); return hidden is False and base64.b64decode(g["jpeg"]) == b.getvalue() and sim.video_frame == b.getvalue(), str(g)[:80]
+    async def mode():
+        a = sim.state_message()["video_shown"]; await send(frame(0x12)); b = got("state")["video_shown"]; await send(frame(0x13)); return (a, b, got("state")["video_shown"]) == (False, True, False), (a, b)
+    async def slow():
+        await send(frame(0x12)); g = pictures(await send(frame(5), 2.4)); await send(frame(6)); await send(frame(0x13)); return len(g) in (3, 4), f"2.4 秒に {len(g)} 枚"
+    await item(W, "受け取った映像の表示", "Jpeg (0x02)", video())
+    await item(W, "映像モードの切り替え", "VideoModeOn / Off", mode())
+    await item(W, "映像モードの映像の間隔 (0.7 秒)", "hal_ws_avatar.cpp:176", slow())
     async def avatar():
         await send(frame(3, J({"leftEye": {"x": 10, "y": -20, "rotation": 300, "weight": 40, "size": 5}, "mouth": {"weight": 60}})))
         e = sim.avatar.left_eye; return (e.x, e.y, e.rotation, e.weight, e.size, sim.avatar.mouth.weight) == (10, -20, 300, 40, 5, 60), vars(e)
@@ -357,9 +376,8 @@ async def product():
         inbox.clear(); await conns[-1][1].send(frame(0x14, J([k]))); await asyncio.sleep(.1); v = sim.leds[0][0]; return 0 < v < 200, v
     await item(W, "ダンスの LED が 0.3 秒かけて変わる", "dance.h / neon_light", fade())
     for n, src in [("着信の表示", "RequestCall (0x09)"), ("通話に出る、断る", "AcceptCall / DeclineCall"),
-                   ("通話を切る", "EndCall (0x0C)"), ("受け取った映像の表示", "Jpeg (0x02)"),
-                   ("映像モードの切り替え", "VideoModeOn / Off"), ("アプリの LAN の住所を受けて直接つなぐ", "AppLanAddress (0x1B)"),
-                   ("映像モードの映像の間隔 (0.7 秒)", "hal_ws_avatar.cpp:176"), ("10秒何も届かないと画面に知らせる", "hal_ws_avatar.cpp:172"),
+                   ("通話を切る", "EndCall (0x0C)"), ("アプリの LAN の住所を受けて直接つなぐ", "AppLanAddress (0x1B)"),
+                   ("10秒何も届かないと画面に知らせる", "hal_ws_avatar.cpp:172"),
                    ("画面を押すとダンスが止まる", "app_avatar.cpp:249-256")]:
         rec(W, n, src, None, "コードを読んで判断。該当する実装なし")
     async def bad(): await send(frame(4, b"{bad")); return await reply(frame(0x10), frame(0x11))

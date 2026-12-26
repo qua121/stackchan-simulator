@@ -47,9 +47,12 @@ Server -> client messages:
                       "kp": ..., "kv": ..., "rec_state": ...,
                       "rec_len": <int>, "listening": <bool>,
                       "monologue": <bool>, "head_fixed": <bool>,
-                      "brightness": 0-100 (screen),
+                      "brightness": 0-100 (screen), "video_shown": <bool>,
                       "battery_level": <int>, "battery_charging": <bool>}
                                                                 # on change / on connect
+    {"type": "video_frame", "jpeg": <base64>}                   # official product: the
+                      # latest picture from the remote control app, over the face while
+                      # "video_shown" (also on connect, if there is one)
     {"type": "error", "message": <str>}
     {"type": "traffic", "all": <bool>, "entries": [...]}        # messages of external
                       # apps, oldest first; "all": the whole log (on connect and when
@@ -66,6 +69,7 @@ Server -> client messages:
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -98,6 +102,7 @@ MSG_TELEMETRY = "telemetry"
 MSG_STATE = "state"
 MSG_ERROR = "error"
 MSG_TRAFFIC = "traffic"
+MSG_VIDEO_FRAME = "video_frame"
 
 # --- modes & recording states ---------------------------------------------- #
 MODE_MANUAL = "manual"
@@ -238,7 +243,8 @@ def telemetry_frame(
 def state_frame(
     *, mode: str, servo: str, profile: str, kp: float, kv: float,
     rec_state: str, rec_len: int, listening: bool, monologue: bool,
-    head_fixed: bool, brightness: int, battery_level: int, battery_charging: bool,
+    head_fixed: bool, brightness: int, video_shown: bool,
+    battery_level: int, battery_charging: bool,
 ) -> dict:
     """Build a server->client state message (sent on connect and on change)."""
     return {
@@ -254,6 +260,7 @@ def state_frame(
         "monologue": monologue,
         "head_fixed": head_fixed,
         "brightness": brightness,
+        "video_shown": video_shown,
         "battery_level": battery_level,
         "battery_charging": battery_charging,
     }
@@ -262,6 +269,11 @@ def state_frame(
 def traffic_message(entries: list[dict], *, everything: bool) -> dict:
     """Build a server->client message with log entries."""
     return {"type": MSG_TRAFFIC, "all": everything, "entries": entries}
+
+
+def video_frame(jpeg: bytes) -> dict:
+    """Build a server->client message with a received picture."""
+    return {"type": MSG_VIDEO_FRAME, "jpeg": base64.b64encode(jpeg).decode()}
 
 
 def model_metadata() -> dict:

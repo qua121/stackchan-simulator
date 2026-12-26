@@ -225,3 +225,48 @@ def test_connects_and_reconnects_like_the_device(sim, monkeypatch) -> None:
             assert sim.agent_screen is True
 
     asyncio.run(scenario())
+
+
+def test_camera_streams_until_stopped_and_received_pictures_reach_the_page() -> None:
+    shown: list[dict] = []
+
+    async def broadcast(message: dict) -> None:
+        shown.append(message)
+
+    async def scenario() -> None:
+        sim = SimLoop(broadcast, profile="m5stack")
+        pictures: asyncio.Queue = asyncio.Queue()
+
+        async def server(ws) -> None:
+            await ws.recv()  # hello
+            await ws.send(encode(DataType.START_CAMERA))
+            assert await ws.recv() == "camera stream started"
+            for _ in range(2):
+                pictures.put_nowait(await ws.recv())
+            await ws.send(encode(DataType.STOP_CAMERA))
+            while await ws.recv() != "camera stream stopped":
+                pass
+            await ws.send(encode(DataType.VIDEO_MODE_ON))
+            await ws.send(encode(DataType.JPEG, b"not a picture"))
+            await ws.send(encode(DataType.JPEG, b"\xff\xd8picture"))
+            await ws.send(encode(DataType.PING))
+            pictures.put_nowait(await ws.recv())  # no more pictures before the pong
+
+        async with serve(server, "127.0.0.1", 0) as listening:
+            port = listening.sockets[0].getsockname()[1]
+            task = asyncio.create_task(RemoteClient(sim, f"http://127.0.0.1:{port}").run())
+            first, second, last = [
+                await asyncio.wait_for(pictures.get(), 5) for _ in range(3)
+            ]
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        assert first[0] == second[0] == DataType.JPEG
+        assert first[5:7] == b"\xff\xd8"
+        assert last == encode(DataType.PONG)
+        assert shown[0]["video_shown"] is True
+        assert shown[1:] == [contract.video_frame(b"\xff\xd8picture")]
+        sim.reset()
+        assert sim.state_message()["video_shown"] is False
+        assert sim.video_frame == b""
+
+    asyncio.run(scenario())

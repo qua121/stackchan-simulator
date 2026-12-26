@@ -237,6 +237,8 @@ def create_app(
             await ws.send_json(
                 contract.traffic_message(sim.traffic.entries, everything=True)
             )
+            if sim.video_frame:
+                await ws.send_json(contract.video_frame(sim.video_frame))
             while True:
                 msg = await ws.receive_json()
                 if msg.get("type") == contract.MSG_CLEAR_TRAFFIC:

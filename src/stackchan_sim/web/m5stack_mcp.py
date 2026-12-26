@@ -3,8 +3,9 @@
 The tool names, descriptions, arguments and results follow ``m5stack/StackChan``
 (0ba4c6b, ``firmware/main/hal/hal_mcp.cpp``); the JSON-RPC behaviour follows
 ``78/xiaozhi-esp32`` v2.5.2 (``main/mcp_server.cc``), which the firmware embeds.
-The descriptions are the original texts, because they decide how an LLM uses the
-tools (MIT License, see THIRD_PARTY_NOTICES.md). The rest is implemented here
+The descriptions of the ``self.robot`` tools are the original texts, because they
+decide how an LLM uses the tools (MIT License, see THIRD_PARTY_NOTICES.md). The
+rest, including the descriptions of xiaozhi's general tools, is written here
 independently.
 
 Differences from the device:
@@ -12,7 +13,9 @@ Differences from the device:
 * The device exchanges these JSON-RPC messages with its xiaozhi server over that
   service's own connection. Here a client on the PC connects with MCP's Streamable
   HTTP transport instead: ``POST /mcp``, one JSON response per request.
-* Only the six robot tools exist, not xiaozhi's general ones (volume, camera, ...).
+* Of xiaozhi's general tools, those that need more than a robot are missing: taking
+  photos, firmware upgrades, and showing or uploading images. The network, the ids
+  and the details of the chip and the firmware are placeholders.
 * Messages the device silently drops get HTTP 400, and string ids are accepted.
 
 Like the device, the server speaks protocol version 2024-11-05. Clients of the
@@ -22,6 +25,7 @@ first request gets a 400 that is not one of the new JSON-RPC errors.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 from typing import Any
@@ -38,6 +42,12 @@ PROTOCOL_VERSION = "2024-11-05"
 _FIRST_VERSION_WITHOUT_INITIALIZE = "2026-07-28"
 _UNCHANGED = -9999  # default yaw/pitch of set_head_angles: leave that axis alone
 
+_SCREEN_SIZE = {"width": 320, "height": 240}
+_SSID = "simulator"
+_MAC = "00:00:00:00:00:00"
+_REBOOT_DELAY_S = 1.0
+_reboots: set[asyncio.Task] = set()
+
 INVALID_PARAMS = -32602
 METHOD_NOT_FOUND = -32601
 
@@ -48,9 +58,94 @@ class _RpcError(Exception):
         self.code = code
 
 
-def _integer(default: int, minimum: int | None = None, maximum: int | None = None) -> dict:
+def _integer(
+    default: int | None, minimum: int | None = None, maximum: int | None = None
+) -> dict:
+    """An integer argument; it is required if ``default`` is None."""
     prop = {"type": "integer", "default": default, "minimum": minimum, "maximum": maximum}
     return {k: v for k, v in prop.items() if v is not None}
+
+
+def _get_device_status(sim: SimLoop) -> str:
+    return json.dumps(
+        {
+            "audio_speaker": {"volume": sim.output_volume},
+            # The firmware accepts another theme without changing to it.
+            "screen": {"brightness": sim.brightness, "theme": "light"},
+            "battery": {"level": sim.battery_level, "charging": sim.battery_charging},
+            "network": {"type": "wifi", "ssid": _SSID, "signal": "strong"},
+        }
+    )
+
+
+def _set_volume(sim: SimLoop, volume: int) -> bool:
+    sim.set_output_volume(volume)
+    return True
+
+
+def _set_brightness(sim: SimLoop, brightness: int) -> bool:
+    sim.set_brightness(brightness)
+    return True
+
+
+def _set_theme(_sim: SimLoop, theme: str) -> bool:
+    return theme in ("light", "dark")
+
+
+def _get_system_info(_sim: SimLoop) -> str:
+    return json.dumps(
+        {
+            "version": 2,
+            "language": "en-US",
+            "flash_size": 16 * 1024 * 1024,
+            "minimum_free_heap_size": "0",
+            "mac_address": _MAC,
+            "uuid": "00000000-0000-0000-0000-000000000000",
+            "chip_model_name": "esp32s3",
+            "chip_info": {"model": 9, "cores": 2, "revision": 0, "features": 0},
+            "application": {
+                "name": "stack-chan",
+                "version": "0.0.0-simulator",
+                "compile_time": "",
+                "idf_version": "",
+                "elf_sha256": "0" * 64,
+            },
+            "partition_table": [],
+            "ota": {"label": "ota_0"},
+            "display": {"monochrome": False, **_SCREEN_SIZE},
+            "board": {
+                "type": "m5stack-stack-chan",
+                "name": "m5stack-stack-chan",
+                "manufacturer": "m5stack",
+                "ssid": _SSID,
+                "rssi": -50,
+                "channel": 1,
+                "ip": "127.0.0.1",
+                "mac": _MAC,
+            },
+        }
+    )
+
+
+def _reboot(sim: SimLoop) -> bool:
+    async def later() -> None:
+        await asyncio.sleep(_REBOOT_DELAY_S)
+        sim.reset()
+        await sim.broadcast_state()
+
+    task = asyncio.create_task(later())
+    _reboots.add(task)  # keeps it from being garbage collected
+    task.add_done_callback(_reboots.discard)
+    return True
+
+
+def _get_screen_info(_sim: SimLoop) -> str:
+    return json.dumps({**_SCREEN_SIZE, "monochrome": False})
+
+
+def _set_assets_url(sim: SimLoop, url: str) -> bool:
+    sim.memory.store(assets_url=url)
+    return True
 
 
 def _get_head_angles(sim: SimLoop) -> str:
@@ -101,6 +196,29 @@ def _stop_reminder(sim: SimLoop, id: int) -> bool:
 
 # name -> (handler, description, properties)
 _TOOLS: dict[str, tuple[Callable[..., bool | int | str], str, dict[str, dict]]] = {
+    "self.get_device_status": (
+        _get_device_status,
+        "Read the device's present state: speaker volume, screen brightness and theme, "
+        "battery and network. Call it to answer questions about that state, and before "
+        "changing a value relative to the present one, such as making the sound louder.",
+        {},
+    ),
+    "self.audio_speaker.set_volume": (
+        _set_volume,
+        "Change the speaker volume (0-100). Read the present volume with "
+        "`self.get_device_status` first if you do not know it.",
+        {"volume": _integer(None, 0, 100)},
+    ),
+    "self.screen.set_brightness": (
+        _set_brightness,
+        "Change how bright the screen is (0-100).",
+        {"brightness": _integer(None, 0, 100)},
+    ),
+    "self.screen.set_theme": (
+        _set_theme,
+        "Choose the screen theme: `light` or `dark`.",
+        {"theme": {"type": "string"}},
+    ),
     "self.robot.get_head_angles": (
         _get_head_angles,
         "Returns current yaw/pitch in degrees. Neutral position is {yaw:0, pitch:0}.",
@@ -146,7 +264,37 @@ _TOOLS: dict[str, tuple[Callable[..., bool | int | str], str, dict[str, dict]]] 
         "Stop a reminder by ID.",
         {"id": _integer(-1)},
     ),
+    "self.get_system_info": (_get_system_info, "Details of the chip, firmware, screen and network", {}),
+    "self.reboot": (_reboot, "Restart the device", {}),
+    "self.screen.get_info": (
+        _get_screen_info,
+        "Width and height of the screen, and whether it is monochrome",
+        {},
+    ),
+    "self.assets.set_download_url": (
+        _set_assets_url,
+        "Store the URL that the assets are downloaded from",
+        {"url": {"type": "string"}},
+    ),
 }
+# Meant for the user, not for the LLM: listed only if the client asks for them.
+_USER_TOOLS = {
+    "self.get_system_info",
+    "self.reboot",
+    "self.screen.get_info",
+    "self.assets.set_download_url",
+}
+
+
+def _tool_entry(name: str) -> dict:
+    _handler, description, properties = _TOOLS[name]
+    schema: dict[str, Any] = {"type": "object", "properties": properties}
+    if required := [key for key, prop in properties.items() if "default" not in prop]:
+        schema["required"] = required
+    entry = {"name": name, "description": description, "inputSchema": schema}
+    if name in _USER_TOOLS:
+        entry["annotations"] = {"audience": ["user"]}
+    return entry
 
 
 def _arguments(properties: dict[str, dict], given: dict) -> dict[str, Any]:
@@ -154,6 +302,8 @@ def _arguments(properties: dict[str, dict], given: dict) -> dict[str, Any]:
     result = {}
     for name, prop in properties.items():
         if name not in given:
+            if "default" not in prop:
+                raise _RpcError(INVALID_PARAMS, f"Missing required argument: {name}")
             result[name] = prop["default"]
             continue
         value = given[name]
@@ -207,12 +357,9 @@ def _result(sim: SimLoop, method: str, params: dict | None) -> dict:
     if method == "tools/list":
         return {
             "tools": [
-                {
-                    "name": name,
-                    "description": description,
-                    "inputSchema": {"type": "object", "properties": properties},
-                }
-                for name, (_handler, description, properties) in _TOOLS.items()
+                _tool_entry(name)
+                for name in _TOOLS
+                if name not in _USER_TOOLS or (params or {}).get("withUserTools") is True
             ]
         }
     if method == "tools/call":

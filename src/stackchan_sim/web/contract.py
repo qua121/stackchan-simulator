@@ -47,6 +47,7 @@ Server -> client messages:
                       "kp": ..., "kv": ..., "rec_state": ...,
                       "rec_len": <int>, "listening": <bool>,
                       "monologue": <bool>, "head_fixed": <bool>,
+                      "brightness": 0-100 (screen),
                       "battery_level": <int>, "battery_charging": <bool>}
                                                                 # on change / on connect
     {"type": "error", "message": <str>}
@@ -237,7 +238,7 @@ def telemetry_frame(
 def state_frame(
     *, mode: str, servo: str, profile: str, kp: float, kv: float,
     rec_state: str, rec_len: int, listening: bool, monologue: bool,
-    head_fixed: bool, battery_level: int, battery_charging: bool,
+    head_fixed: bool, brightness: int, battery_level: int, battery_charging: bool,
 ) -> dict:
     """Build a server->client state message (sent on connect and on change)."""
     return {
@@ -252,6 +253,7 @@ def state_frame(
         "listening": listening,
         "monologue": monologue,
         "head_fixed": head_fixed,
+        "brightness": brightness,
         "battery_level": battery_level,
         "battery_charging": battery_charging,
     }

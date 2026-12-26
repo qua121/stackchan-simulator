@@ -241,6 +241,7 @@ function onState(m) {
     if (m.rec_state) updateRecState(m.rec_state, null, m.rec_len);
     dom.monologueBtn.setAttribute('aria-pressed', m.monologue);
     dom.headBtn.setAttribute('aria-pressed', m.head_fixed);
+    state.scene.setBrightness(m.brightness / 100);
     dom.batterySlider.value = m.battery_level;
     dom.batteryValue.textContent = `${m.battery_level}%`;
     dom.chargingToggle.checked = m.battery_charging;

@@ -59,7 +59,8 @@ def device() -> Device:
 def test_initialize_and_list(device: Device) -> None:
     assert device.rpc("initialize", {})["result"]["protocolVersion"] == "2024-11-05"
     tools = {t["name"]: t for t in device.rpc("tools/list")["result"]["tools"]}
-    assert len(tools) == 6
+    assert len(tools) == 10
+    assert "self.reboot" not in tools
     assert tools["self.robot.set_head_angles"]["inputSchema"]["properties"] == {
         "yaw": {"type": "integer", "default": -9999, "minimum": -9999, "maximum": 128},
         "pitch": {"type": "integer", "default": -9999, "minimum": -9999, "maximum": 90},
@@ -138,3 +139,42 @@ def test_transport_rules(device: Device) -> None:
     assert r.status_code == 202 and r.content == b""
     assert post("/mcp", content="{").status_code == 400
     assert device.http.get("/mcp").status_code == 405
+
+
+def _general(device: Device, tool: str, **arguments) -> dict:
+    return device.rpc("tools/call", {"name": tool, "arguments": arguments})
+
+
+def _status(device: Device) -> dict:
+    reply = _general(device, "self.get_device_status")
+    return json.loads(reply["result"]["content"][0]["text"])
+
+
+def test_volume_and_brightness_are_reported_and_survive_a_reset(device: Device) -> None:
+    status = _status(device)
+    assert (status["audio_speaker"]["volume"], status["screen"]["brightness"]) == (70, 75)
+    _general(device, "self.audio_speaker.set_volume", volume=20)
+    _general(device, "self.screen.set_brightness", brightness=0)
+    assert _status(device)["screen"]["brightness"] == 0
+    assert device.sim.state_message()["brightness"] == 0
+    device.sim.reset()
+    status = _status(device)
+    # The device does not start with a dark screen.
+    assert (status["audio_speaker"]["volume"], status["screen"]["brightness"]) == (20, 10)
+
+
+def test_arguments_without_default_are_required(device: Device) -> None:
+    error = _general(device, "self.audio_speaker.set_volume")["error"]
+    assert error == {"code": -32602, "message": "Missing required argument: volume"}
+
+
+def test_user_tools_are_listed_only_on_request(device: Device) -> None:
+    listed = device.rpc("tools/list", {"withUserTools": True})["result"]["tools"]
+    user = [t["name"] for t in listed if t.get("annotations") == {"audience": ["user"]}]
+    assert len(listed) == 14
+    assert user == [
+        "self.get_system_info",
+        "self.reboot",
+        "self.screen.get_info",
+        "self.assets.set_download_url",
+    ]

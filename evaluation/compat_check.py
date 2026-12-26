@@ -425,9 +425,48 @@ async def product():
         await item(M, "知らないメソッドのエラー", "mcp_server.cc:465", err(-32601, await rpc("x")))
         rec(M, "initialize の serverInfo.name が機種名", "mcp_server.cc:424", False, "stackchan-simulator (実機の値は BOARD_NAME)")
         rec(M, "リマインダーの通知音", "hal.cpp:196", None, "該当する実装なし")
-        for n in ("self.get_device_status", "self.audio_speaker.set_volume", "self.screen.set_brightness", "self.screen.set_theme", "self.camera.take_photo"):
-            rec(M, f"共通ツール {n}", "xiaozhi v2.5.2 mcp_server.cc:40-94", True if n in tools else None)
-        for n in ("get_system_info", "reboot", "upgrade_firmware", "screen.get_info", "screen.snapshot", "screen.preview_image", "assets.set_download_url"):
+        common = "xiaozhi v2.5.2 mcp_server.cc:40-94"
+        users = {x["name"]: x for x in (await rpc("tools/list", {"withUserTools": True}))["result"]["tools"]}
+        def defined(n, props, user=False):
+            t = users[n]; s = t["inputSchema"]
+            return s["properties"] == props and s.get("required", []) == list(props) and (n in tools) != user and t.get("annotations") == ({"audience": ["user"]} if user else None)
+        async def status(): return json.loads(txt(await call("self.get_device_status")))
+        async def dev():
+            sim.battery_level, sim.battery_charging = 42, True; g = await status()
+            return defined("self.get_device_status", {}) and list(g) == ["audio_speaker", "screen", "battery", "network"] and g["audio_speaker"] == {"volume": 70} \
+                and g["screen"] == {"brightness": 75, "theme": "light"} and g["battery"] == {"level": 42, "charging": True} and set(g["network"]) == {"type", "ssid", "signal"}, g
+        await item(M, "共通ツール self.get_device_status", common, dev())
+        async def setting(n, key, read):
+            props = {key: {"type": "integer", "minimum": 0, "maximum": 100}}
+            ok = txt(await call(n, **{key: 35})); g = read(await status()); high = await call(n, **{key: 101}); none = await call(n)
+            return defined(n, props) and (ok, g, high.get("code"), none.get("code")) == ("true", 35, -32602, -32602), (ok, g, high, none)
+        await item(M, "共通ツール self.audio_speaker.set_volume", common, setting("self.audio_speaker.set_volume", "volume", lambda g: g["audio_speaker"]["volume"]))
+        await item(M, "共通ツール self.screen.set_brightness", common, setting("self.screen.set_brightness", "brightness", lambda g: g["screen"]["brightness"]))
+        async def theme():
+            g = [txt(await call("self.screen.set_theme", theme=t)) for t in ("light", "dark", "blue")]
+            return defined("self.screen.set_theme", {"theme": {"type": "string"}}) and g == ["true", "true", "false"], g
+        await item(M, "共通ツール self.screen.set_theme", common, theme())
+        rec(M, "共通ツール self.camera.take_photo", common, True if "self.camera.take_photo" in tools else None)
+        user = "xiaozhi v2.5.2 mcp_server.cc:124-327"
+        async def info():
+            g = json.loads(txt(await call("self.get_system_info")))
+            return defined("self.get_system_info", {}, True) and (g["version"], g["flash_size"], g["chip_model_name"], g["application"]["name"], g["display"], g["board"]["name"]) \
+                == (2, 16777216, "esp32s3", "stack-chan", {"monochrome": False, "width": 320, "height": 240}, "m5stack-stack-chan"), g
+        await item(M, "利用者向けツール self.get_system_info", user, info())
+        async def size():
+            g = json.loads(txt(await call("self.screen.get_info"))); return defined("self.screen.get_info", {}, True) and g == {"width": 320, "height": 240, "monochrome": False}, g
+        await item(M, "利用者向けツール self.screen.get_info", user, size())
+        async def url():
+            g = txt(await call("self.assets.set_download_url", url="http://127.0.0.1/a.bin"))
+            return defined("self.assets.set_download_url", {"url": {"type": "string"}}, True) and g == "true" and sim.memory["assets_url"] == "http://127.0.0.1/a.bin", g
+        await item(M, "利用者向けツール self.assets.set_download_url", user, url())
+        async def reboot():
+            await call("self.robot.create_reminder", duration_seconds=600); g = txt(await call("self.reboot"))
+            before = json.loads(txt(await call("self.robot.get_reminders"))); await asyncio.sleep(1.4)
+            after = json.loads(txt(await call("self.robot.get_reminders"))); s = await status()
+            return defined("self.reboot", {}, True) and g == "true" and len(before) == 1 and after == [] and s["audio_speaker"]["volume"] == 35, (g, before, after, s)
+        await item(M, "利用者向けツール self.reboot", user, reboot())
+        for n in ("upgrade_firmware", "screen.snapshot", "screen.preview_image"):
             rec(M, f"利用者向けツール self.{n}", "xiaozhi v2.5.2 mcp_server.cc:124-327", True if "self." + n in tools else None)
     s.should_exit = True; await t; srv.close()
 

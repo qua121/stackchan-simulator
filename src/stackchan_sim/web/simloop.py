@@ -107,6 +107,9 @@ class SimLoop:
         self._clear_leds()
         self.reminders = Reminders()
         self._load_product_settings()
+        # The picture from the remote control app, drawn over the face while shown.
+        self.video_shown = False
+        self.video_frame = b""  # JPEG
         self.role = self.memory["role"]
         # Conversation so far, and the messages of the latest request (reported
         # by /role_get). See web/conversation.py.
@@ -513,6 +516,16 @@ class SimLoop:
         self.brightness = brightness
         self.memory.store(brightness=brightness)
 
+    async def show_video(self, shown: bool) -> None:
+        """Show or hide the pictures from the remote control app."""
+        self.video_shown = shown
+        await self.broadcast_state()
+
+    async def set_video_frame(self, jpeg: bytes) -> None:
+        """Replace the picture; it is kept even while hidden."""
+        self.video_frame = jpeg
+        await self._broadcast(contract.video_frame(jpeg))
+
     def create_reminder(self, seconds: int, message: str, repeat: bool) -> int:
         return self.reminders.create(self._t, seconds, message, repeat)
 
@@ -658,6 +671,8 @@ class SimLoop:
         self._clear_leds()
         self.reminders = Reminders()
         self._load_product_settings()
+        self.video_shown = False
+        self.video_frame = b""
 
     # -- recording / playback --------------------------------------------- #
     def rec_start(self) -> None:
@@ -726,6 +741,7 @@ class SimLoop:
             monologue=self.monologue_at is not None,
             head_fixed=self.head_fixed,
             brightness=self.brightness if self.is_product else 100,
+            video_shown=self.video_shown and self.is_product,
             battery_level=self.battery_level,
             battery_charging=self.battery_charging,
         )

@@ -169,15 +169,18 @@ uv run python scripts/run_web_dashboard.py --server-url http://127.0.0.1:12800
 |---|---|---|
 | `0x03` | ControlAvatar | 目と口の位置、回転、開き具合、大きさを変える |
 | `0x04` | ControlMotion | 首を動かす（速度指定、ばね指定に対応） |
-| `0x05` `0x06` | カメラの開始と停止 | 本体と同じ文を返す（映像は送らない） |
+| `0x02` | JPEG | 届いた映像を覚え、映像モードの間、顔の上に出す |
+| `0x05` `0x06` | カメラの開始と停止 | 本体と同じ文を返し、映像（JPEG）を0.35秒おきに送る |
 | `0x07` | TextMessage | 吹き出しを6秒出し、口を2秒動かす。hello、hi、love で喜ぶ |
-| `0x0D` `0x0E` | 本体の名前の設定と取得 | 起動している間だけ覚える |
+| `0x0D` `0x0E` | 本体の名前の設定と取得 | 覚えて、再起動しても残す |
 | `0x10` | Ping | `0x11` を返す |
+| `0x12` `0x13` | 映像モードの開始と終了 | 届いた映像を出す、隠す。その間、送る映像は0.7秒おきになる |
 | `0x14` | DanceSequence | 顔、首、LED を順に動かす |
 
 実機と違う点:
 
-- 音声、カメラの映像、受け取った映像の表示、通話、LAN での直接接続、左右の連続回転には
+- カメラの映像の代わりに、時刻と首の角度を書いたテスト用の画像（320×240）を送ります。
+- 音声、通話、LAN での直接接続、左右の連続回転には
   対応していません。
 - 認証には、公開されているコードをビルドしたときと同じ固定の文字列 `hi-stack-chan` を送ります。
   M5Stack が運営するサーバーや、認証を有効にした公式サーバーにはつながりません。
@@ -366,6 +369,7 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 | `src/stackchan_sim/controller.py` | サーボモデル（速度レート制限＋トルククランプ）、PD ゲイン |
 | `src/stackchan_sim/ik.py` | 2 自由度 注視 逆運動学（解析解） |
 | `src/stackchan_sim/idle.py` | 待機中の首の動き（AI_StackChan2 の動作を参考） |
+| `src/stackchan_sim/web/m5stack_camera.py` | カメラの映像の代わりに送るテスト用の画像 |
 | `src/stackchan_sim/web/m5stack_mcp.py` | M5Stack 製品版の MCP ツール（HTTP で提供） |
 | `src/stackchan_sim/web/m5stack_remote.py` | M5Stack 製品版の遠隔操作（本体側の接続） |
 | `src/stackchan_sim/web/ai_stackchan_screen.py` | AI_StackChan2 の画面の操作（独り言、電池残量など） |

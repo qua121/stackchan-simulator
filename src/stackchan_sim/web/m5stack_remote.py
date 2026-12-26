@@ -10,13 +10,14 @@ Written for this project from the behaviour of ``m5stack/StackChan`` (0ba4c6b,
 A binary message is ``[type: 1 byte][payload length: 4 bytes, big endian][payload]``;
 like the device, the client takes everything after the header as the payload.
 
-Not simulated: audio, camera pictures, received pictures, calls, the direct LAN
-connection and continuous rotation of the yaw servo.
+The camera sends a test picture (:mod:`.m5stack_camera`). Not simulated: audio, calls,
+the direct LAN connection and continuous rotation of the yaw servo.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import enum
 import json
 import logging
@@ -27,7 +28,7 @@ import time
 from collections.abc import Callable, Coroutine
 from typing import Any
 
-from websockets.asyncio.client import connect
+from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
 from ..m5stack_avatar import Feature
@@ -38,6 +39,7 @@ from ..m5stack_motion import (
     spring_for_speed,
 )
 from . import contract
+from .m5stack_camera import draw_picture
 from .simloop import SimLoop
 from .traffic import CHANNEL_REMOTE, Body
 
@@ -53,6 +55,10 @@ _MAX_MESSAGE = 256 * 1024
 _RETRY_S = 5.0
 _RETRY_CHECK_S = 0.25
 _HEARTBEAT_TIMEOUT_S = 10.0
+_TICK_S = 0.02
+_CAMERA_PERIOD_S = 0.35
+_CAMERA_PERIOD_VIDEO_S = 0.7  # while showing received pictures
+_JPEG_START = b"\xff\xd8"
 _ANGLE_SYNC_S = 2.0  # commands closer together than this keep the head's momentum
 _BUBBLE_S = 6.0
 _SPEAKING_S = 2.0
@@ -143,6 +149,8 @@ class RemoteClient:
         self._last_attempt = -math.inf  # when it last connected or failed to
         self._last_motion = -math.inf
         self._sync_angle = True
+        self._camera_on = False  # stays on over a reconnection
+        self._video_mode = False
         self._dance: asyncio.Task | None = None
         self._tasks: set[asyncio.Task] = set()
 
@@ -190,23 +198,43 @@ class RemoteClient:
             self._sim.traffic.add(
                 CHANNEL_REMOTE, "サーバーに接続しました", response=hello
             )
+            camera = self._start(self._stream_camera(ws))
+            try:
+                await self._receive(ws)
+            finally:
+                camera.cancel()
+
+    async def _receive(self, ws: ClientConnection) -> None:
+        while True:
+            try:
+                data = await asyncio.wait_for(ws.recv(), _HEARTBEAT_TIMEOUT_S)
+            except TimeoutError:
+                _log.warning("サーバーから 10 秒間、何も届いていません")
+                continue
+            if isinstance(data, str) or not 0 < len(data) <= _MAX_MESSAGE:
+                continue
+            try:
+                reply = self.handle(data)
+            except Exception:  # a bad message must not end the connection
+                _log.exception("遠隔操作の命令を処理できませんでした")
+                self._log_message(data, None, ok=False)
+                continue
+            self._log_message(data, reply)
+            if reply is not None:
+                await ws.send(reply)
+
+    async def _stream_camera(self, ws: ClientConnection) -> None:
+        """Send pictures while the camera is on, until the connection ends."""
+        last = -math.inf
+        with contextlib.suppress(WebSocketException):  # _session() reports it
             while True:
-                try:
-                    data = await asyncio.wait_for(ws.recv(), _HEARTBEAT_TIMEOUT_S)
-                except TimeoutError:
-                    _log.warning("サーバーから 10 秒間、何も届いていません")
+                await asyncio.sleep(_TICK_S)
+                period = _CAMERA_PERIOD_VIDEO_S if self._video_mode else _CAMERA_PERIOD_S
+                if not self._camera_on or time.monotonic() - last < period:
                     continue
-                if isinstance(data, str) or not 0 < len(data) <= _MAX_MESSAGE:
-                    continue
-                try:
-                    reply = self.handle(data)
-                except Exception:  # a bad message must not end the connection
-                    _log.exception("遠隔操作の命令を処理できませんでした")
-                    self._log_message(data, None, ok=False)
-                    continue
-                self._log_message(data, reply)
-                if reply is not None:
-                    await ws.send(reply)
+                yaw, pitch = (angle / 10 for angle in read_head(*self._sim.head_pose()))
+                await ws.send(encode(DataType.JPEG, draw_picture(self._sim.t, yaw, pitch)))
+                last = time.monotonic()
 
     def _log_message(
         self, data: bytes, reply: bytes | str | None, ok: bool = True
@@ -242,13 +270,22 @@ class RemoteClient:
             name = self._sim.memory["device_name"]
             return encode(DataType.GET_DEVICE_NAME, name.encode())
         if kind == DataType.START_CAMERA:
+            self._camera_on = True
             return "camera stream started"
         if kind == DataType.STOP_CAMERA:
+            self._camera_on = False
             return "camera stream stopped"
+        if kind in (DataType.VIDEO_MODE_ON, DataType.VIDEO_MODE_OFF):
+            self._video_mode = kind == DataType.VIDEO_MODE_ON
+            self._start(self._sim.show_video(self._video_mode))
+            return None
         if len(message) < HEADER_SIZE:
             return None
         if kind == DataType.SET_DEVICE_NAME:
             self._sim.memory.store(device_name=payload.decode(errors="replace"))
+        elif kind == DataType.JPEG:
+            if payload.startswith(_JPEG_START):
+                self._start(self._sim.set_video_frame(payload))
         elif kind in _JSON_COMMANDS:
             try:
                 content = json.loads(payload)

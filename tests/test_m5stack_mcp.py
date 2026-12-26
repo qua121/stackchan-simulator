@@ -176,10 +176,11 @@ def test_arguments_without_default_are_required(device: Device) -> None:
 def test_user_tools_are_listed_only_on_request(device: Device) -> None:
     listed = device.rpc("tools/list", {"withUserTools": True})["result"]["tools"]
     user = [t["name"] for t in listed if t.get("annotations") == {"audience": ["user"]}]
-    assert len(listed) == 17
+    assert len(listed) == 18
     assert user == [
         "self.get_system_info",
         "self.reboot",
+        "self.upgrade_firmware",
         "self.screen.get_info",
         "self.screen.snapshot",
         "self.screen.preview_image",

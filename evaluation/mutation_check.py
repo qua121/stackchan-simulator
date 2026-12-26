@@ -19,6 +19,8 @@ SRC = "src/stackchan_sim"
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/m5stack_firmware.py", "return image[position : position + len(digest)] == digest", "return True",
+     "product", "利用者向けツール self.upgrade_firmware"),
     (f"{SRC}/web/m5stack_remote.py", "if not await self._lan.send(DataType.JPEG, jpeg):", "if True:",
      "product", "アプリの LAN の住所を受けて直接つなぐ"),
     (f"{SRC}/web/reminders.py", "return len(self.notices) > before", "return False",

@@ -134,6 +134,7 @@ claude mcp add --transport http stackchan http://127.0.0.1:8000/mcp   # Claude C
 | `self.camera.take_photo` | 写真を撮り、`question` への答えを画像の説明サービスから受け取る |
 | `self.get_system_info` ※ | チップ、ファームウェア、画面、通信の情報を読む |
 | `self.reboot` ※ | 1秒後に再起動する |
+| `self.upgrade_firmware` ※ | `url` のファームウェアに更新し、再起動する。進み具合と結果は画面に出る |
 | `self.screen.get_info` ※ | 画面の大きさを読む |
 | `self.screen.snapshot` ※ | 今の画面を JPEG にして `url` に送る（`quality`、1〜100、既定は80） |
 | `self.screen.preview_image` ※ | `url` の画像（PNG だけ）を6秒間、画面に出す |
@@ -146,7 +147,8 @@ claude mcp add --transport http stackchan http://127.0.0.1:8000/mcp   # Claude C
 
 - 実機のツールは会話サービス xiaozhi との接続を通して使われます。HTTP で直接つなぐ
   方法はシミュレータ独自のものです（MCP の Streamable HTTP）。
-- ファームウェアの更新のツールはありません。
+- ファームウェアの更新は、ファイルを取り込んで壊れていないかを調べ、再起動するところまでです。
+  書き込みはせず、再起動後もシミュレータは変わりません。
 - 写真の代わりに、テスト用の画像（320×240）を送ります。送り先は、
   実機と同じく `initialize` の `capabilities.vision`（`url` と `token`）で受け取ります。指定が
   なければ、写真を画面に出したあとエラーを返します。

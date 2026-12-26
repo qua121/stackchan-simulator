@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import hashlib
 import io
 import json
 import math
@@ -600,7 +601,12 @@ async def product():
         async def receive(kind: str, r: Request):
             posts.append((dict(r.headers), await r.body())); return Response('{"text":"赤"}', 500 if kind == "bad" else 200)
         @web.get("/{kind}")
-        async def picture(kind: str): return Response(png.getvalue() if kind == "png" else b"GIF89a")
+        async def picture(kind: str): return Response(png.getvalue() if kind == "png" else firmware if kind == "firmware" else firmware[:-1] + b"?" if kind == "broken" else b"GIF89a")
+        # ESP32-S3 の形をした、中身のないファームウェア (esptool の資料の形式)
+        body = b"\x32\x54\xcd\xab" + bytes(5000); firmware = bytes([0xE9, 1]) + bytes(10) + b"\x09" + bytes(10) + b"\x01" + bytes(4) + len(body).to_bytes(4, "little") + body
+        check = 0xEF
+        for x in body: check ^= x
+        firmware += bytes(15 - len(firmware) % 16) + bytes([check]); firmware += hashlib.sha256(firmware).digest()
         ws, wt = await start(web, PORT + 9); base = f"http://127.0.0.1:{PORT + 9}"
         async def page():
             async with connect(f"ws://127.0.0.1:{PORT + 2}/ws", max_size=None) as w:
@@ -649,8 +655,20 @@ async def product():
             await until(lambda: seen[-1].get("preview_shown") is False, 8); d = time.monotonic() - t0; bad = await call(tool, url=base + "/gif")
             return defined(tool, {"url": {"type": "string"}}, True) and txt(g) == "true" and base64.b64decode(image.split(",")[1]) == png.getvalue() and abs(d - 6) < .3 and bad["code"] == -32603, (g, f"{d:.2f}s", bad)
         await item(M, "利用者向けツール self.screen.preview_image", user + ", stackchan_display.cc:417", preview())
+        async def upgrade():
+            tool = "self.upgrade_firmware"; p = users[tool]["inputSchema"]
+            async def watch(kind, seconds):
+                g = txt(await call(tool, url=f"{base}/{kind}")); t0 = time.monotonic(); said = []
+                while time.monotonic() - t0 < seconds:
+                    if not said or said[-1][1] != sim.speech_text: said.append((round(time.monotonic() - t0, 1), sim.speech_text))
+                    await asyncio.sleep(.01)
+                return g, said
+            await call("self.robot.create_reminder", duration_seconds=600); g, bad = await watch("broken", 4.6); kept = len(sim.reminders.active); g2, good = await watch("firmware", 5.6)
+            start = ["System is upgrading...", "New version (Manual upgrade)"]; words = lambda s: [x for _, x in s if x and not x.endswith("KB/s")]
+            return (tool not in tools and "url" not in p.get("required", []) and g == g2 == "true" and words(bad)[-3:] == [*start, "Upgrade failed"] and words(good)[-3:] == [*start, "Upgrade successful, rebooting..."]
+                    and good[-1][1] == "" and 4.8 <= good[-1][0] <= 5.4 and kept == 1 and sim.reminders.active == []), (bad, good, kept)
+        await item(M, "利用者向けツール self.upgrade_firmware", user + ", application.cc:1208, ota.cc:280", upgrade())
         pt.cancel(); ws.should_exit = True; await wt
-        rec(M, "利用者向けツール self.upgrade_firmware", user, None, "該当する実装なし")
     s.should_exit = True; await t; srv.close()
 
     P = "本体の画面と動き (M5Stack 製品版)"

@@ -17,8 +17,7 @@ import io
 import itertools
 import math
 import time
-from collections.abc import Iterator, Sequence
-from typing import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 
 import numpy as np
 
@@ -132,9 +131,11 @@ class SimLoop:
         # Its conversation server; see web/m5stack_agent.py. None without one.
         self.conversation: str | None = None
         self.idle_paused = False  # stops the small idle changes of face and head
+        self.upgrading = False  # its firmware; after a failure too, until a reset
         self._idle_since = 0.0  # sim time; it falls asleep some time later
         self._asleep = False
         self.on_reset: list[Callable[[], None]] = []
+        self.on_hang_up: Callable[[], Awaitable[None]] | None = None
         self.role = self.memory["role"]
         # Conversation so far, and the messages of the latest request (reported
         # by /role_get). See web/conversation.py.
@@ -567,6 +568,7 @@ class SimLoop:
             and not self.battery_charging
             and self.conversation in (None, contract.CONVERSATION_IDLE)
             and not self.speaking
+            and not self.upgrading
         )
         if not can_sleep:
             self._idle_since = self._t
@@ -575,6 +577,11 @@ class SimLoop:
         elif not self._asleep and self._t - self._idle_since >= _SLEEP_AFTER_S:
             self._asleep = self.idle_paused = True
             self.show_sleepy()
+
+    async def hang_up(self) -> None:
+        """End the conversation with the server, if there is one."""
+        if self.on_hang_up is not None:
+            await self.on_hang_up()
 
     def wake_up(self) -> None:
         """End the sleep; it moves by itself again only after a conversation."""
@@ -796,7 +803,7 @@ class SimLoop:
         self.vision_service = ("", "")
         self.caller = self.call_accepted_at = None
         self.toast = ""
-        self.idle_paused = self._asleep = False
+        self.idle_paused = self._asleep = self.upgrading = False
         self._idle_since = 0.0
         for notify in self.on_reset:
             notify()

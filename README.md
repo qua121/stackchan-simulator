@@ -258,6 +258,57 @@ $env:STACKCHAN_LLM_API_KEY  = "..."
 $env:STACKCHAN_LLM_MODEL    = "gpt-4o-mini"
 ```
 
+### 自作アプリの自動テストで使う
+
+画面のない環境（CI など）では `--no-browser` を付けて起動します。`--speed 10` を付けると、
+首の動きと発話が最大10倍の速さで進みます。どの言語のテストからも、
+ダッシュボード側のポートにある次の JSON で結果を確かめられます。
+
+| URL | 内容 |
+|---|---|
+| `/healthz` | 起動の確認 |
+| `/api/status.json` | 今の首の角度（度）、表情、吹き出し、発話中か、最後の発話、LED、リマインダー |
+| `/api/traffic.json` | 通信ログ（アプリが送った内容と、返した応答） |
+
+```sh
+uv run python scripts/run_device_emulator.py --no-browser --port 8080 --speed 10
+curl "http://127.0.0.1:8080/face?expression=1"
+curl "http://127.0.0.1:8000/api/status.json"
+```
+
+Python のテストでは、起動も任せられます。手元に取得したこのリポジトリを、自作アプリの
+開発用の依存に加えてください（メッシュをリポジトリから読むため、`--editable` が必要です）。
+
+```sh
+uv add --dev --editable ../stackchan-simulator
+```
+
+pytest から `stackchan` フィクスチャが使えるようになります。テストごとに、空いている
+ポートで新しい仮想スタックチャンが起動します。
+
+```python
+import httpx
+import pytest
+
+
+@pytest.fixture
+def stackchan_options():  # 省略可。既定は report 構成、実際と同じ速さ、待機中の動きなし
+    return {"profile": "m5stack", "speed": 10}
+
+
+def test_greeting(stackchan):
+    httpx.get(f"{stackchan.api_url}/speech", params={"say": "こんにちは"})
+    assert stackchan.status().last_speech == "こんにちは"
+    stackchan.wait_until(lambda status: not status.speaking)
+    assert stackchan.traffic()[0]["title"] == "GET /speech?say=こんにちは"
+```
+
+pytest を使わない場合は、`with Emulator() as stackchan:`
+（`from stackchan_sim.emulator import Emulator`）で同じものが使えます。MCP ツールの URL は
+`stackchan.mcp_url` です。会話（`/chat` など）は、環境変数に LLM の設定があっても入力をそのまま返します。
+応答を決めたいときは、`chat_backend` に関数を渡してください。首の角度はシミュレータの
+向きで、製品版の yaw とは左右の符号が逆です（`pan_deg = -yaw`）。
+
 ## 顔表示・音声・AI コンポーネント
 
 - **顔は 3D ヘッドの本体モニターに表示**されます（組み立て後の実機のように一体表示。
@@ -296,6 +347,8 @@ $env:STACKCHAN_LLM_MODEL    = "gpt-4o-mini"
 | `src/stackchan_sim/m5stack_avatar.py` | M5Stack 製品版の顔の状態（表情、瞬き、口の動き） |
 | `src/stackchan_sim/m5stack_reactions.py` | M5Stack 製品版の反応（頭のタッチ、振る動作） |
 | `src/stackchan_sim/m5stack_motion.py` | M5Stack 製品版の首の動き（公式ファームウェアの動作を参考） |
+| `src/stackchan_sim/emulator.py` | 仮想スタックチャンを Python から起動・確認する部品 |
+| `src/stackchan_sim/pytest_plugin.py` | 自作アプリのテスト用の pytest フィクスチャ |
 | `src/stackchan_sim/sim.py` | ヘッドレス実行＋インタラクティブビューア補助 |
 | `src/stackchan_sim/web/server.py` | Web ダッシュボード用 FastAPI バックエンド＋WebSocket |
 | `src/stackchan_sim/web/simloop.py` | 非同期シミュレーションループ、録画・再生 |

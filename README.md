@@ -110,9 +110,9 @@ uv run pytest
 
 ### M5Stack 製品版の MCP ツール
 
-製品版の本体が持つ MCP ツールのうち、ロボット操作用の6つを
-`http://127.0.0.1:8000/mcp` で使えます。名前、説明文、引数、応答は公式ファームウェアと
-同じです。
+製品版の本体が持つ MCP ツールのうち、ロボット操作用の6つと、音量などの共通の8つを
+`http://127.0.0.1:8000/mcp` で使えます。名前、引数、応答の形は公式ファームウェアと
+同じです。ロボット操作用の6つは、説明文も同じです。
 
 ```sh
 uv run python scripts/run_web_dashboard.py --profile m5stack
@@ -127,12 +127,26 @@ claude mcp add --transport http stackchan http://127.0.0.1:8000/mcp   # Claude C
 | `self.robot.create_reminder` | リマインダーを作り、番号を返す |
 | `self.robot.get_reminders` | 動作中のリマインダーを一覧にする |
 | `self.robot.stop_reminder` | 番号を指定してリマインダーを止める |
+| `self.get_device_status` | 音量、画面、電池、通信の状態を読む |
+| `self.audio_speaker.set_volume` | 音量を変える（`volume`、0〜100。再起動しても残る） |
+| `self.screen.set_brightness` | 画面の明るさを変える（`brightness`、0〜100。再起動しても残る） |
+| `self.screen.set_theme` | 画面のテーマを選ぶ（`theme`、`light` か `dark`。実機と同じく顔は変わらない） |
+| `self.get_system_info` ※ | チップ、ファームウェア、画面、通信の情報を読む |
+| `self.reboot` ※ | 1秒後に再起動する |
+| `self.screen.get_info` ※ | 画面の大きさを読む |
+| `self.assets.set_download_url` ※ | 素材の入手先を保存する（保存だけで、読み込みはしない） |
+
+※ 利用者向けのツールです。実機と同じく、`tools/list` に `withUserTools: true` を付けたときだけ
+一覧に出ます。
 
 実機と違う点:
 
 - 実機のツールは会話サービス xiaozhi との接続を通して使われます。HTTP で直接つなぐ
   方法はシミュレータ独自のものです（MCP の Streamable HTTP）。
-- 音量やカメラなど、xiaozhi に共通のツールはありません。
+- カメラ、ファームウェアの更新、画像の表示と送信のツールはありません。
+- 共通の8つの説明文は、同じ意味でこのプロジェクトが書いたものです。
+- 通信の状態、MAC アドレス、ファームウェアの版などは仮の値です。
+- 音量は値を保存するだけで、ブラウザから出る声の大きさは変わりません。
 - 首を動かすと手動モードに切り替わり、待機中の動きは止まります。
 - リマインダーは画面に表示するだけで、通知音は鳴りません。
 
@@ -392,7 +406,7 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
   [`models/stackchan/NOTICE`](models/stackchan/NOTICE) を参照してください。
 - 足のメッシュ（`feet_SCS0009.stl`）は、本家 [stack-chan](https://github.com/stack-chan/stack-chan)
   （Copyright 2021 Shinya Ishikawa、Apache-2.0）のファイルと同じものです。
-- M5Stack 製品版の MCP ツールの説明文、顔や首の動きに使う値、遠隔操作の通信形式は、
+- M5Stack 製品版の MCP ツール（`self.robot`）の説明文、顔や首の動きに使う値、遠隔操作の通信形式は、
   [公式ファームウェア](https://github.com/m5stack/StackChan)（MIT）によります。
 - 製品版と CoreS3 の STL（`StackChan-*.stl`、`CoreS3-Frame.stl`）は、
   [M5_Hardware](https://github.com/m5stack/M5_Hardware)（Copyright (c) 2021 M5Stack、MIT）

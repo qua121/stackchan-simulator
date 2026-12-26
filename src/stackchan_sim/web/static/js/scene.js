@@ -182,6 +182,12 @@ export class RobotScene {
     this._addFace();
   }
 
+  // 画面の明るさ(0〜1)。最小でも顔が見えるように、少し明るさを残す。
+  setBrightness(value) {
+    this.brightness = value;
+    this.faceMaterial?.color.setScalar(0.15 + 0.85 * value);
+  }
+
   _addFace() {
     if (!this.headMesh || !this.faceTexture) return;
     const { screen } = this.shape;
@@ -205,6 +211,8 @@ export class RobotScene {
 
   _addFaceMesh(width, height, [x, y, z], gap) {
     const mat = new THREE.MeshBasicMaterial({ map: this.faceTexture });
+    this.faceMaterial = mat;
+    this.setBrightness(this.brightness ?? 1);
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
     // 画面の左右が鏡像にならないよう +z 前面に正対させる
     mesh.position.set(x, y, z + gap);

@@ -106,6 +106,7 @@ class SimLoop:
         self._frame_s = 1.0 / contract.TELEMETRY_HZ  # time since the last frame
         self._clear_leds()
         self.reminders = Reminders()
+        self._load_product_settings()
         self.role = self.memory["role"]
         # Conversation so far, and the messages of the latest request (reported
         # by /role_get). See web/conversation.py.
@@ -497,6 +498,21 @@ class SimLoop:
             for start, goal in zip(self._led_start, self._led_goal)
         ]
 
+    def _load_product_settings(self) -> None:
+        # The device starts with 10 instead of a stored 0.
+        self.output_volume = self.memory["output_volume"] or 10
+        self.brightness = self.memory["brightness"] or 10
+
+    def set_output_volume(self, volume: int) -> None:
+        """Set the product's speaker volume (0-100)."""
+        self.output_volume = volume
+        self.memory.store(output_volume=volume)
+
+    def set_brightness(self, brightness: int) -> None:
+        """Set the brightness (0-100) of the product's screen."""
+        self.brightness = brightness
+        self.memory.store(brightness=brightness)
+
     def create_reminder(self, seconds: int, message: str, repeat: bool) -> int:
         return self.reminders.create(self._t, seconds, message, repeat)
 
@@ -641,6 +657,7 @@ class SimLoop:
         self._reactions = self._new_reactions()
         self._clear_leds()
         self.reminders = Reminders()
+        self._load_product_settings()
 
     # -- recording / playback --------------------------------------------- #
     def rec_start(self) -> None:
@@ -708,6 +725,7 @@ class SimLoop:
             listening=self.listening,
             monologue=self.monologue_at is not None,
             head_fixed=self.head_fixed,
+            brightness=self.brightness if self.is_product else 100,
             battery_level=self.battery_level,
             battery_charging=self.battery_charging,
         )

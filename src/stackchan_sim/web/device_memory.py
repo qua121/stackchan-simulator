@@ -1,7 +1,7 @@
 """Settings that outlast a restart, as in the device's flash memory.
 
 AI_StackChan2 keeps the values of ``/setting`` and the role, and the official M5Stack
-product keeps its name. The devices also keep the API keys; the simulator does not,
+product its name, volume and brightness. The devices also keep the API keys; the simulator does not,
 because the file is plain text.
 """
 
@@ -21,6 +21,9 @@ _DEFAULTS: dict[str, int | bool | str] = {
     "led": True,
     "role": "",
     "device_name": "StackChan",
+    "output_volume": 70,  # 0-100; the product's own, unlike AI_StackChan2's "volume"
+    "brightness": 75,  # 0-100
+    "assets_url": "",
 }
 
 

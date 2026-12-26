@@ -19,6 +19,8 @@ SRC = "src/stackchan_sim"
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/simloop.py", "self.memory.store(output_volume=volume)", "pass",
+     "product", "利用者向けツール self.reboot"),
     (f"{SRC}/web/compat.py", "_MAX_SPEAKER = 60", "_MAX_SPEAKER = 50",
      "ai2", "/setting?speaker=99 で speaker が 60"),
     (f"{SRC}/web/conversation.py", "MAX_TURNS = 5", "MAX_TURNS = 4",

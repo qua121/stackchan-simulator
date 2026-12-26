@@ -90,7 +90,7 @@ Bundled under `web/static/vendor/` (no runtime CDN).
   THE SOFTWARE.
 
 ### M5Stack StackChan — MIT License
-The names, descriptions and arguments of the MCP tools in
+The names, descriptions and arguments of the `self.robot` MCP tools in
 `src/stackchan_sim/web/m5stack_mcp.py` are taken from the official firmware so that
 an LLM sees the same tools.
 
@@ -152,9 +152,10 @@ copied.
 - Reference: https://github.com/robo8080/AI_StackChan2
 
 ### xiaozhi-esp32
-The JSON-RPC behaviour of `src/stackchan_sim/web/m5stack_mcp.py` is an independent
-implementation written to match the MCP server that the M5Stack StackChan firmware
-embeds. No xiaozhi-esp32 source code is copied.
+The JSON-RPC behaviour and the general tools (all but `self.robot`) of
+`src/stackchan_sim/web/m5stack_mcp.py` are an independent implementation written to
+match the MCP server that the M5Stack StackChan firmware embeds. No xiaozhi-esp32
+source code or tool description is copied.
 
 - Reference: https://github.com/78/xiaozhi-esp32
 

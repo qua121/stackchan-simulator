@@ -187,18 +187,14 @@ def _create_reminder(
 
 
 def _get_reminders(sim: SimLoop) -> str:
-    return json.dumps(
-        [
-            {
-                "id": r.id,
-                "duration_ms": r.duration_ms,
-                "message": r.message,
-                "repeat": r.repeat,
-            }
-            for r in sim.reminders.active
-        ],
-        ensure_ascii=False,
+    # Like the device, this leaves quotes in a message as they are, so that the text
+    # is not valid JSON then.
+    listed = (
+        f'{{"id": {r.id}, "duration_ms": {r.duration_ms}, "message": "{r.message}", '
+        f'"repeat": {"true" if r.repeat else "false"}}}'
+        for r in sim.reminders.active
     )
+    return f"[{', '.join(listed)}]"
 
 
 def _stop_reminder(sim: SimLoop, id: int) -> bool:
@@ -402,6 +398,25 @@ def _use_vision_service(sim: SimLoop, params: dict | None) -> None:
         sim.vision_service = (vision["url"], token if isinstance(token, str) else "")
 
 
+def _list_tools(params: dict) -> list[dict]:
+    """The tools from the one that ``cursor`` names, or all of them.
+
+    The device splits lists over 8000 bytes, which this one does not reach.
+    """
+    names = list(_TOOLS)
+    cursor = params.get("cursor")
+    if isinstance(cursor, str) and cursor:
+        names = names[names.index(cursor) :] if cursor in _TOOLS else []
+    if params.get("withUserTools") is not True:
+        names = [name for name in names if name not in _USER_TOOLS]
+    if not names:
+        # The device's words for any empty list; the name of the tool is missing there too.
+        raise _RpcError(
+            TOOL_FAILED, "Failed to add tool  because of payload size limit"
+        )
+    return [_tool_entry(name) for name in names]
+
+
 async def _result(sim: SimLoop, method: str, params: dict | None) -> dict:
     if method == "initialize":
         _use_vision_service(sim, params)
@@ -411,13 +426,7 @@ async def _result(sim: SimLoop, method: str, params: dict | None) -> dict:
             "serverInfo": {"name": _BOARD, "version": _VERSION},
         }
     if method == "tools/list":
-        return {
-            "tools": [
-                _tool_entry(name)
-                for name in _TOOLS
-                if name not in _USER_TOOLS or (params or {}).get("withUserTools") is True
-            ]
-        }
+        return {"tools": _list_tools(params or {})}
     if method == "tools/call":
         return await _call(sim, params)
     raise _RpcError(METHOD_NOT_FOUND, f"Method not implemented: {method}")

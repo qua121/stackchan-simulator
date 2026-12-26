@@ -56,7 +56,7 @@ def test_upgrade_shows_the_result_and_restarts(monkeypatch: pytest.MonkeyPatch) 
             port = server.sockets[0].getsockname()[1]
             assert upgrade_firmware(sim, f"http://127.0.0.1:{port}/")
             async with asyncio.timeout(5):
-                while sim in m5stack_firmware._running:
+                while sim in m5stack_firmware._running or sim.on_reset:
                     await asyncio.sleep(0.01)
 
     async def main() -> None:

@@ -123,7 +123,7 @@ def test_bad_content_is_ignored(client, sim, payload: bytes) -> None:
 
 def test_text_message(client, sim, monkeypatch) -> None:
     monkeypatch.setattr(m5stack_remote, "_BUBBLE_S", 0.06)
-    monkeypatch.setattr(m5stack_remote, "_HAPPY_S", 0.03)
+    monkeypatch.setattr(m5stack_remote, "_HAPPY_S", 0.01)
 
     async def scenario() -> None:
         sim.agent_screen = False
@@ -164,6 +164,43 @@ def test_dance_plays_keyframes_and_is_replaced(client, sim) -> None:
         _send(client, DataType.DANCE, [{"yawServo": {"angle": 100, "speed": 500}}])
         await asyncio.sleep(0.04)
         assert _device_angles(sim) == (100, 30)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "before, during, bubble",
+    [
+        ([{}], [{}], "Ann says: bye"),  # the bubble has the number of the ended dance
+        ([{}], [], ""),  # an empty dance is ignored
+        ([], [{}], ""),
+    ],
+)
+def test_dance_can_leave_a_bubble_on_screen(
+    client, sim, monkeypatch, before, during, bubble
+) -> None:
+    monkeypatch.setattr(m5stack_remote, "_BUBBLE_S", 0.05)
+
+    async def scenario() -> None:
+        _send(client, DataType.DANCE, before)
+        await asyncio.sleep(0.01)
+        _send(client, DataType.TEXT_MESSAGE, {"name": "Ann", "content": "bye"})
+        await asyncio.sleep(0.01)
+        _send(client, DataType.DANCE, during)
+        await asyncio.sleep(0.08)
+        assert sim.speech_text == bubble
+
+    asyncio.run(scenario())
+
+
+def test_effects_reuse_the_number_freed_last() -> None:
+    async def scenario() -> None:
+        effects = m5stack_remote.Effects(asyncio.ensure_future)
+        assert [effects.add(asyncio.sleep(s)) for s in (9, 0, 0.01, 9)] == [0, 1, 2, 3]
+        await asyncio.sleep(0.03)
+        effects.remove(0)
+        effects.remove(1)  # has ended: nothing happens
+        assert [effects.add(asyncio.sleep(9)) for _ in range(4)] == [0, 2, 1, 4]
 
     asyncio.run(scenario())
 

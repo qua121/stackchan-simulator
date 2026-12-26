@@ -114,6 +114,10 @@ class SimLoop:
         self.caller: str | None = None
         self.call_accepted_at: float | None = None  # sim time, None while ringing
         self.toast = ""
+        # Its conversation server; see web/m5stack_agent.py. None without one.
+        self.conversation: str | None = None
+        self.idle_paused = False  # stops the small idle changes of face and head
+        self.on_reset: list[Callable[[], None]] = []
         self.role = self.memory["role"]
         # Conversation so far, and the messages of the latest request (reported
         # by /role_get). See web/conversation.py.
@@ -300,7 +304,9 @@ class SimLoop:
         if not self.is_product:
             return None
         self._avatar_t += self._frame_s
-        return self.avatar.frame(self._avatar_t, speaking, self.agent_screen)
+        return self.avatar.frame(
+            self._avatar_t, speaking, self.agent_screen, self.idle_paused
+        )
 
     def _gaze_error(self, pivot: np.ndarray) -> float | None:
         desired = self.gaze_target - pivot
@@ -472,7 +478,7 @@ class SimLoop:
 
     def _move_idle_head(self) -> None:
         """Let the idle product's head look around, except while it speaks."""
-        if self.speaking:
+        if self.speaking or self.idle_paused:
             self._idle_head.restart(self._t)
             return
         move = self._idle_head.next_move(
@@ -492,6 +498,12 @@ class SimLoop:
             return  # a fade to it goes on
         self._led_start, self._led_goal = self.leds, goal
         self._led_since = self._t
+
+    def set_led(self, index: int, color: tuple[int, int, int]) -> None:
+        """Change one LED at once."""
+        colors = list(self.leds)
+        colors[index] = color
+        self.leds = self._led_start = self._led_goal = colors
 
     def _clear_leds(self) -> None:
         self.leds = [(0, 0, 0)] * contract.LED_COUNT
@@ -519,6 +531,21 @@ class SimLoop:
         """Set the brightness (0-100) of the product's screen."""
         self.brightness = brightness
         self.memory.store(brightness=brightness)
+
+    def lower_head(self, speed: int) -> None:
+        """Tilt the product's head to 0 deg, also in idle mode."""
+        spring = spring_for_speed(speed)
+        if self.mode == contract.MODE_IDLE and self._motion is not None:
+            _yaw, pitch = to_device(*self.head_pose())
+            self._motion.pitch.move(0, pitch, spring)
+        else:
+            self.move_head(None, 0, spring)
+
+    async def play_audio(self, opus: bytes, sample_rate: int) -> None:
+        """Let the pages play a packet of speech."""
+        await self._broadcast(
+            contract.audio_message(opus, sample_rate, self.output_volume)
+        )
 
     async def show_video(self, shown: bool) -> None:
         """Show or hide the pictures from the remote control app."""
@@ -681,6 +708,9 @@ class SimLoop:
         self.video_frame = b""
         self.caller = self.call_accepted_at = None
         self.toast = ""
+        self.idle_paused = False
+        for notify in self.on_reset:
+            notify()
 
     # -- recording / playback --------------------------------------------- #
     def rec_start(self) -> None:
@@ -762,6 +792,7 @@ class SimLoop:
             video_shown=self.video_shown and self.is_product,
             call=self._call() if self.is_product else None,
             toast=self.toast if self.is_product else "",
+            conversation=self.conversation if self.is_product else None,
             battery_level=self.battery_level,
             battery_charging=self.battery_charging,
         )

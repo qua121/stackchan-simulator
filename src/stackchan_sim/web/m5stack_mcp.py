@@ -44,7 +44,8 @@ _UNCHANGED = -9999  # default yaw/pitch of set_head_angles: leave that axis alon
 
 _SCREEN_SIZE = {"width": 320, "height": 240}
 _SSID = "simulator"
-_MAC = "00:00:00:00:00:00"
+MAC = "00:00:00:00:00:00"
+UUID = "00000000-0000-0000-0000-000000000000"
 _REBOOT_DELAY_S = 1.0
 _reboots: set[asyncio.Task] = set()
 
@@ -99,8 +100,8 @@ def _get_system_info(_sim: SimLoop) -> str:
             "language": "en-US",
             "flash_size": 16 * 1024 * 1024,
             "minimum_free_heap_size": "0",
-            "mac_address": _MAC,
-            "uuid": "00000000-0000-0000-0000-000000000000",
+            "mac_address": MAC,
+            "uuid": UUID,
             "chip_model_name": "esp32s3",
             "chip_info": {"model": 9, "cores": 2, "revision": 0, "features": 0},
             "application": {
@@ -121,13 +122,14 @@ def _get_system_info(_sim: SimLoop) -> str:
                 "rssi": -50,
                 "channel": 1,
                 "ip": "127.0.0.1",
-                "mac": _MAC,
+                "mac": MAC,
             },
         }
     )
 
 
-def _reboot(sim: SimLoop) -> bool:
+def reboot(sim: SimLoop) -> bool:
+    """Restart the device a moment later."""
     async def later() -> None:
         await asyncio.sleep(_REBOOT_DELAY_S)
         sim.reset()
@@ -265,7 +267,7 @@ _TOOLS: dict[str, tuple[Callable[..., bool | int | str], str, dict[str, dict]]] 
         {"id": _integer(-1)},
     ),
     "self.get_system_info": (_get_system_info, "Details of the chip, firmware, screen and network", {}),
-    "self.reboot": (_reboot, "Restart the device", {}),
+    "self.reboot": (reboot, "Restart the device", {}),
     "self.screen.get_info": (
         _get_screen_info,
         "Width and height of the screen, and whether it is monochrome",
@@ -367,6 +369,33 @@ def _result(sim: SimLoop, method: str, params: dict | None) -> dict:
     raise _RpcError(METHOD_NOT_FOUND, f"Method not implemented: {method}")
 
 
+def _reply(sim: SimLoop, message_id: int | str, method: str, params: dict | None) -> dict:
+    reply: dict[str, Any] = {"jsonrpc": "2.0", "id": message_id}
+    try:
+        reply["result"] = _result(sim, method, params)
+    except _RpcError as exc:
+        reply["error"] = {"code": exc.code, "message": str(exc)}
+    return reply
+
+
+def answer(sim: SimLoop, message: Any) -> dict | None:
+    """The reply to a message that came over the device's own connection, if any.
+
+    Like the device, this drops what it does not understand.
+    """
+    if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+        return None
+    method, params, message_id = (message.get(k) for k in ("method", "params", "id"))
+    if (
+        not isinstance(method, str)
+        or method.startswith("notifications")
+        or not (params is None or isinstance(params, dict))
+        or type(message_id) is not int
+    ):
+        return None
+    return _reply(sim, message_id, method, params)
+
+
 def is_local_origin(origin: str) -> bool:
     try:
         return urlsplit(origin).hostname in ("localhost", "127.0.0.1", "::1")
@@ -409,11 +438,7 @@ def create_router(sim: SimLoop) -> APIRouter:
         ):
             return PlainTextResponse("invalid id or params", status_code=400)
 
-        reply: dict[str, Any] = {"jsonrpc": "2.0", "id": message_id}
-        try:
-            reply["result"] = _result(sim, method, params)
-        except _RpcError as exc:
-            reply["error"] = {"code": exc.code, "message": str(exc)}
+        reply = _reply(sim, message_id, method, params)
         await sim.broadcast_state()
         return JSONResponse(reply)
 

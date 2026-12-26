@@ -38,6 +38,7 @@ from websockets.asyncio.server import serve
 from stackchan_sim.m5stack_motion import spring_for_speed
 from stackchan_sim.web.compat import create_compat_app
 from stackchan_sim.web.device_memory import DeviceMemory
+from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.m5stack_remote import RemoteClient
 from stackchan_sim.web.server import ConnectionManager, create_app
 from stackchan_sim.web.simloop import SimLoop
@@ -269,6 +270,71 @@ async def screen(U):
 
 # ---- 2. M5Stack 製品版 --------------------------------------------------------
 def frame(kind, payload=b""): return bytes([kind]) + len(payload).to_bytes(4, "big") + payload
+
+async def talk(P):
+    """会話サーバーの役をして、本体が送るものと、画面に出るものを見る。"""
+    inbox, conns, shown = [], [], []
+    async def server(ws):
+        conns.append(ws)
+        try:
+            async for x in ws: inbox.append(x if isinstance(x, bytes) else json.loads(x))
+        except Exception: pass
+        inbox.append("closed")
+    m = ConnectionManager()
+    async def broadcast(x): shown.append(x); await m.broadcast(x)
+    sim = SimLoop(broadcast, profile="m5stack"); url = f"ws://127.0.0.1:{PORT + 7}/xiaozhi/v1/"
+    srv = await serve(server, "127.0.0.1", PORT + 7)
+    s, t = await start(create_app(sim, m, agent=AgentClient(sim, url, "abc")), PORT + 8)
+    page = await connect(f"ws://127.0.0.1:{PORT + 8}/ws", max_queue=None)
+    async def drain():
+        async for _ in page: pass
+    reading = asyncio.create_task(drain())
+    async def press(wait=.3): await page.send(json.dumps({"type": "press", "area": "face"})); await asyncio.sleep(wait)
+    async def say(wait=.2, **x): await conns[-1].send(json.dumps(x)); await asyncio.sleep(wait)
+    texts = lambda: [x for x in inbox if isinstance(x, dict)]
+    leds = lambda: ([tuple(x) for x in sim.leds[:1]], {tuple(x) for x in sim.leds[1:]})
+    lit = {}
+    async def open_():
+        lit["idle"] = leds(); await press(); h = {k.lower(): v for k, v in conns[0].request.headers.raw_items()}; hello = inbox[0]
+        ok = (h.get("authorization"), h.get("protocol-version"), conns[0].request.path) == ("Bearer abc", "1", "/xiaozhi/v1/") and {"device-id", "client-id"} <= set(h)
+        ok = ok and {k: hello.get(k) for k in ("type", "version", "transport", "audio_params")} == {"type": "hello", "version": 1, "transport": "websocket",
+            "audio_params": {"format": "opus", "sample_rate": 16000, "channels": 1, "frame_duration": 60}} and hello["features"]["mcp"] is True
+        return ok and len(inbox) == 1, (h, inbox)  # サーバーの hello までは何も送らない
+    await item(P, "会話サーバー (xiaozhi) への接続", "xiaozhi websocket_protocol.cc:78-255", open_())
+    async def listen():
+        inbox.clear(); await say(1.2, type="hello", transport="websocket", session_id="s1", audio_params={"sample_rate": 24000, "frame_duration": 60}); a = list(inbox); lit["listening"] = leds()
+        for _ in range(3): await page.send(json.dumps({"type": "mic_audio", "opus": base64.b64encode(b"voice").decode()}))
+        await asyncio.sleep(.2); await say(type="stt", text="こんにちは"); n = sum(isinstance(x, bytes) for x in a)
+        return a[0] == {"session_id": "s1", "type": "listen", "state": "start", "mode": "auto"} and 17 <= n <= 21 and inbox.count(b"voice") == 3 and sim.speech_text == "", (a[0], n, sim.speech_text)
+    await item(P, "会話: 聞き取り中に音声を送り、文字起こしは出さない", "application.cc:1021-1062, stackchan_display.cc:381-401", listen())
+    played = lambda: [base64.b64decode(x["opus"]) for x in shown if x["type"] == "audio"]
+    async def voice():
+        await conns[-1].send(b"early"); await say(type="tts", state="start"); lit["speaking"] = leds()
+        for i in range(10): await conns[-1].send(b"p%d" % i)
+        ws = []
+        for _ in range(30): ws.append(sim.avatar.mouth.weight); await asyncio.sleep(.04)
+        return played() == [b"p%d" % i for i in range(10)] and max(ws) >= 40 and min(ws[8:]) <= 20 and shown[-1].get("type") and all(x["sample_rate"] == 24000 for x in shown if x["type"] == "audio"), (played(), sorted(set(ws)))
+    await item(P, "会話: 届いた音声を鳴らし、口を動かす", "application.cc:557-561, speaking.h", voice())
+    async def emotion():
+        g = []
+        for e in ("happy", "laughing", "angry", "sad", "crying", "doubtful", "neutral", "happy", "surprised"): await say(.05, type="llm", emotion=e); g.append(sim.expression)
+        return g == [1, 1, 5, 4, 4, 3, 0, 1, 0], g
+    await item(P, "会話: サーバーの emotion による表情", "stackchan_display.cc:321-379", emotion())
+    async def bubble():
+        await say(type="tts", state="sentence_start", text="やあ"); a = sim.speech_text; await say(type="tts", state="sentence_start", text="元気?"); b = sim.speech_text
+        await say(type="tts", state="stop"); return (a, b, sim.speech_text) == ("やあ", "元気?", "元気?"), (a, b, sim.speech_text)  # 次の文か会話の終わりまで残る
+    await item(P, "会話: 答えの文の吹き出し", "stackchan_display.cc:381-401", bubble())
+    async def toggles():
+        await say(type="tts", state="start"); inbox.clear(); await press(); a = texts()  # 話の途中: 中止を頼むだけ
+        still = sim.state_message()["conversation"]; await say(type="tts", state="stop"); inbox.clear(); await press(); early = "closed" in inbox  # 2秒以内は無視
+        await asyncio.sleep(2); await press(.5); b = "closed" in inbox, sim.speech_text, sim.state_message()["conversation"]; lit["end"] = leds()
+        return a == [{"session_id": "s1", "type": "abort"}] and still == "speaking" and not early and b == (True, "", "idle"), (a, still, early, b)
+    await item(P, "画面を押して会話を始める、終える", "stackchan_display.cc:256-267, application.cc:775-819", toggles())
+    async def led():
+        off = ([(0, 0, 0)], {(0, 0, 0)}); return lit == {"idle": off, "listening": ([(0, 50, 0)], {(0, 0, 0)}), "speaking": ([(0, 0, 50)], {(0, 0, 0)}), "end": off}, lit
+    await item(P, "聞き取り中と発話中の LED", "stackchan_display.cc:506-530", led())
+    reading.cancel(); await page.close(); s.should_exit = True; await t; srv.close()
+
 
 async def product():
     inbox, conns = [], []
@@ -522,6 +588,7 @@ async def product():
     s.should_exit = True; await t; srv.close()
 
     P = "本体の画面と動き (M5Stack 製品版)"
+    await talk(P)
     sim = SimLoop(ConnectionManager().broadcast, profile="m5stack")
     def run(seconds): return [sim._tick(8) for _ in range(math.ceil(seconds / .016))]
     async def blink():
@@ -562,10 +629,7 @@ async def product():
         return ok, [round(v, 1) for v in (min(yaw), max(yaw), min(pitch), max(pitch), at[0], min(gaps), st.median(gaps))]
     await item(P, "待機中の首の動き", "idle_motion.h", idlehead())
     for n, src in [("止まったあとに首の力を抜く", "servo.cpp:60-68"), ("首が押さえられたときの保護", "hal_servo.cpp"),
-                   ("会話サーバー (xiaozhi) への接続", "xiaozhi application.cc"), ("会話: 聞き取りと文字起こしの表示", "stackchan_display.cc"),
-                   ("会話: 届いた音声を鳴らし、口を動かす", "stackchan_display.cc"), ("会話: サーバーの emotion による表情", "stackchan_display.cc:321-379"),
-                   ("会話: 答えの文の吹き出し", "stackchan_display.cc:381-401"), ("画面を押して会話を始める、終える", "stackchan_display.cc:256-267"),
-                   ("聞き取り中と発話中の LED", "stackchan_display.cc:506-530"), ("300秒触らないと眠る", "stackchan.cc PowerSaveTimer")]:
+                   ("300秒触らないと眠る", "stackchan.cc PowerSaveTimer")]:
         rec(P, n, src, None, "コードを読んで判断。該当する実装なし")
     rec(P, "MCP は会話画面、遠隔操作は AVATAR 画面だけで動く", "app_ai_agent.cpp, app_avatar.cpp", False, "同時に両方使える")
 

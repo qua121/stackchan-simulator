@@ -104,19 +104,22 @@ class Avatar:
         return {"heart": heart, "blush": affection or self.dizzy, "dizzy": dizzy}
 
     def frame(
-        self, t: float, speaking: bool, idle: bool = True
+        self, t: float, speaking: bool, idle: bool = True, attentive: bool = False
     ) -> dict[str, dict[str, int | bool | None]]:
         """The features and decorations to draw at time ``t`` (s).
 
-        ``idle`` adds blinking, breathing and, in silence, small random changes.
+        ``idle`` adds blinking, breathing and, in silence, small random changes, the
+        latter only if not ``attentive``.
         """
-        features = self._features(t, speaking, idle)
+        features = self._features(t, speaking, idle, attentive)
         return {**features, "decorations": self._decorations(t)}
 
-    def _features(self, t: float, speaking: bool, idle: bool) -> dict[str, dict]:
+    def _features(
+        self, t: float, speaking: bool, idle: bool, attentive: bool
+    ) -> dict[str, dict]:
         speaking = speaking or self.talkers > 0
         self._move_mouth(t, speaking)
-        self._change_idle_face(t, idle and not speaking)
+        self._change_idle_face(t, idle and not speaking and not attentive)
         if not idle:
             return {
                 name: dict(vars(getattr(self, name)))

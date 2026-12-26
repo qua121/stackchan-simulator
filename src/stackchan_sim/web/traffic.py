@@ -27,6 +27,7 @@ _API_KEY = re.compile(
 CHANNEL_HTTP = "http"
 CHANNEL_MCP = "mcp"
 CHANNEL_REMOTE = "remote"
+CHANNEL_AGENT = "agent"
 
 
 class TrafficLog:

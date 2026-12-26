@@ -33,7 +33,10 @@ Client -> server messages (JSON objects), discriminated by ``type``:
                                   # AI_StackChan2: areas of the touch screen
     {"type": "press", "area": "accept" | "decline" | "end_call" | "face"}
                                   # official product under remote control: the buttons
-                                  # of a call, or the face (stops a dance)
+                                  # of a call, or the face (stops a dance); with a
+                                  # conversation server: the face (talk or stop)
+    {"type": "mic_audio", "opus": <base64>}                     # one packet, 16 kHz mono,
+                                  # 60 ms; while "conversation" is "listening"
     {"type": "user_utterance", "text": <str>}                   # mic->STT result; ""
                                   # after "listen" if nothing was understood
     {"type": "set_battery", "level": 0-100, "charging": <bool>} # what "battery" says
@@ -54,19 +57,23 @@ Server -> client messages:
                       "call": null | {"caller": <str>, "accepted": <bool>,
                                       "elapsed_s": <s since accepted, or 0>},
                                       # hides the face until accepted
+                      "conversation": null (no server) | "idle" | "connecting"
+                                      | "listening" | "speaking",
                       "toast": <str> (error on the screen, "" = none),
                       "battery_level": <int>, "battery_charging": <bool>}
                                                                 # on change / on connect
     {"type": "video_frame", "jpeg": <base64>}  # "" = none; official product: the
                       # latest picture from the remote control app, over the face while
                       # "video_shown" (also on connect, if there is one)
+    {"type": "audio", "opus": <base64>, "sample_rate": <Hz>, "volume": 0-100}
+                      # official product: a packet of speech to play now, in order
     {"type": "error", "message": <str>}
     {"type": "traffic", "all": <bool>, "entries": [...]}        # messages of external
                       # apps, oldest first; "all": the whole log (on connect and when
                       # cleared), else new entries. Also at GET /api/traffic.json as
                       # {"entries": [...]}. One entry (see web/traffic.py):
         {"id": <int, increasing>, "time": <s since 1970>,
-         "channel": "http" (AI_StackChan2 API) | "mcp" | "remote",
+         "channel": "http" (AI_StackChan2 API) | "mcp" | "remote" | "agent",
          "title": <str>, "result": <str>, "ok": <bool>,
          "request": <str>, "response": <str>}
 
@@ -103,6 +110,7 @@ MSG_DISMISS_REMINDER = "dismiss_reminder"
 MSG_TOUCH = "touch"
 MSG_SHAKE = "shake"
 MSG_CLEAR_TRAFFIC = "clear_traffic"
+MSG_MIC_AUDIO = "mic_audio"
 
 # --- server -> client message types ---------------------------------------- #
 MSG_TELEMETRY = "telemetry"
@@ -110,6 +118,7 @@ MSG_STATE = "state"
 MSG_ERROR = "error"
 MSG_TRAFFIC = "traffic"
 MSG_VIDEO_FRAME = "video_frame"
+MSG_AUDIO = "audio"
 
 # --- modes & recording states ---------------------------------------------- #
 MODE_MANUAL = "manual"
@@ -135,6 +144,12 @@ AREA_DECLINE = "decline"
 AREA_END_CALL = "end_call"
 AREA_FACE = "face"  # stops a dance
 REMOTE_AREAS = (AREA_ACCEPT, AREA_DECLINE, AREA_END_CALL, AREA_FACE)
+
+# --- conversation of the official product ------------------------------------ #
+CONVERSATION_IDLE = "idle"
+CONVERSATION_CONNECTING = "connecting"
+CONVERSATION_LISTENING = "listening"
+CONVERSATION_SPEAKING = "speaking"
 
 # --- avatar expressions ---------------------------------------------------- #
 # Index -> expression name mapping matching the AI_StackChan2 ``GET /face``
@@ -258,7 +273,7 @@ def state_frame(
     *, mode: str, servo: str, profile: str, kp: float, kv: float,
     rec_state: str, rec_len: int, listening: bool, monologue: bool,
     head_fixed: bool, brightness: int, video_shown: bool,
-    call: dict | None, toast: str,
+    call: dict | None, toast: str, conversation: str | None,
     battery_level: int, battery_charging: bool,
 ) -> dict:
     """Build a server->client state message (sent on connect and on change)."""
@@ -278,6 +293,7 @@ def state_frame(
         "video_shown": video_shown,
         "call": call,
         "toast": toast,
+        "conversation": conversation,
         "battery_level": battery_level,
         "battery_charging": battery_charging,
     }
@@ -291,6 +307,16 @@ def traffic_message(entries: list[dict], *, everything: bool) -> dict:
 def video_frame(jpeg: bytes) -> dict:
     """Build a server->client message with a received picture."""
     return {"type": MSG_VIDEO_FRAME, "jpeg": base64.b64encode(jpeg).decode()}
+
+
+def audio_message(opus: bytes, sample_rate: int, volume: int) -> dict:
+    """Build a server->client message with a packet of speech."""
+    return {
+        "type": MSG_AUDIO,
+        "opus": base64.b64encode(opus).decode(),
+        "sample_rate": sample_rate,
+        "volume": volume,
+    }
 
 
 def model_metadata() -> dict:

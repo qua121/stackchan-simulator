@@ -1,0 +1,154 @@
+"""Tests for the product's conversation with a server (web/m5stack_agent.py)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Awaitable, Callable
+
+import pytest
+from websockets.asyncio.server import serve
+
+from stackchan_sim.web import contract, m5stack_agent
+from stackchan_sim.web.m5stack_agent import AgentClient
+from stackchan_sim.web.simloop import SimLoop
+
+
+class Server:
+    """A conversation server that has answered the hello of the device."""
+
+    def __init__(self, sim: SimLoop, agent: AgentClient, ws, sent, sounds):
+        self.sim, self.agent, self.ws = sim, agent, ws
+        self.sent: list[dict] = sent  # by the device, without its sound
+        self.sounds: list[bytes] = sounds
+
+    async def say(self, **message) -> None:
+        await self.ws.send(json.dumps(message))
+        await asyncio.sleep(0.05)
+
+
+def _talk(scenario: Callable[[Server], Awaitable[None]]) -> None:
+    async def noop(_message: dict) -> None:
+        return None
+
+    async def main() -> None:
+        sim = SimLoop(noop, profile="m5stack")
+        connected: asyncio.Queue = asyncio.Queue()
+        sent: list[dict] = []
+        sounds: list[bytes] = []
+
+        async def server(ws) -> None:
+            connected.put_nowait(ws)
+            async for message in ws:
+                if isinstance(message, str):
+                    sent.append(json.loads(message))
+                else:
+                    sounds.append(message)
+
+        async with serve(server, "127.0.0.1", 0) as listening:
+            port = listening.sockets[0].getsockname()[1]
+            agent = AgentClient(sim, f"ws://127.0.0.1:{port}")
+            running = asyncio.create_task(agent.run())
+            await agent.press()
+            ws = await asyncio.wait_for(connected.get(), 5)
+            server_side = Server(sim, agent, ws, sent, sounds)
+            await server_side.say(type="hello", transport="websocket", session_id="s")
+            assert sim.conversation == contract.CONVERSATION_LISTENING
+            await scenario(server_side)
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+
+    asyncio.run(main())
+
+
+def test_server_can_call_the_mcp_tools() -> None:
+    async def scenario(server: Server) -> None:
+        call = {"name": "self.audio_speaker.set_volume", "arguments": {"volume": 30}}
+        request = {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": call}
+        await server.say(type="mcp", payload=request)
+        reply = server.sent[-1]
+        assert (reply["session_id"], reply["type"]) == ("s", "mcp")
+        assert reply["payload"]["id"] == 5
+        assert reply["payload"]["result"]["content"][0]["text"] == "true"
+        assert server.sim.output_volume == 30
+
+    _talk(scenario)
+
+
+def test_listening_starts_again_only_after_the_speech_was_played() -> None:
+    async def scenario(server: Server) -> None:
+        await server.say(type="tts", state="start")
+        for _ in range(5):  # 300 ms
+            await server.ws.send(b"sound")
+        await server.say(type="tts", state="stop")
+        starts = [m for m in server.sent if m["type"] == "listen"]
+        assert len(starts) == 1
+        await server.agent.hear(b"echo")  # of the speech that is still playing
+        await asyncio.sleep(0.4)
+        starts = [m for m in server.sent if m["type"] == "listen"]
+        assert len(starts) == 2
+        await server.agent.hear(b"voice")
+        await asyncio.sleep(0.05)
+        assert [m for m in server.sounds if m in (b"echo", b"voice")] == [b"voice"]
+
+    _talk(scenario)
+
+
+def test_unknown_and_broken_messages_do_not_end_the_conversation() -> None:
+    async def scenario(server: Server) -> None:
+        for text in ("{bad", "[]", '{"type": "llm"}', '{"type": "mcp", "payload": 1}'):
+            await server.ws.send(text)
+        await server.say(type="llm", emotion="sad")
+        assert contract.EXPRESSION_BY_INDEX[server.sim.expression] == "sad"
+
+    _talk(scenario)
+
+
+def test_hanging_up_and_resetting_make_it_idle() -> None:
+    async def hang_up(server: Server) -> None:
+        await server.say(type="tts", state="start")
+        await server.say(type="tts", state="sentence_start", text="hi")
+        await server.ws.close()
+        await asyncio.sleep(0.05)
+        assert server.sim.conversation == contract.CONVERSATION_IDLE
+        assert server.sim.speech_text == ""
+        assert server.sim.avatar.talkers == 0
+
+    async def reset(server: Server) -> None:
+        await server.say(type="tts", state="start")
+        server.sim.reset()
+        await asyncio.wait_for(server.ws.wait_closed(), 5)
+        assert server.sim.conversation == contract.CONVERSATION_IDLE
+        assert server.sim.avatar.talkers == 0
+        assert server.sim.idle_paused is False
+
+    _talk(hang_up)
+    _talk(reset)
+
+
+def test_errors_are_shown(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(m5stack_agent, "_HELLO_TIMEOUT_S", 0.05)
+
+    async def noop(_message: dict) -> None:
+        return None
+
+    async def error(url: str) -> str:
+        sim = SimLoop(noop, profile="m5stack")
+        await AgentClient(sim, url).press()
+        async with asyncio.timeout(5):
+            while sim.conversation != contract.CONVERSATION_IDLE or not sim.speech_text:
+                await asyncio.sleep(0.01)
+        return sim.speech_text
+
+    async def silent(ws) -> None:
+        await ws.wait_closed()
+
+    async def main() -> None:
+        for url in ("ws://127.0.0.1:1", "ws://127.0.0.1:99999", "nonsense"):
+            assert await error(url) == f"{m5stack_agent.NOT_CONNECTED_TEXT}\n{url}"
+        async with serve(silent, "127.0.0.1", 0) as listening:
+            port = listening.sockets[0].getsockname()[1]
+            shown = await error(f"ws://127.0.0.1:{port}")
+        assert shown == m5stack_agent.TIMEOUT_TEXT
+
+    asyncio.run(main())

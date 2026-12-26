@@ -153,6 +153,30 @@ claude mcp add --transport http stackchan http://127.0.0.1:8000/mcp   # Claude C
 `set_head_angles` の説明文には左がマイナスとありますが、公式の Arduino 用ライブラリの
 例では左がプラスです。シミュレータは左をプラスとして動かします。実機では未確認です。
 
+### M5Stack 製品版の会話（xiaozhi）
+
+製品版の会話は、[xiaozhi](https://github.com/78/xiaozhi-esp32) の会話サーバーにつないで行います。
+シミュレータも同じ手順で、本体としてサーバーにつなげます。自分で動かすサーバーを、実機なしで
+試すためのものです。
+
+```sh
+uv run python scripts/run_web_dashboard.py --chat-url ws://サーバー/xiaozhi/v1/
+```
+
+ダッシュボードの「会話サーバーとの会話」で「顔を押す」と、つないで聞き取りを始めます。話している
+間に押すと話を止めるよう頼み、聞き取り中に押すと会話を終えます。答えの文、表情、口の動き、LED は
+実機と同じように変わり、サーバーから MCP ツールも呼べます。`--chat-token` を付けると、認証の
+文字列を送ります。
+
+実機と違う点:
+
+- 接続先を直接指定します。実機は設定用のサーバーから接続先を受け取り、MQTT も使います。その登録や
+  認証には対応していないため、公式の会話サーバーにはつながりません。
+- マイクと声はブラウザで扱い、WebCodecs のあるブラウザ（Chrome、Edge など）が必要です。「マイクの
+  音を送る」を選ばないと、無音を送ります。
+- 声での呼びかけ（ウェイクワード）と、サーバーからの通知（`notify`）には対応していません。
+- 遠隔操作（`--server-url`）とは同時に使えません。実機でも、どちらか一方のアプリだけが動きます。
+
 ### M5Stack 製品版の遠隔操作
 
 製品版の本体は、AVATAR アプリを開いている間、遠隔操作サーバーへ WebSocket でつなぎ、
@@ -375,6 +399,7 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 | `src/stackchan_sim/controller.py` | サーボモデル（速度レート制限＋トルククランプ）、PD ゲイン |
 | `src/stackchan_sim/ik.py` | 2 自由度 注視 逆運動学（解析解） |
 | `src/stackchan_sim/idle.py` | 待機中の首の動き（AI_StackChan2 の動作を参考） |
+| `src/stackchan_sim/web/m5stack_agent.py` | M5Stack 製品版の会話サーバーへの接続（本体側） |
 | `src/stackchan_sim/web/m5stack_camera.py` | カメラの映像の代わりに送るテスト用の画像 |
 | `src/stackchan_sim/web/m5stack_mcp.py` | M5Stack 製品版の MCP ツール（HTTP で提供） |
 | `src/stackchan_sim/web/m5stack_remote.py` | M5Stack 製品版の遠隔操作（本体側の接続） |

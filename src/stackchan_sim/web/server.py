@@ -19,6 +19,7 @@ app's lifetime and broadcasts telemetry to every connected WebSocket.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import dataclasses
 from collections.abc import Coroutine
@@ -32,6 +33,7 @@ from starlette.websockets import WebSocketState
 from ..m5stack_motion import DEFAULT_SPRING, spring_for_speed
 from . import ai, contract, m5stack_mcp
 from .ai_stackchan_screen import Screen
+from .m5stack_agent import AgentClient
 from .m5stack_remote import RemoteClient
 from .simloop import SimLoop
 from .traffic import CHANNEL_MCP, LogHttp
@@ -125,6 +127,7 @@ def create_app(
     manager: ConnectionManager | None = None,
     remote: RemoteClient | None = None,
     chat: ai.ChatBackend | None = None,
+    agent: AgentClient | None = None,
 ) -> FastAPI:
     """Build the dashboard app.
 
@@ -132,7 +135,8 @@ def create_app(
     AI_StackChan2-compatible HTTP layer in :mod:`web.compat`) can share the same
     simulation instance. When omitted, a fresh pair is created. This app owns the
     sim's run loop (started in its lifespan), and that of ``remote``, the product's
-    connection to a remote control server, if given. ``chat`` answers what is said to
+    connection to a remote control server, if given. ``agent`` is the product's connection
+    to a conversation server; the device uses one of the two at a time. ``chat`` answers what is said to
     the microphone; when omitted it is built from the environment.
     """
     app = FastAPI(title="Stack-chan dashboard")
@@ -159,6 +163,8 @@ def create_app(
         tasks = [asyncio.create_task(sim.run())]
         if remote is not None:
             tasks.append(asyncio.create_task(remote.run()))
+        if agent is not None:
+            tasks.append(asyncio.create_task(agent.run()))
         tasks.append(asyncio.create_task(screen.run()))
         try:
             yield
@@ -247,6 +253,11 @@ def create_app(
                         contract.traffic_message([], everything=True)
                     )
                     continue
+                if msg.get("type") == contract.MSG_MIC_AUDIO:
+                    if agent is not None:
+                        with contextlib.suppress(KeyError, TypeError, ValueError):
+                            await agent.hear(base64.b64decode(msg["opus"]))
+                    continue
                 # These take a while; other messages go on meanwhile.
                 action = None
                 if msg.get("type") == contract.MSG_USER_UTTERANCE:
@@ -255,6 +266,8 @@ def create_app(
                     area = msg.get("area")
                     if remote is not None and area in contract.REMOTE_AREAS:
                         action = remote.press(area)
+                    elif agent is not None and area == contract.AREA_FACE:
+                        action = agent.press()
                     else:
                         action = screen.press(area)
                 if action is not None:

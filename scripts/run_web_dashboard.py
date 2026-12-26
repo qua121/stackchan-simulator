@@ -1,11 +1,13 @@
 """Launch the Stack-chan web dashboard (FastAPI + three.js frontend).
 
     uv run python scripts/run_web_dashboard.py [--host H] [--port P]
-        [--profile {report,m5stack,rt,cad}] [--server-url URL] [--no-browser]
+        [--profile {report,m5stack,rt,cad}] [--server-url URL | --chat-url URL]
+        [--chat-token TOKEN] [--no-browser]
         [--memory-file FILE | --no-memory]
 
 M5Stack 製品版の MCP ツールも /mcp で使えます。--server-url を付けると、製品版の本体として
-遠隔操作サーバーに接続します。
+遠隔操作サーバーに接続します。--chat-url を付けると、画面を押したときに会話サーバー
+(xiaozhi の WebSocket) に接続します。
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import uvicorn
 from stackchan_sim import params
 from stackchan_sim.web import m5stack_mcp
 from stackchan_sim.web.device_memory import DeviceMemory
+from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.m5stack_remote import RemoteClient
 from stackchan_sim.web.server import ConnectionManager, create_app
 from stackchan_sim.web.simloop import SimLoop
@@ -38,10 +41,16 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--profile", choices=params.MASS_PROFILES,
                     help="起動時の機体構成 (m5stack は M5Stack 製品版。既定は report、"
-                         "--server-url を付けたときは m5stack)")
-    ap.add_argument("--server-url",
-                    help="M5Stack 製品版の本体として接続する遠隔操作サーバー "
-                         "(例: http://127.0.0.1:12800)")
+                         "--server-url か --chat-url を付けたときは m5stack)")
+    server = ap.add_mutually_exclusive_group()  # the device opens one app at a time
+    server.add_argument("--server-url",
+                        help="M5Stack 製品版の本体として接続する遠隔操作サーバー "
+                             "(例: http://127.0.0.1:12800)")
+    server.add_argument("--chat-url",
+                        help="M5Stack 製品版の本体として接続する会話サーバー "
+                             "(例: ws://127.0.0.1:8000/xiaozhi/v1/)")
+    ap.add_argument("--chat-token", default="",
+                    help="会話サーバーに送る認証の文字列 (ないときは送らない)")
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--memory-file", type=Path, default=MEMORY_FILE,
                     help="音量、声、役割、本体の名前を次の起動まで残すファイル "
@@ -58,11 +67,14 @@ def main() -> None:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
 
     manager = ConnectionManager()
-    profile = args.profile or ("m5stack" if args.server_url else "report")
+    profile = args.profile or (
+        "m5stack" if args.server_url or args.chat_url else "report"
+    )
     memory = DeviceMemory(None if args.no_memory else args.memory_file)
     sim = SimLoop(manager.broadcast, profile=profile, memory=memory)
     remote = RemoteClient(sim, args.server_url) if args.server_url else None
-    app = create_app(sim, manager, remote)
+    agent = AgentClient(sim, args.chat_url, args.chat_token) if args.chat_url else None
+    app = create_app(sim, manager, remote, agent=agent)
     uvicorn.run(app, host=args.host, port=args.port)
 
 

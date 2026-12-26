@@ -58,6 +58,7 @@ from . import contract, llm
 from .conversation import converse, request_messages
 from .llm import ChatBackend
 from .simloop import SimLoop
+from .traffic import CHANNEL_HTTP, LogHttp
 
 
 # Methods accepted by routes the firmware registers without naming a method.
@@ -163,6 +164,8 @@ def create_compat_app(
     app = FastAPI(title="AI_StackChan2 compatible API")
     app.state.sim = sim
     app.add_middleware(_OneAtATime, sim=sim)
+    # Outside of the above, so that the logged time includes the wait.
+    app.add_middleware(LogHttp, log=sim.traffic, channel=CHANNEL_HTTP)
     if chat_backend is None:
         chat_backend = llm.from_env()
 

@@ -5,6 +5,7 @@ Endpoints
 * ``GET  /api/model``       -- :func:`contract.model_metadata`.
 * ``GET  /meshes/{name}``   -- STL meshes (path-traversal safe).
 * ``GET  /api/recording.csv`` -- current telemetry recording as CSV.
+* ``GET  /api/traffic.json`` -- log of the messages of external apps.
 * ``GET  /healthz``         -- liveness probe.
 * ``POST /mcp``             -- MCP tools of the M5Stack product (:mod:`web.m5stack_mcp`).
 * ``WS   /ws``              -- bidirectional control + telemetry stream.
@@ -30,6 +31,7 @@ from . import ai, contract, m5stack_mcp
 from .conversation import converse
 from .m5stack_remote import RemoteClient
 from .simloop import SimLoop
+from .traffic import CHANNEL_MCP, LogHttp
 
 _HERE = Path(__file__).resolve().parent
 _PROJECT_ROOT = _HERE.parents[2]
@@ -181,16 +183,44 @@ def create_app(
             },
         )
 
+    @app.get("/api/traffic.json")
+    async def traffic_json() -> JSONResponse:
+        return JSONResponse(
+            {"entries": sim.traffic.entries},
+            headers={"Content-Disposition": 'attachment; filename="traffic.json"'},
+        )
+
     app.include_router(m5stack_mcp.create_router(sim))
+    app.add_middleware(
+        LogHttp, log=sim.traffic, channel=CHANNEL_MCP, path=m5stack_mcp.PATH
+    )
 
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
+        # Keeps other web sites from reading the log and driving the robot.
+        origin = ws.headers.get("origin")
+        if (
+            origin is not None
+            and not m5stack_mcp.is_local_origin(origin)
+            and origin.partition("://")[2] != ws.headers.get("host")
+        ):
+            await ws.close(code=1008)
+            return
         await manager.connect(ws)
         touching = False
         try:
             await ws.send_json(sim.state_message())
+            await ws.send_json(
+                contract.traffic_message(sim.traffic.entries, everything=True)
+            )
             while True:
                 msg = await ws.receive_json()
+                if msg.get("type") == contract.MSG_CLEAR_TRAFFIC:
+                    sim.traffic.clear()
+                    await manager.broadcast(
+                        contract.traffic_message([], everything=True)
+                    )
+                    continue
                 # Mic->STT result: run it through the chat component, then speak.
                 if msg.get("type") == contract.MSG_USER_UTTERANCE:
                     text = str(msg.get("text", ""))

@@ -63,6 +63,14 @@ uv run pytest
 - サーボのストール（停動）限界を基準としたトルクゲージ付きのライブテレメトリ
 - PD ゲイン（kp／kv）の調整
 - セッションの録画・再生と CSV エクスポート
+- 通信ログ（外部のアプリが送った内容と、返した応答を確認できる）
+
+通信ログには、AI_StackChan2 互換 API、MCP ツール（`/mcp`）、遠隔操作サーバーとの
+通信が新しい順に並び、項目を押すと内容を表示します。最新の200件を保持し、
+`/api/traffic.json` から取り出せます。本文は先頭の4,000バイトまでで、API キーの設定
+（`/apikey_set`）の内容と、遠隔操作の接続確認（PING）は記録しません。本体が
+読まずに応答した本文は空欄になります。ログには会話の
+内容も残るため、書き出したファイルを人に渡すときは中身を確認してください。
 
 物理演算・逆運動学・制御はすべて既存の Python コード
 （`params.py` / `robot.py` / `controller.py` / `ik.py` / `sim.py`）で実行され、
@@ -283,6 +291,7 @@ $env:STACKCHAN_LLM_MODEL    = "gpt-4o-mini"
 | `src/stackchan_sim/idle.py` | 待機中の首の動き（AI_StackChan2 の動作を参考） |
 | `src/stackchan_sim/web/m5stack_mcp.py` | M5Stack 製品版の MCP ツール（HTTP で提供） |
 | `src/stackchan_sim/web/m5stack_remote.py` | M5Stack 製品版の遠隔操作（本体側の接続） |
+| `src/stackchan_sim/web/traffic.py` | 外部のアプリとの通信ログ |
 | `src/stackchan_sim/web/m5stack_relay.py` | 遠隔操作を手元で試すための中継サーバー |
 | `src/stackchan_sim/m5stack_avatar.py` | M5Stack 製品版の顔の状態（表情、瞬き、口の動き） |
 | `src/stackchan_sim/m5stack_reactions.py` | M5Stack 製品版の反応（頭のタッチ、振る動作） |

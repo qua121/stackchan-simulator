@@ -39,6 +39,7 @@ from ..m5stack_motion import (
 )
 from . import contract
 from .simloop import SimLoop
+from .traffic import CHANNEL_REMOTE, Body
 
 # The server's logger, so that messages appear in the same console output.
 _log = logging.getLogger("uvicorn.error")
@@ -138,6 +139,7 @@ class RemoteClient:
         self._server_url = server_url
         self._make_token = make_token
         self._device_name = "StackChan"
+        self._connected: bool | None = None  # None before the first attempt
         self._last_motion = -math.inf
         self._sync_angle = True
         self._dance: asyncio.Task | None = None
@@ -153,6 +155,14 @@ class RemoteClient:
                     await self._session()
                 except (OSError, WebSocketException) as exc:
                     _log.warning("遠隔操作サーバーとの接続が切れています: %s", exc)
+                    if self._connected is not False:  # not on every retry
+                        self._connected = False
+                        self._sim.traffic.add(
+                            CHANNEL_REMOTE,
+                            "サーバーとの接続が切れています",
+                            response=str(exc),
+                            ok=False,
+                        )
                 await asyncio.sleep(_RETRY_S)
         finally:
             for task in self._tasks:
@@ -167,7 +177,12 @@ class RemoteClient:
             max_size=None,
         ) as ws:
             _log.info("遠隔操作サーバーに接続しました: %s", self._server_url)
-            await ws.send('{"type":"hello", "msg":"Hello from StackChan!"}')
+            hello = '{"type":"hello", "msg":"Hello from StackChan!"}'
+            await ws.send(hello)
+            self._connected = True
+            self._sim.traffic.add(
+                CHANNEL_REMOTE, "サーバーに接続しました", response=hello
+            )
             while True:
                 try:
                     data = await asyncio.wait_for(ws.recv(), _HEARTBEAT_TIMEOUT_S)
@@ -180,9 +195,29 @@ class RemoteClient:
                     reply = self.handle(data)
                 except Exception:  # a bad message must not end the connection
                     _log.exception("遠隔操作の命令を処理できませんでした")
+                    self._log_message(data, None, ok=False)
                     continue
+                self._log_message(data, reply)
                 if reply is not None:
                     await ws.send(reply)
+
+    def _log_message(
+        self, data: bytes, reply: bytes | str | None, ok: bool = True
+    ) -> None:
+        kind = data[0]
+        if kind == DataType.PING:
+            return  # comes every few seconds
+        name = DataType(kind).name if kind in DataType else "不明な種類"
+        if isinstance(reply, bytes):
+            reply = str(Body(reply[HEADER_SIZE:]))
+        self._sim.traffic.add(
+            CHANNEL_REMOTE,
+            f"0x{kind:02x} {name}",
+            request=str(Body(data[HEADER_SIZE:])),
+            response=reply or "",
+            result="" if ok else "処理できませんでした",
+            ok=ok,
+        )
 
     def _start(self, coroutine: Coroutine) -> asyncio.Task:
         task = asyncio.create_task(coroutine)

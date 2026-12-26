@@ -19,6 +19,8 @@ SRC = "src/stackchan_sim"
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/m5stack_remote.py", "await self._answer(DataType.DECLINE_CALL)", "pass",
+     "product", "通話に出る、断る"),
     (f"{SRC}/web/m5stack_remote.py", "_CAMERA_PERIOD_VIDEO_S = 0.7", "_CAMERA_PERIOD_VIDEO_S = 0.35",
      "product", "映像モードの映像の間隔 (0.7 秒)"),
     (f"{SRC}/web/simloop.py", "self.memory.store(output_volume=volume)", "pass",

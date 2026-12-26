@@ -99,7 +99,7 @@ behaviour of the official firmware and server:
 
 - `src/stackchan_sim/m5stack_avatar.py` and the official product's face in
   `src/stackchan_sim/web/static/js/face_renderer.js` (layout, expressions, blinking,
-  breathing, mouth)
+  breathing, mouth, call screen)
 - `src/stackchan_sim/m5stack_motion.py` (head motion) and `M5STACK_LIMITS` in
   `src/stackchan_sim/params.py` (angle limits)
 - `src/stackchan_sim/m5stack_reactions.py` (reactions to touch and shaking)

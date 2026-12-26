@@ -42,6 +42,8 @@ const dom = {
   ledCard: $('led-card'), leds: $('leds'),
   ttsToggle: $('tts-toggle'),
   listenBtn: $('listen-btn'),
+  remoteScreenCard: $('remote-screen-card'), callButtons: $('call-buttons'),
+  endCallButtons: $('end-call-buttons'),
   screenCard: $('screen-card'), monologueBtn: $('monologue-btn'), headBtn: $('head-btn'),
   batteryBtn: $('battery-btn'), batterySlider: $('battery-slider'), batteryValue: $('battery-value'),
   chargingToggle: $('charging-toggle'),
@@ -243,7 +245,13 @@ function onState(m) {
     dom.monologueBtn.setAttribute('aria-pressed', m.monologue);
     dom.headBtn.setAttribute('aria-pressed', m.head_fixed);
     state.scene.setBrightness(m.brightness / 100);
-    if (state.face) state.face.videoShown = m.video_shown;
+    if (state.face) {
+      state.face.videoShown = m.video_shown;
+      state.face.toast = m.toast;
+      state.face.setCall(m.call);
+    }
+    dom.callButtons.hidden = !m.call || m.call.accepted;
+    dom.endCallButtons.hidden = !m.call?.accepted;
     dom.batterySlider.value = m.battery_level;
     dom.batteryValue.textContent = `${m.battery_level}%`;
     dom.chargingToggle.checked = m.battery_charging;
@@ -330,6 +338,7 @@ function updateProfileStats(profileKey) {
   dom.speedRow.hidden = !p.m5stack;
   dom.ledCard.hidden = !p.m5stack;
   dom.touchCard.hidden = !p.m5stack;
+  dom.remoteScreenCard.hidden = !p.m5stack;
   dom.screenCard.hidden = p.m5stack; // AI_StackChan2 の画面
   dom.gazeModeCard.hidden = p.m5stack; // 製品版の顔は瞳を動かさない
   syncManualLabels();
@@ -399,6 +408,9 @@ function bindControls() {
   dom.touchStrip.addEventListener('lostpointercapture', () => sendTouch(null));
   dom.trafficClearBtn.addEventListener('click', () => wsSend({ type: 'clear_traffic' }));
   dom.shakeBtn.addEventListener('click', () => wsSend({ type: 'shake' }));
+  for (const btn of dom.remoteScreenCard.querySelectorAll('[data-remote-area]')) {
+    btn.addEventListener('click', () => wsSend({ type: 'press', area: btn.dataset.remoteArea }));
+  }
 
   // 速度は次に角度を動かしたときから使う
   dom.speedSlider.addEventListener('input', syncManualLabels);

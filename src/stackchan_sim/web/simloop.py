@@ -110,6 +110,10 @@ class SimLoop:
         # The picture from the remote control app, drawn over the face while shown.
         self.video_shown = False
         self.video_frame = b""  # JPEG
+        # Its call, and the error shown on top of everything.
+        self.caller: str | None = None
+        self.call_accepted_at: float | None = None  # sim time, None while ringing
+        self.toast = ""
         self.role = self.memory["role"]
         # Conversation so far, and the messages of the latest request (reported
         # by /role_get). See web/conversation.py.
@@ -519,6 +523,8 @@ class SimLoop:
     async def show_video(self, shown: bool) -> None:
         """Show or hide the pictures from the remote control app."""
         self.video_shown = shown
+        if shown:  # a page may still have a picture from before a reset
+            await self._broadcast(contract.video_frame(self.video_frame))
         await self.broadcast_state()
 
     async def set_video_frame(self, jpeg: bytes) -> None:
@@ -673,6 +679,8 @@ class SimLoop:
         self._load_product_settings()
         self.video_shown = False
         self.video_frame = b""
+        self.caller = self.call_accepted_at = None
+        self.toast = ""
 
     # -- recording / playback --------------------------------------------- #
     def rec_start(self) -> None:
@@ -728,6 +736,16 @@ class SimLoop:
             reminder=self._reminder_notice(),
         )
 
+    def _call(self) -> dict | None:
+        if self.caller is None:
+            return None
+        start = self.call_accepted_at
+        return {
+            "caller": self.caller,
+            "accepted": start is not None,
+            "elapsed_s": 0.0 if start is None else self._t - start,
+        }
+
     def state_message(self) -> dict:
         return contract.state_frame(
             mode=self.mode,
@@ -742,6 +760,8 @@ class SimLoop:
             head_fixed=self.head_fixed,
             brightness=self.brightness if self.is_product else 100,
             video_shown=self.video_shown and self.is_product,
+            call=self._call() if self.is_product else None,
+            toast=self.toast if self.is_product else "",
             battery_level=self.battery_level,
             battery_charging=self.battery_charging,
         )

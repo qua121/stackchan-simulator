@@ -263,10 +263,59 @@ def test_camera_streams_until_stopped_and_received_pictures_reach_the_page() -> 
         assert first[0] == second[0] == DataType.JPEG
         assert first[5:7] == b"\xff\xd8"
         assert last == encode(DataType.PONG)
-        assert shown[0]["video_shown"] is True
-        assert shown[1:] == [contract.video_frame(b"\xff\xd8picture")]
+        assert shown[0] == contract.video_frame(b"")
+        assert shown[1]["video_shown"] is True
+        assert shown[2:] == [contract.video_frame(b"\xff\xd8picture")]
         sim.reset()
         assert sim.state_message()["video_shown"] is False
         assert sim.video_frame == b""
+
+    asyncio.run(scenario())
+
+
+def test_call_is_answered_and_ended_on_the_screen(client, sim) -> None:
+    async def scenario() -> None:
+        ring = encode(DataType.REQUEST_CALL, b"Kua")
+        call = lambda: sim.state_message()["call"]  # noqa: E731
+
+        client.handle(ring)
+        assert call() == {"caller": "Kua", "accepted": False, "elapsed_s": 0.0}
+        await client.press(contract.AREA_END_CALL)  # not on the screen yet
+        client.handle(encode(DataType.REQUEST_CALL, b"another caller"))
+        assert call()["caller"] == "Kua"
+        await client.press(contract.AREA_ACCEPT)
+        await client.press(contract.AREA_DECLINE)  # no longer on the screen
+        assert call()["accepted"] is True
+        client.handle(encode(DataType.END_CALL))
+        await asyncio.sleep(0)
+        assert call() is None
+
+        client.handle(ring)
+        await client.press(contract.AREA_DECLINE)
+        assert call() is None
+
+    asyncio.run(scenario())
+
+
+def test_silent_server_is_reported_on_the_screen(sim, monkeypatch) -> None:
+    monkeypatch.setattr(m5stack_remote, "_HEARTBEAT_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(m5stack_remote, "_TOAST_S", 0.1)
+
+    async def scenario() -> None:
+        connected = asyncio.Event()
+
+        async def server(ws) -> None:
+            connected.set()
+            await ws.wait_closed()
+
+        async with serve(server, "127.0.0.1", 0) as listening:
+            port = listening.sockets[0].getsockname()[1]
+            client = RemoteClient(sim, f"http://127.0.0.1:{port}")
+            task = asyncio.create_task(client.run())
+            await asyncio.wait_for(connected.wait(), 5)
+            await asyncio.sleep(0.3)
+            assert sim.state_message()["toast"] == "Heartbeat Timeout"
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     asyncio.run(scenario())

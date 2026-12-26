@@ -300,6 +300,7 @@ body {
 }
 .card.is-hidden { display: none; }
 .screen-buttons { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.screen-buttons[hidden] { display: none; }
 .btn[aria-pressed="true"] { border-color: var(--c-accent); color: var(--c-accent); }
 
 .card__title {

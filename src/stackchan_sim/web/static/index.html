@@ -249,6 +249,19 @@
           <button class="btn" id="shake-btn">本体を振る</button>
         </section>
 
+        <section class="card" id="remote-screen-card" hidden>
+          <h2 class="card__title">本体の画面（遠隔操作）</h2>
+          <div class="screen-buttons" id="call-buttons" hidden>
+            <button class="btn" data-remote-area="accept">電話に出る</button>
+            <button class="btn" data-remote-area="decline">断る</button>
+          </div>
+          <div class="screen-buttons" id="end-call-buttons" hidden>
+            <button class="btn" data-remote-area="end_call">電話を切る</button>
+          </div>
+          <button class="btn" data-remote-area="face">顔を押す（ダンスを止める）</button>
+          <p class="hint">遠隔操作サーバーにつないでいるときに使えます。</p>
+        </section>
+
         <section class="card" id="led-card" hidden>
           <h2 class="card__title">本体の LED</h2>
           <div class="leds" id="leds"></div>

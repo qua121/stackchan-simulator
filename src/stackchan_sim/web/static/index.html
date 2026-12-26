@@ -237,6 +237,16 @@
           <h2 class="card__title">チルトトルク履歴</h2>
           <div class="graph" id="graph-host"></div>
         </section>
+
+        <section class="card">
+          <h2 class="card__title">通信ログ</h2>
+          <p class="hint" id="traffic-hint">互換 API、MCP ツール（/mcp）、遠隔操作サーバーとの通信が、新しい順にここに並びます。</p>
+          <div class="traffic" id="traffic"></div>
+          <div class="traffic-actions">
+            <button class="btn btn--ghost" id="traffic-clear-btn">消去</button>
+            <a class="btn btn--ghost" href="/api/traffic.json" download>JSON書き出し</a>
+          </div>
+        </section>
       </aside>
     </main>
 

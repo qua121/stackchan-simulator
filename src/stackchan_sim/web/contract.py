@@ -33,6 +33,7 @@ Client -> server messages (JSON objects), discriminated by ``type``:
     {"type": "touch", "intensity": [0-3, 0-3, 0-3]}             # official product: head
                                                     # touch zones, until the next message
     {"type": "shake"}                                           # official product: body
+    {"type": "clear_traffic"}                                   # empty the log
 
 Server -> client messages:
 
@@ -41,6 +42,14 @@ Server -> client messages:
                       "kp": ..., "kv": ..., "rec_state": ...,
                       "rec_len": <int>}                         # on change / on connect
     {"type": "error", "message": <str>}
+    {"type": "traffic", "all": <bool>, "entries": [...]}        # messages of external
+                      # apps, oldest first; "all": the whole log (on connect and when
+                      # cleared), else new entries. Also at GET /api/traffic.json as
+                      # {"entries": [...]}. One entry (see web/traffic.py):
+        {"id": <int, increasing>, "time": <s since 1970>,
+         "channel": "http" (AI_StackChan2 API) | "mcp" | "remote",
+         "title": <str>, "result": <str>, "ok": <bool>,
+         "request": <str>, "response": <str>}
 
 ``rec_state`` is one of ``REC_IDLE``, ``REC_RECORDING``, ``REC_PLAYING``,
 ``REC_PAUSED``.
@@ -70,11 +79,13 @@ MSG_USER_UTTERANCE = "user_utterance"
 MSG_DISMISS_REMINDER = "dismiss_reminder"
 MSG_TOUCH = "touch"
 MSG_SHAKE = "shake"
+MSG_CLEAR_TRAFFIC = "clear_traffic"
 
 # --- server -> client message types ---------------------------------------- #
 MSG_TELEMETRY = "telemetry"
 MSG_STATE = "state"
 MSG_ERROR = "error"
+MSG_TRAFFIC = "traffic"
 
 # --- modes & recording states ---------------------------------------------- #
 MODE_MANUAL = "manual"
@@ -203,6 +214,11 @@ def state_frame(
         "rec_state": rec_state,
         "rec_len": rec_len,
     }
+
+
+def traffic_message(entries: list[dict], *, everything: bool) -> dict:
+    """Build a server->client message with log entries."""
+    return {"type": MSG_TRAFFIC, "all": everything, "entries": entries}
 
 
 def model_metadata() -> dict:

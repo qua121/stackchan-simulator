@@ -38,6 +38,7 @@ const dom = {
   reminder: $('reminder'), reminderText: $('reminder-text'),
   reminderOkBtn: $('reminder-ok-btn'),
   touchCard: $('touch-card'), touchStrip: $('touch-strip'), shakeBtn: $('shake-btn'),
+  traffic: $('traffic'), trafficHint: $('traffic-hint'), trafficClearBtn: $('traffic-clear-btn'),
   ledCard: $('led-card'), leds: $('leds'),
   ttsToggle: $('tts-toggle'),
   listenBtn: $('listen-btn'),
@@ -63,6 +64,7 @@ const state = {
   mode: 'manual',
   ws: null,
   scene: null,
+  lastTrafficId: 0,
   face: null,
   audio: null,
   gazeMode: 'follow',
@@ -125,8 +127,50 @@ function handleMessage(msg) {
   switch (msg.type) {
     case 'telemetry': onTelemetry(msg); break;
     case 'state': onState(msg); break;
+    case 'traffic': onTraffic(msg); break;
     case 'error': console.warn('[server error]', msg.message); break;
   }
+}
+
+// 通信ログ。新しいものを上に足し、サーバーが保持する件数を超えた分は消す。
+const TRAFFIC_MAX = 200;
+const TRAFFIC_CHANNELS = { http: '互換 API', mcp: 'MCP', remote: '遠隔操作' };
+
+function onTraffic({ all, entries }) {
+  if (all) {
+    dom.traffic.replaceChildren();
+    state.lastTrafficId = 0;
+  }
+  for (const entry of entries) {
+    if (entry.id <= state.lastTrafficId) continue; // 接続時の一覧に含まれていた
+    state.lastTrafficId = entry.id;
+    dom.traffic.prepend(trafficElement(entry));
+  }
+  while (dom.traffic.children.length > TRAFFIC_MAX) dom.traffic.lastChild.remove();
+  dom.trafficHint.hidden = dom.traffic.children.length > 0;
+}
+
+function trafficElement(entry) {
+  const add = (parent, tag, text, className = '') => {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    el.className = className;
+    parent.append(el);
+    return el;
+  };
+  const details = document.createElement('details');
+  details.className = 'traffic__entry';
+  details.dataset.ok = entry.ok;
+  const summary = add(details, 'summary', entry.title);
+  const time = new Date(entry.time * 1000).toLocaleTimeString('ja-JP');
+  const meta = [time, TRAFFIC_CHANNELS[entry.channel], entry.result].filter(Boolean).join('、');
+  add(summary, 'div', meta, 'traffic__meta');
+  for (const [label, text] of [['受信', entry.request], ['応答', entry.response]]) {
+    if (!text) continue;
+    add(details, 'div', label, 'traffic__meta');
+    add(details, 'pre', text);
+  }
+  return details;
 }
 
 function onTelemetry(m) {
@@ -341,6 +385,7 @@ function bindControls() {
     if (dom.touchStrip.hasPointerCapture(e.pointerId)) touchAt(e);
   });
   dom.touchStrip.addEventListener('lostpointercapture', () => sendTouch(null));
+  dom.trafficClearBtn.addEventListener('click', () => wsSend({ type: 'clear_traffic' }));
   dom.shakeBtn.addEventListener('click', () => wsSend({ type: 'shake' }));
 
   // 速度は次に角度を動かしたときから使う

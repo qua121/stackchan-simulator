@@ -250,6 +250,32 @@ body {
   background: color-mix(in srgb, var(--c-accent) calc(var(--touch) * 100%), transparent);
 }
 
+.traffic {
+  max-height: 360px;
+  overflow-y: auto;
+  font-size: var(--fs-sm);
+}
+.traffic__entry { border-bottom: 1px solid var(--c-border); }
+.traffic__entry summary {
+  padding: var(--sp-2) 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.traffic__meta { color: var(--c-text-dim); }
+.traffic__entry[data-ok="false"] .traffic__meta { color: var(--c-danger); }
+.traffic__entry pre {
+  margin: 0 0 var(--sp-2);
+  padding: var(--sp-2);
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font);
+  background: var(--c-bg);
+  border-radius: var(--r-sm);
+}
+.traffic-actions { display: flex; gap: var(--sp-2); margin-top: var(--sp-3); }
+
 .leds {
   display: grid;
   grid-template-columns: repeat(6, 1fr);

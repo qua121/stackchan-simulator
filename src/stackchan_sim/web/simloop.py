@@ -35,6 +35,7 @@ from ..m5stack_reactions import Reactions
 from ..robot import StackchanRobot
 from . import contract
 from .reminders import Reminders
+from .traffic import TrafficLog
 
 Broadcast = Callable[[dict], Awaitable[None]]
 
@@ -92,6 +93,9 @@ class SimLoop:
         self.chat_messages: list[dict[str, str]] = []
         self.api_keys: dict[str, str] = {}
 
+        # Messages of external apps; kept over reset().
+        self.traffic = TrafficLog()
+
         # Recording / playback state.
         self.rec_state = contract.REC_IDLE
         self._frames: list[tuple[float, ...]] = []
@@ -121,6 +125,10 @@ class SimLoop:
                 try:
                     frame = self._tick(substeps)
                     await self._broadcast(frame)
+                    if new := self.traffic.take_new():
+                        await self._broadcast(
+                            contract.traffic_message(new, everything=False)
+                        )
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # keep the loop alive on errors

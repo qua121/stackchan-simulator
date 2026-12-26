@@ -19,6 +19,8 @@ SRC = "src/stackchan_sim"
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/simloop.py", "self.role = self.memory[\"role\"]", "self.role = \"\"",
+     "scenario", "役割を設定して電源を入れ直す"),
     (f"{SRC}/web/m5stack_firmware.py", "return image[position : position + len(digest)] == digest", "return True",
      "product", "利用者向けツール self.upgrade_firmware"),
     (f"{SRC}/web/m5stack_remote.py", "if not await self._lan.send(DataType.JPEG, jpeg):", "if True:",
@@ -67,7 +69,7 @@ def main() -> None:
         jobs = []
         for i, (file, old, new, part, item) in enumerate(MUTATIONS):
             copy = Path(temp) / str(i)
-            for folder in ("src", "models", "evaluation"):
+            for folder in ("src", "models", "scripts", "evaluation"):
                 shutil.copytree(ROOT / folder, copy / folder)
             target = copy / file
             text = target.read_text(encoding="utf-8")

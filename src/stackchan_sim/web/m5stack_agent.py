@@ -75,6 +75,7 @@ class AgentClient:
         self._session_id = ""
         self._server_audio = _DEFAULT_SERVER_AUDIO
         self._hello: asyncio.Event | None = None
+        self._pressed_early = False  # pressed again while connecting
         self._failed = False  # the device shows no idle state again after an error
         self._was_sleepy = False
         self._last_press = float("-inf")
@@ -110,6 +111,8 @@ class AgentClient:
             await self._send({"type": "abort"})
         elif state == contract.CONVERSATION_LISTENING and self._ws is not None:
             await self._ws.close()
+        elif state == contract.CONVERSATION_CONNECTING:
+            self._pressed_early = True  # handled once it is connected or has failed
 
     async def _hang_up(self) -> None:
         """End the conversation and wait until it has ended."""
@@ -143,6 +146,7 @@ class AgentClient:
         if self._token:
             headers["Authorization"] = self._token
         error = connection = None
+        hung_up = self._pressed_early = False
         try:
             async with connect(
                 self._server_url,
@@ -153,7 +157,6 @@ class AgentClient:
             ) as ws:
                 self._ws = connection = ws
                 self._hello = asyncio.Event()
-                self._session_id = ""
                 hello = {
                     "type": "hello",
                     "version": 1,
@@ -169,12 +172,19 @@ class AgentClient:
                 await self._send_raw(json.dumps(hello, separators=(",", ":")))
                 receiver = self._start(self._receive(ws))
                 try:
-                    await self._wait_for_hello(receiver)
+                    # Even if the server hangs up meanwhile.
+                    async with asyncio.timeout(_HELLO_TIMEOUT_S):
+                        await self._hello.wait()
                     if not receiver.done():
                         await self._enter(contract.CONVERSATION_LISTENING)
+                        if self._pressed_early:
+                            while not self._recording:  # first asks to listen
+                                await asyncio.sleep(0.01)
+                            await ws.close()
                     await receiver
                 except TimeoutError:
                     error = TIMEOUT_TEXT
+                    hung_up = receiver.done()
                 finally:
                     receiver.cancel()
         except (OSError, ValueError, WebSocketException):  # ValueError: a bad address
@@ -191,18 +201,10 @@ class AgentClient:
         await self._enter(contract.CONVERSATION_IDLE)
         if error is not None:
             self._show_face("neutral")
-            self._sim.speech_text = error
-
-    async def _wait_for_hello(self, receiver: asyncio.Task) -> None:
-        waiting = self._start(self._hello.wait())
-        done, _ = await asyncio.wait(
-            {waiting, receiver},
-            timeout=_HELLO_TIMEOUT_S,
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        waiting.cancel()
-        if not done:
-            raise TimeoutError
+            # The device then also handles that the server has hung up: no message stays.
+            self._sim.speech_text = "" if hung_up else error
+            if self._pressed_early:
+                self._start(self._converse())
 
     async def _enter(self, state: str) -> None:
         """Change the state, and show it as the device's screen and LED do."""
@@ -386,6 +388,7 @@ class AgentClient:
         self._recording = False
         self._ws = None
         self._failed = self._was_sleepy = False
+        self._session_id = ""  # the device keeps it from one conversation to the next
         self._sim.conversation = contract.CONVERSATION_IDLE
 
 

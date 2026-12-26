@@ -222,6 +222,25 @@ def test_chat_tells_an_unreadable_answer_from_a_failure(monkeypatch) -> None:
     assert sim.speech_text == "エラーです"
 
 
+def test_role_that_does_not_fit_into_the_device_is_null() -> None:
+    sim = SimLoop(_noop)
+    client = TestClient(create_compat_app(sim))
+
+    def role(text: str) -> str | None:
+        return _pre_json(client.post("/role_set", content=text).text)["messages"][1]["content"]
+
+    # 10240 bytes less 3 * 16 + 45 for the request, 2 * 48 for the messages and 2 ends.
+    longest = "a" * (10240 - 93 - 96 - 2)
+    assert role(longest) == longest
+    assert role(longest + "a") is None
+    assert role("短い") == "短い"
+
+
+def test_paths_are_exact() -> None:
+    client, _sim = _client()
+    assert client.get("/face/", follow_redirects=False).status_code == 404
+
+
 def test_answer_without_text_is_silent() -> None:
     sim = SimLoop(_noop)
 

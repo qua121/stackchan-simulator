@@ -190,4 +190,61 @@ def test_errors_are_shown(monkeypatch: pytest.MonkeyPatch) -> None:
             shown = await error(f"ws://127.0.0.1:{port}")
         assert shown == m5stack_agent.TIMEOUT_TEXT
 
+        async with serve(lambda ws: ws.close(), "127.0.0.1", 0) as listening:
+            port = listening.sockets[0].getsockname()[1]
+            sim = SimLoop(noop, profile="m5stack")
+            await AgentClient(sim, f"ws://127.0.0.1:{port}").press()
+            await asyncio.sleep(0.03)
+            assert sim.conversation == contract.CONVERSATION_CONNECTING
+            await asyncio.sleep(0.1)
+            assert (sim.conversation, sim.speech_text) == (contract.CONVERSATION_IDLE, "")
+
     asyncio.run(main())
+
+
+def test_a_press_while_connecting_is_handled_afterwards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(m5stack_agent, "_PRESS_INTERVAL_S", 0.0)
+    states = []
+
+    async def noop(_message: dict) -> None:
+        return None
+
+    async def server(ws) -> None:
+        await ws.recv()
+        await asyncio.sleep(0.05)
+        await ws.send('{"type": "hello", "transport": "websocket", "session_id": "s"}')
+        async for message in ws:
+            if isinstance(message, str):
+                states.append(json.loads(message)["state"])
+
+    async def main() -> None:
+        sim = SimLoop(noop, profile="m5stack")
+        async with serve(server, "127.0.0.1", 0) as listening:
+            port = listening.sockets[0].getsockname()[1]
+            agent = AgentClient(sim, f"ws://127.0.0.1:{port}")
+            await agent.press()
+            await asyncio.sleep(0.02)
+            await agent.press()
+            assert sim.conversation == contract.CONVERSATION_CONNECTING
+            await asyncio.sleep(0.2)
+            assert sim.conversation == contract.CONVERSATION_IDLE
+            assert states == ["start"]
+            assert agent._session_id == "s"  # kept for the next conversation
+
+    asyncio.run(main())
+
+
+def test_the_head_is_slow_during_a_conversation() -> None:
+    async def scenario(server: Server) -> None:
+        sim = server.sim
+        sim.turn_head(600, None, (100.0, 20.0))
+        sim._tick(250)  # 0.5 s
+        slow = sim.head_angles()[0]
+        await server.ws.close()
+        await asyncio.sleep(0.05)
+        sim._tick(250)
+        assert 0 < slow < 200 < sim.head_angles()[0]
+
+    _talk(scenario)

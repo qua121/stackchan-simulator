@@ -15,18 +15,38 @@ from .ai.base import ChatBackend, UnreadableReply
 from .simloop import SimLoop
 
 MAX_TURNS = 5
+#: Memory in which the device builds the request (ArduinoJson 6 on 32 bits).
+_DOCUMENT_BYTES = 10240
+_HEADER_BYTES = 3 * 16 + 45  # "model", its value, "messages" and the keys of a message
+_MESSAGE_BYTES = 3 * 16  # an element with two members; the names are not copied
 THINKING_TEXT = "考え中…"
 FAILURE_TEXT = "わかりません"
 UNREADABLE_TEXT = "エラーです"  # the reply of the LLM server is not JSON or too long
 FAILURE_SECONDS = 1.0
 
 
-def request_messages(sim: SimLoop) -> list[dict[str, str]]:
-    """The device's chat ``messages``: role header, then the history."""
+def request_messages(sim: SimLoop) -> list[dict[str, str | None]]:
+    """The device's chat ``messages``: role header, then the history.
+
+    A text that no longer fits into the device's memory is None.
+    """
     messages = [{"role": "user", "content": ""}]
     if sim.role:
         messages.append({"role": "system", "content": sim.role})
-    return messages + sim.chat_history
+    messages += sim.chat_history
+    free = _DOCUMENT_BYTES - _HEADER_BYTES
+    stored = set()
+    result = []
+    for message in messages:
+        free -= _MESSAGE_BYTES
+        text = message["content"]
+        size = 0 if text in stored else len(text.encode(errors="replace")) + 1
+        fits = size <= free
+        if fits:
+            free -= size
+            stored.add(text)
+        result.append({**message, "content": text if fits else None})
+    return result
 
 
 async def converse(sim: SimLoop, backend: ChatBackend | None, text: str) -> str:

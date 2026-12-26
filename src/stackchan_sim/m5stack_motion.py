@@ -21,6 +21,9 @@ import math
 from . import params
 
 UPDATE_PERIOD_S = 0.02
+#: While the AI screen is not on standby, the firmware waits 100 ms more before each
+#: update (hal/hal.cpp:156), so that the head moves at a sixth of the speed.
+BUSY_PERIOD_S = 0.12
 DEFAULT_STIFFNESS = 170.0
 DEFAULT_DAMPING = 26.0
 DEFAULT_SPRING = (DEFAULT_STIFFNESS, DEFAULT_DAMPING)
@@ -144,6 +147,7 @@ class HeadMotion:
         self.yaw = AxisMotion(yaw, yaw_a, yaw_b)
         self.pitch = AxisMotion(pitch, pitch_min, pitch_max)
         self._next_update = t
+        self.period_s = UPDATE_PERIOD_S  # between updates; each moves on by one tick
 
     @property
     def done(self) -> bool:
@@ -154,5 +158,5 @@ class HeadMotion:
         while t >= self._next_update - 1e-9:
             self.yaw.update()
             self.pitch.update()
-            self._next_update += UPDATE_PERIOD_S
+            self._next_update += self.period_s
         return from_device(self.yaw.command, self.pitch.command)

@@ -1134,7 +1134,7 @@ async def a_mcp(a: Agent, c: Checks):
     await call(3, "set_led_color", {"red": 100}, params=[1])
     await call(7, "set_head_angles", {"yaw": -35, "pitch": 45, "speed": 600})
     await call(8, "set_head_angles", {"yaw": 200})
-    await asyncio.sleep(1.8)
+    await asyncio.sleep(6)  # 会話中の首は約6分の1の速さ (FW hal/hal.cpp:156)
     c.eq("話しながら", (a.talk, a.tel.last["speech_text"]), ("speaking", "右を向きます"))
     c.near("左右", yaw(a.tel.last), -35, 1.5)
     c.near("上下", pitch(a.tel.last), 45, 1.5)

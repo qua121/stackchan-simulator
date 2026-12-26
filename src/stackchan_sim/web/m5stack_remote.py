@@ -131,9 +131,9 @@ def _spring_value(values: dict, name: str, default: float) -> float:
 
 def _color(value: Any) -> tuple[int, int, int]:
     """``"#RRGGBB"`` -> rgb; anything else is off."""
-    if not isinstance(value, str) or not re.fullmatch(r"#?[0-9a-fA-F]{6}", value):
+    if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
         return (0, 0, 0)
-    return tuple(bytes.fromhex(value.removeprefix("#")))
+    return tuple(bytes.fromhex(value[1:]))
 
 
 class Effects:

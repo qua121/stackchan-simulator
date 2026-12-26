@@ -19,6 +19,22 @@ SRC = "src/stackchan_sim"
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/conversation.py", "_DOCUMENT_BYTES = 10240", "_DOCUMENT_BYTES = 20480",
+     "scenario3", "長すぎる役割を設定する"),
+    (f"{SRC}/web/ai/llm_openai.py", "timeout: float = 65.0", "timeout: float = 30.0",
+     "scenario3", "LLM の答えに 40 秒かかる"),
+    (f"{SRC}/web/m5stack_remote.py", 'r"#[0-9a-fA-F]{6}"', 'r"#?[0-9a-fA-F]{6}"',
+     "scenario3", "場面の時間を書き忘れ、色の書き方も間違えたダンス"),
+    (f"{SRC}/m5stack_reactions.py", "self._body.set_expression(expression)  # even", "pass  # even",
+     "scenario3", "なでている途中に、サーバーが表情を変える"),
+    (f"{SRC}/m5stack_motion.py", "BUSY_PERIOD_S = 0.12", "BUSY_PERIOD_S = 0.02",
+     "scenario3", "会話中にツールで首を大きく動かす"),
+    (f"{SRC}/web/m5stack_agent.py", "self._pressed_early = True ", "pass ",
+     "scenario3", "サーバーの挨拶を待つ間に、もう一度画面を押す"),
+    (f"{SRC}/web/m5stack_agent.py", "self._ws = connection = ws\n", "self._ws = connection = ws; self._session_id = \"\"\n",
+     "scenario3", "session_id も audio_params もない挨拶を返すサーバー"),
+    (f"{SRC}/web/m5stack_agent.py", "hung_up = receiver.done()", "hung_up = False",
+     "scenario3", "サーバーが挨拶を返さずに接続を閉じる"),
     (f"{SRC}/web/conversation.py", "backend(list(sim.chat_messages))", "backend(sim.chat_messages[1:])",
      "scenario2", "会話した後に電源を入れ直し、役割を消してもう一度入れ直す"),
     (f"{SRC}/web/conversation.py", "        if reply:\n", "        if True:\n",

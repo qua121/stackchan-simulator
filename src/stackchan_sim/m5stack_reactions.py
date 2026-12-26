@@ -105,6 +105,11 @@ class Reactions:
     def shake(self) -> None:
         self._shaken = True
 
+    def forget_expression(self, neutral: int) -> None:
+        """Go back to ``neutral``: the utterance that the stroke interrupted has ended."""
+        if self._before is not None:
+            self._before = (neutral, *self._before[1:])
+
     def stop(self) -> None:
         """End the reactions at once, without moving the head."""
         if self._before is not None:
@@ -157,7 +162,7 @@ class Reactions:
     def _end_pet(self) -> None:
         expression, yaw, pitch = self._before
         self._before = self._pet_ends = None
-        self._restore_expression(expression)
+        self._body.set_expression(expression)  # even if it was changed meanwhile
         self._body.react_with_head(yaw, pitch, 200)
 
     def _restore_expression(self, expression: int) -> None:

@@ -3,6 +3,7 @@ import { RobotScene } from './scene.js';
 import { CircularGauge, TorqueGraph } from './telemetry.js';
 import { FaceRenderer } from './face_renderer.js';
 import { SpeechIO } from './audio.js';
+import { OpusVoice } from './voice.js';
 
 const RAD2DEG = 180 / Math.PI;
 const DEG2RAD = Math.PI / 180;
@@ -42,6 +43,9 @@ const dom = {
   ledCard: $('led-card'), leds: $('leds'),
   ttsToggle: $('tts-toggle'),
   listenBtn: $('listen-btn'),
+  talkCard: $('talk-card'), talkBtn: $('talk-btn'), talkState: $('talk-state'),
+  talkMicToggle: $('talk-mic-toggle'), talkSoundToggle: $('talk-sound-toggle'),
+  talkHint: $('talk-hint'),
   remoteScreenCard: $('remote-screen-card'), callButtons: $('call-buttons'),
   endCallButtons: $('end-call-buttons'),
   screenCard: $('screen-card'), monologueBtn: $('monologue-btn'), headBtn: $('head-btn'),
@@ -133,6 +137,7 @@ function handleMessage(msg) {
     case 'telemetry': onTelemetry(msg); break;
     case 'state': onState(msg); break;
     case 'traffic': onTraffic(msg); break;
+    case 'audio': state.voice.play(msg); break;
     case 'video_frame': state.face?.setVideoFrame(msg.jpeg); break;
     case 'error': console.warn('[server error]', msg.message); break;
   }
@@ -140,7 +145,10 @@ function handleMessage(msg) {
 
 // 通信ログ。新しいものを上に足し、サーバーが保持する件数を超えた分は消す。
 const TRAFFIC_MAX = 200;
-const TRAFFIC_CHANNELS = { http: '互換 API', mcp: 'MCP', remote: '遠隔操作' };
+const TRAFFIC_CHANNELS = { http: '互換 API', mcp: 'MCP', remote: '遠隔操作', agent: '会話' };
+const CONVERSATION_LABELS = {
+  idle: '待機中', connecting: '接続中', listening: '聞き取り中', speaking: '話し中',
+};
 
 function onTraffic({ all, entries }) {
   if (all) {
@@ -250,6 +258,10 @@ function onState(m) {
       state.face.toast = m.toast;
       state.face.setCall(m.call);
     }
+    if (m.conversation === 'idle' && state.conversation !== 'idle') state.voice.stopPlaying();
+    state.conversation = m.conversation;
+    dom.talkCard.hidden = !m.conversation;
+    dom.talkState.textContent = CONVERSATION_LABELS[m.conversation] ?? '';
     dom.callButtons.hidden = !m.call || m.call.accepted;
     dom.endCallButtons.hidden = !m.call?.accepted;
     dom.batterySlider.value = m.battery_level;
@@ -408,6 +420,20 @@ function bindControls() {
   dom.touchStrip.addEventListener('lostpointercapture', () => sendTouch(null));
   dom.trafficClearBtn.addEventListener('click', () => wsSend({ type: 'clear_traffic' }));
   dom.shakeBtn.addEventListener('click', () => wsSend({ type: 'shake' }));
+  dom.talkBtn.addEventListener('click', () => wsSend({ type: 'press', area: 'face' }));
+  dom.talkSoundToggle.addEventListener('change', () => {
+    state.voice.setPlaying(dom.talkSoundToggle.checked);
+  });
+  dom.talkMicToggle.addEventListener('change', async () => {
+    if (!dom.talkMicToggle.checked) { state.voice.stopMic(); return; }
+    try {
+      await state.voice.startMic();
+    } catch (e) {
+      state.voice.stopMic();
+      dom.talkMicToggle.checked = false;
+      dom.talkHint.textContent = `マイクを使えません（${e.message}）。`;
+    }
+  });
   for (const btn of dom.remoteScreenCard.querySelectorAll('[data-remote-area]')) {
     btn.addEventListener('click', () => wsSend({ type: 'press', area: btn.dataset.remoteArea }));
   }
@@ -563,6 +589,12 @@ async function init() {
 
   // 音声 I/O（ブラウザ TTS / STT）
   state.audio = new SpeechIO();
+  state.voice = new OpusVoice();
+  state.voice.onPacket = (opus) => {
+    if (state.conversation === 'listening') wsSend({ type: 'mic_audio', opus });
+  };
+  dom.talkMicToggle.disabled = !state.voice.canRecord;
+  dom.talkSoundToggle.disabled = !state.voice.canPlay;
   state.audio.onTranscript = (text) => {
     state.heard = true;
     wsSend({ type: 'user_utterance', text });

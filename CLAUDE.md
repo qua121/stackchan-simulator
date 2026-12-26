@@ -40,7 +40,8 @@ section-level citations to it.
   change it (not ad-hoc strings) when touching the protocol. `web/compat.py` is a
   independent AI_StackChan2-compatible HTTP API; `web/m5stack_mcp.py` serves the official
   product's MCP tools at `/mcp`; `web/m5stack_remote.py` connects to a remote
-  control server as that product (`web/m5stack_relay.py` is a local one); `web/ai/` holds swappable LLM/TTS/STT
+  control server as that product (`web/m5stack_relay.py` is a local one) and
+  `web/m5stack_agent.py` to a conversation server; `web/ai/` holds swappable LLM/TTS/STT
   providers. three.js is vendored (no runtime CDN). UI is Japanese.
 
 ## Automation map (what lives where)

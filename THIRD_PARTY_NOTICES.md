@@ -105,6 +105,7 @@ behaviour of the official firmware and server:
 - `src/stackchan_sim/m5stack_reactions.py` (reactions to touch and shaking)
 - `src/stackchan_sim/web/reminders.py` (reminders)
 - `src/stackchan_sim/web/m5stack_remote.py` (remote control messages)
+- `src/stackchan_sim/web/m5stack_agent.py` (face and LED during a conversation)
 
 - `src/stackchan_sim/web/m5stack_relay.py` (message routing and notification texts of
   the official server, `server/internal/web_socket/`)
@@ -154,7 +155,8 @@ copied.
 ### xiaozhi-esp32
 The JSON-RPC behaviour and the general tools (all but `self.robot`) of
 `src/stackchan_sim/web/m5stack_mcp.py` are an independent implementation written to
-match the MCP server that the M5Stack StackChan firmware embeds. No xiaozhi-esp32
+match the MCP server that the M5Stack StackChan firmware embeds. The same applies to
+the conversation protocol in `src/stackchan_sim/web/m5stack_agent.py`. No xiaozhi-esp32
 source code or tool description is copied.
 
 - Reference: https://github.com/78/xiaozhi-esp32

@@ -45,6 +45,7 @@ Client -> server messages (JSON objects), discriminated by ``type``:
                                                     # touch zones, until the next message
     {"type": "shake"}                                           # official product: body
     {"type": "clear_traffic"}                                   # empty the log
+    {"type": "snapshot", "id": <int>, "jpeg": <base64>}         # answer to "take_snapshot"
 
 Server -> client messages:
 
@@ -54,6 +55,7 @@ Server -> client messages:
                       "rec_len": <int>, "listening": <bool>,
                       "monologue": <bool>, "head_fixed": <bool>,
                       "brightness": 0-100 (screen), "video_shown": <bool>,
+                      "preview_shown": <bool>,
                       "call": null | {"caller": <str>, "accepted": <bool>,
                                       "elapsed_s": <s since accepted, or 0>},
                                       # hides the face until accepted
@@ -65,6 +67,11 @@ Server -> client messages:
     {"type": "video_frame", "jpeg": <base64>}  # "" = none; official product: the
                       # latest picture from the remote control app, over the face while
                       # "video_shown" (also on connect, if there is one)
+    {"type": "preview_image", "image": <data URL>}  # official product: a picture for the
+                      # width of the screen, on top of the face while "preview_shown"
+                      # (also on connect, if there was one)
+    {"type": "take_snapshot", "id": <int>, "quality": 1-100}  # official product: send a
+                      # "snapshot" of the screen as JPEG
     {"type": "audio", "opus": <base64>, "sample_rate": <Hz>, "volume": 0-100}
                       # official product: a packet of speech to play now, in order
     {"type": "error", "message": <str>}
@@ -111,6 +118,7 @@ MSG_TOUCH = "touch"
 MSG_SHAKE = "shake"
 MSG_CLEAR_TRAFFIC = "clear_traffic"
 MSG_MIC_AUDIO = "mic_audio"
+MSG_SNAPSHOT = "snapshot"
 
 # --- server -> client message types ---------------------------------------- #
 MSG_TELEMETRY = "telemetry"
@@ -118,6 +126,8 @@ MSG_STATE = "state"
 MSG_ERROR = "error"
 MSG_TRAFFIC = "traffic"
 MSG_VIDEO_FRAME = "video_frame"
+MSG_PREVIEW_IMAGE = "preview_image"
+MSG_TAKE_SNAPSHOT = "take_snapshot"
 MSG_AUDIO = "audio"
 
 # --- modes & recording states ---------------------------------------------- #
@@ -272,7 +282,7 @@ def telemetry_frame(
 def state_frame(
     *, mode: str, servo: str, profile: str, kp: float, kv: float,
     rec_state: str, rec_len: int, listening: bool, monologue: bool,
-    head_fixed: bool, brightness: int, video_shown: bool,
+    head_fixed: bool, brightness: int, video_shown: bool, preview_shown: bool,
     call: dict | None, toast: str, conversation: str | None,
     battery_level: int, battery_charging: bool,
 ) -> dict:
@@ -291,6 +301,7 @@ def state_frame(
         "head_fixed": head_fixed,
         "brightness": brightness,
         "video_shown": video_shown,
+        "preview_shown": preview_shown,
         "call": call,
         "toast": toast,
         "conversation": conversation,
@@ -307,6 +318,17 @@ def traffic_message(entries: list[dict], *, everything: bool) -> dict:
 def video_frame(jpeg: bytes) -> dict:
     """Build a server->client message with a received picture."""
     return {"type": MSG_VIDEO_FRAME, "jpeg": base64.b64encode(jpeg).decode()}
+
+
+def preview_image(image: bytes, media_type: str) -> dict:
+    """Build a server->client message with a picture to show for a while."""
+    data = base64.b64encode(image).decode()
+    return {"type": MSG_PREVIEW_IMAGE, "image": f"data:{media_type};base64,{data}"}
+
+
+def take_snapshot(snapshot_id: int, quality: int) -> dict:
+    """Build a server->client message that asks for a picture of the screen."""
+    return {"type": MSG_TAKE_SNAPSHOT, "id": snapshot_id, "quality": quality}
 
 
 def audio_message(opus: bytes, sample_rate: int, volume: int) -> dict:

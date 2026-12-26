@@ -110,7 +110,7 @@ uv run pytest
 
 ### M5Stack 製品版の MCP ツール
 
-製品版の本体が持つ MCP ツールのうち、ロボット操作用の6つと、音量などの共通の8つを
+製品版の本体が持つ MCP ツールのうち、ロボット操作用の6つと、音量などの共通の9つを
 `http://127.0.0.1:8000/mcp` で使えます。名前、引数、応答の形は公式ファームウェアと
 同じです。ロボット操作用の6つは、説明文も同じです。
 
@@ -131,9 +131,12 @@ claude mcp add --transport http stackchan http://127.0.0.1:8000/mcp   # Claude C
 | `self.audio_speaker.set_volume` | 音量を変える（`volume`、0〜100。再起動しても残る） |
 | `self.screen.set_brightness` | 画面の明るさを変える（`brightness`、0〜100。再起動しても残る） |
 | `self.screen.set_theme` | 画面のテーマを選ぶ（`theme`、`light` か `dark`。実機と同じく顔は変わらない） |
+| `self.camera.take_photo` | 写真を撮り、`question` への答えを画像の説明サービスから受け取る |
 | `self.get_system_info` ※ | チップ、ファームウェア、画面、通信の情報を読む |
 | `self.reboot` ※ | 1秒後に再起動する |
 | `self.screen.get_info` ※ | 画面の大きさを読む |
+| `self.screen.snapshot` ※ | 今の画面を JPEG にして `url` に送る（`quality`、1〜100、既定は80） |
+| `self.screen.preview_image` ※ | `url` の画像（PNG だけ）を6秒間、画面に出す |
 | `self.assets.set_download_url` ※ | 素材の入手先を保存する（保存だけで、読み込みはしない） |
 
 ※ 利用者向けのツールです。実機と同じく、`tools/list` に `withUserTools: true` を付けたときだけ
@@ -143,8 +146,13 @@ claude mcp add --transport http stackchan http://127.0.0.1:8000/mcp   # Claude C
 
 - 実機のツールは会話サービス xiaozhi との接続を通して使われます。HTTP で直接つなぐ
   方法はシミュレータ独自のものです（MCP の Streamable HTTP）。
-- カメラ、ファームウェアの更新、画像の表示と送信のツールはありません。
-- 共通の8つの説明文は、同じ意味でこのプロジェクトが書いたものです。
+- ファームウェアの更新のツールはありません。
+- 写真の代わりに、テスト用の画像（320×240）を送ります。シャッター音は鳴りません。送り先は、
+  実機と同じく `initialize` の `capabilities.vision`（`url` と `token`）で受け取ります。指定が
+  なければ、写真を画面に出したあとエラーを返します。
+- `self.screen.snapshot` は、ダッシュボードを開いたブラウザが描いた画面を送ります。開いて
+  いなければエラーを返します。
+- 共通の9つの説明文は、同じ意味でこのプロジェクトが書いたものです。
 - 通信の状態、MAC アドレス、ファームウェアの版などは仮の値です。
 - 音量は値を保存するだけで、ブラウザから出る声の大きさは変わりません。
 - 首を動かすと手動モードに切り替わり、待機中の動きは止まります。
@@ -400,6 +408,7 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 | `src/stackchan_sim/ik.py` | 2 自由度 注視 逆運動学（解析解） |
 | `src/stackchan_sim/idle.py` | 待機中の首の動き（AI_StackChan2 の動作を参考） |
 | `src/stackchan_sim/web/m5stack_agent.py` | M5Stack 製品版の会話サーバーへの接続（本体側） |
+| `src/stackchan_sim/web/m5stack_pictures.py` | 製品版の MCP ツールのうち、画像を送る、表示するもの |
 | `src/stackchan_sim/web/m5stack_camera.py` | カメラの映像の代わりに送るテスト用の画像 |
 | `src/stackchan_sim/web/m5stack_mcp.py` | M5Stack 製品版の MCP ツール（HTTP で提供） |
 | `src/stackchan_sim/web/m5stack_remote.py` | M5Stack 製品版の遠隔操作（本体側の接続） |

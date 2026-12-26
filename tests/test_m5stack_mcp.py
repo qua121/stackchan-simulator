@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import io
 import json
 import math
+from collections.abc import Awaitable, Callable
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from stackchan_sim.web import contract, m5stack_mcp
 from stackchan_sim.web.server import _dispatch
@@ -59,7 +64,7 @@ def device() -> Device:
 def test_initialize_and_list(device: Device) -> None:
     assert device.rpc("initialize", {})["result"]["protocolVersion"] == "2024-11-05"
     tools = {t["name"]: t for t in device.rpc("tools/list")["result"]["tools"]}
-    assert len(tools) == 10
+    assert len(tools) == 11
     assert "self.reboot" not in tools
     assert tools["self.robot.set_head_angles"]["inputSchema"]["properties"] == {
         "yaw": {"type": "integer", "default": -9999, "minimum": -9999, "maximum": 128},
@@ -171,10 +176,116 @@ def test_arguments_without_default_are_required(device: Device) -> None:
 def test_user_tools_are_listed_only_on_request(device: Device) -> None:
     listed = device.rpc("tools/list", {"withUserTools": True})["result"]["tools"]
     user = [t["name"] for t in listed if t.get("annotations") == {"audience": ["user"]}]
-    assert len(listed) == 14
+    assert len(listed) == 17
     assert user == [
         "self.get_system_info",
         "self.reboot",
         "self.screen.get_info",
+        "self.screen.snapshot",
+        "self.screen.preview_image",
         "self.assets.set_download_url",
     ]
+
+
+# -- pictures ---------------------------------------------------------------- #
+def _with_page(
+    scenario: Callable[[SimLoop, str], Awaitable[None]], bodies: dict[str, bytes]
+) -> list[dict]:
+    """Run ``scenario`` with a page that draws and a web server; return what it showed."""
+    shown: list[dict] = []
+
+    async def main() -> None:
+        async def page(message: dict) -> None:
+            shown.append(message)
+            if message["type"] == contract.MSG_TAKE_SNAPSHOT:
+                sim.snapshot_taken(message["id"], b"\xff\xd8screen")
+
+        async def web(reader, writer) -> None:
+            head = await reader.readuntil(b"\r\n\r\n")
+            path = head.split()[1].decode()
+            if b"chunked" in head.lower():
+                received = await reader.readuntil(b"\r\n0\r\n\r\n")
+                bodies["received"] = received
+            answer = bodies[path]
+            writer.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n")
+            writer.write(b"Content-Length: %d\r\n\r\n" % len(answer) + answer)
+            await writer.drain()
+            writer.close()
+
+        sim = SimLoop(page, profile="m5stack")
+        server = await asyncio.start_server(web, "127.0.0.1", 0)
+        async with server:
+            port = server.sockets[0].getsockname()[1]
+            await scenario(sim, f"http://127.0.0.1:{port}")
+
+    asyncio.run(main())
+    return shown
+
+
+async def _ask(sim: SimLoop, method: str, **params) -> dict:
+    message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    return await m5stack_mcp.answer(sim, message)
+
+
+async def _use(sim: SimLoop, tool: str, **arguments) -> str:
+    """The text of the result, or that of the error."""
+    reply = await _ask(sim, "tools/call", name=tool, arguments=arguments)
+    if "error" in reply:
+        assert reply["error"]["code"] == m5stack_mcp.TOOL_FAILED
+        return reply["error"]["message"]
+    return reply["result"]["content"][0]["text"]
+
+
+def test_photo_is_sent_to_the_vision_service() -> None:
+    bodies = {"/vision": b'{"text": "bars"}', "/silent": b""}
+
+    async def scenario(sim: SimLoop, web: str) -> None:
+        tool = "self.camera.take_photo"
+        assert "not set" in await _use(sim, tool, question="?")
+        for path, answer in (
+            ("/vision", '{"text": "bars"}'),
+            ("/silent", "Empty image service response"),
+        ):
+            vision = {"url": web + path}
+            await _ask(sim, "initialize", capabilities={"vision": vision})
+            assert await _use(sim, tool, question="何?") == answer
+            assert "何?".encode() in bodies["received"]
+        await _ask(sim, "initialize", capabilities={"vision": {"url": "nowhere"}})
+        assert "Failed to connect" in await _use(sim, tool, question="?")
+        sim.reset()
+        assert "not set" in await _use(sim, tool, question="?")
+
+    shown = _with_page(scenario, bodies)
+    assert contract.MSG_PREVIEW_IMAGE in [m["type"] for m in shown]
+
+
+def test_snapshot_is_uploaded() -> None:
+    bodies = {"/": b""}
+
+    async def scenario(sim: SimLoop, web: str) -> None:
+        tool = "self.screen.snapshot"
+        assert await _use(sim, tool, url=web + "/") == "true"
+        assert b"\xff\xd8screen" in bodies["received"]
+        assert "Failed to open URL" in await _use(sim, tool, url="file:///etc/hosts")
+
+    _with_page(scenario, bodies)
+
+
+def test_only_png_images_are_shown() -> None:
+    png = io.BytesIO()
+    Image.new("RGB", (8, 8)).save(png, "PNG")
+    bodies = {"/png": png.getvalue(), "/jpeg": b"\xff\xd8\xff\xe0", "/empty": b""}
+
+    async def scenario(sim: SimLoop, web: str) -> None:
+        tool = "self.screen.preview_image"
+        for path in ("/jpeg", "/empty"):
+            assert "is invalid" in await _use(sim, tool, url=web + path)
+        assert sim.state_message()["preview_shown"] is False
+        assert await _use(sim, tool, url=web + "/png") == "true"
+        assert sim.state_message()["preview_shown"] is True
+        sim.reset()
+        assert sim.state_message()["preview_shown"] is False
+
+    shown = _with_page(scenario, bodies)
+    images = [m["image"] for m in shown if m["type"] == contract.MSG_PREVIEW_IMAGE]
+    assert images == ["data:image/png;base64," + base64.b64encode(png.getvalue()).decode()]

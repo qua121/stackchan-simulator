@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
+import itertools
 import math
 import time
 from collections.abc import Iterator, Sequence
@@ -47,6 +48,10 @@ Broadcast = Callable[[dict], Awaitable[None]]
 _MAX_CATCH_UP_S = 0.25
 #: Time (s) in which the product's body LEDs fade to a new colour.
 _LED_FADE_S = 0.3
+
+
+_PREVIEW_S = 6.0
+_SNAPSHOT_TIMEOUT_S = 3.0
 
 
 class SimLoop:
@@ -110,6 +115,13 @@ class SimLoop:
         # The picture from the remote control app, drawn over the face while shown.
         self.video_shown = False
         self.video_frame = b""  # JPEG
+        # A picture on top of the face until this time (sim time), or None.
+        self._preview_until: float | None = None
+        self.preview_message: dict | None = None  # with the latest such picture
+        self._snapshots: dict[int, asyncio.Future[bytes]] = {}  # asked of the pages
+        self._snapshot_ids = itertools.count(1)
+        # Where to send photos: address and token. See web/m5stack_pictures.py.
+        self.vision_service = ("", "")
         # Its call, and the error shown on top of everything.
         self.caller: str | None = None
         self.call_accepted_at: float | None = None  # sim time, None while ringing
@@ -185,6 +197,9 @@ class SimLoop:
                         if playing and self.rec_state != contract.REC_PLAYING:
                             break  # show the last frame of the recording
                     await self._broadcast(frame)
+                    if self._preview_until is not None and self._t >= self._preview_until:
+                        self._preview_until = None
+                        await self.broadcast_state()
                     if new := self.traffic.take_new():
                         await self._broadcast(
                             contract.traffic_message(new, everything=False)
@@ -559,6 +574,32 @@ class SimLoop:
         self.video_frame = jpeg
         await self._broadcast(contract.video_frame(jpeg))
 
+    async def show_preview(self, image: bytes, media_type: str) -> None:
+        """Show a picture on top of the face for a while."""
+        self._preview_until = self._t + _PREVIEW_S
+        self.preview_message = contract.preview_image(image, media_type)
+        await self._broadcast(self.preview_message)
+        await self.broadcast_state()
+
+    async def take_snapshot(self, quality: int) -> bytes:
+        """The screen as JPEG, drawn by a page; empty if no page answers."""
+        snapshot_id = next(self._snapshot_ids)
+        future = asyncio.get_running_loop().create_future()
+        self._snapshots[snapshot_id] = future
+        try:
+            await self._broadcast(contract.take_snapshot(snapshot_id, quality))
+            return await asyncio.wait_for(future, _SNAPSHOT_TIMEOUT_S)
+        except TimeoutError:
+            return b""
+        finally:
+            del self._snapshots[snapshot_id]
+
+    def snapshot_taken(self, snapshot_id: int, jpeg: bytes) -> None:
+        """A page's answer; the first one counts."""
+        future = self._snapshots.get(snapshot_id)
+        if future is not None and not future.done():
+            future.set_result(jpeg)
+
     def create_reminder(self, seconds: int, message: str, repeat: bool) -> int:
         return self.reminders.create(self._t, seconds, message, repeat)
 
@@ -706,6 +747,8 @@ class SimLoop:
         self._load_product_settings()
         self.video_shown = False
         self.video_frame = b""
+        self._preview_until = None
+        self.vision_service = ("", "")
         self.caller = self.call_accepted_at = None
         self.toast = ""
         self.idle_paused = False
@@ -790,6 +833,7 @@ class SimLoop:
             head_fixed=self.head_fixed,
             brightness=self.brightness if self.is_product else 100,
             video_shown=self.video_shown and self.is_product,
+            preview_shown=self._preview_until is not None and self.is_product,
             call=self._call() if self.is_product else None,
             toast=self.toast if self.is_product else "",
             conversation=self.conversation if self.is_product else None,

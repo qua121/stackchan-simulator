@@ -13,9 +13,8 @@ Differences from the device:
 * The device exchanges these JSON-RPC messages with its xiaozhi server over that
   service's own connection. Here a client on the PC connects with MCP's Streamable
   HTTP transport instead: ``POST /mcp``, one JSON response per request.
-* Of xiaozhi's general tools, those that need more than a robot are missing: taking
-  photos, firmware upgrades, and showing or uploading images. The network, the ids
-  and the details of the chip and the firmware are placeholders.
+* Of xiaozhi's general tools, only the firmware upgrade is missing. The network,
+  the ids and the details of the chip and the firmware are placeholders.
 * Messages the device silently drops get HTTP 400, and string ids are accepted.
 
 Like the device, the server speaks protocol version 2024-11-05. Clients of the
@@ -26,8 +25,9 @@ first request gets a 400 that is not one of the new JSON-RPC errors.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -35,6 +35,14 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from ..m5stack_motion import read_head, spring_for_speed
+from .m5stack_pictures import (
+    MAC,
+    UUID,
+    PictureError,
+    preview_image,
+    take_photo,
+    upload_snapshot,
+)
 from .simloop import SimLoop
 
 PATH = "/mcp"
@@ -44,13 +52,12 @@ _UNCHANGED = -9999  # default yaw/pitch of set_head_angles: leave that axis alon
 
 _SCREEN_SIZE = {"width": 320, "height": 240}
 _SSID = "simulator"
-MAC = "00:00:00:00:00:00"
-UUID = "00000000-0000-0000-0000-000000000000"
 _REBOOT_DELAY_S = 1.0
 _reboots: set[asyncio.Task] = set()
 
 INVALID_PARAMS = -32602
 METHOD_NOT_FOUND = -32601
+TOOL_FAILED = -32603
 
 
 class _RpcError(Exception):
@@ -197,7 +204,10 @@ def _stop_reminder(sim: SimLoop, id: int) -> bool:
 
 
 # name -> (handler, description, properties)
-_TOOLS: dict[str, tuple[Callable[..., bool | int | str], str, dict[str, dict]]] = {
+_Value = bool | int | str
+_TOOLS: dict[
+    str, tuple[Callable[..., _Value | Awaitable[_Value]], str, dict[str, dict]]
+] = {
     "self.get_device_status": (
         _get_device_status,
         "Read the device's present state: speaker volume, screen brightness and theme, "
@@ -220,6 +230,13 @@ _TOOLS: dict[str, tuple[Callable[..., bool | int | str], str, dict[str, dict]]] 
         _set_theme,
         "Choose the screen theme: `light` or `dark`.",
         {"theme": {"type": "string"}},
+    ),
+    "self.camera.take_photo": (
+        take_photo,
+        "You can see through the robot's camera. Whenever the user wants you to look at "
+        "something, call this to take a photo. `question` is what you want to know about "
+        "the photo; the answer comes back as JSON.",
+        {"question": {"type": "string"}},
     ),
     "self.robot.get_head_angles": (
         _get_head_angles,
@@ -273,6 +290,16 @@ _TOOLS: dict[str, tuple[Callable[..., bool | int | str], str, dict[str, dict]]] 
         "Width and height of the screen, and whether it is monochrome",
         {},
     ),
+    "self.screen.snapshot": (
+        upload_snapshot,
+        "Send a picture of what the screen shows to a URL",
+        {"url": {"type": "string"}, "quality": _integer(80, 1, 100)},
+    ),
+    "self.screen.preview_image": (
+        preview_image,
+        "Show the image at a URL on the screen for a moment",
+        {"url": {"type": "string"}},
+    ),
     "self.assets.set_download_url": (
         _set_assets_url,
         "Store the URL that the assets are downloaded from",
@@ -284,6 +311,8 @@ _USER_TOOLS = {
     "self.get_system_info",
     "self.reboot",
     "self.screen.get_info",
+    "self.screen.snapshot",
+    "self.screen.preview_image",
     "self.assets.set_download_url",
 }
 
@@ -332,7 +361,7 @@ def _arguments(properties: dict[str, dict], given: dict) -> dict[str, Any]:
     return result
 
 
-def _call(sim: SimLoop, params: dict | None) -> dict:
+async def _call(sim: SimLoop, params: dict | None) -> dict:
     if params is None:
         raise _RpcError(INVALID_PARAMS, "Missing params")
     name = params.get("name")
@@ -345,12 +374,27 @@ def _call(sim: SimLoop, params: dict | None) -> dict:
         raise _RpcError(INVALID_PARAMS, f"Unknown tool: {name}")
     handler, _description, properties = _TOOLS[name]
     value = handler(sim, **_arguments(properties, given))
+    if inspect.isawaitable(value):
+        try:
+            value = await value
+        except PictureError as exc:
+            raise _RpcError(TOOL_FAILED, str(exc)) from exc
     text = value if isinstance(value, str) else json.dumps(value)
     return {"content": [{"type": "text", "text": text}], "isError": False}
 
 
-def _result(sim: SimLoop, method: str, params: dict | None) -> dict:
+def _use_vision_service(sim: SimLoop, params: dict | None) -> None:
+    """Keep where to send photos, which the client says when it connects."""
+    capabilities = (params or {}).get("capabilities")
+    vision = capabilities.get("vision") if isinstance(capabilities, dict) else None
+    if isinstance(vision, dict) and isinstance(vision.get("url"), str):
+        token = vision.get("token")
+        sim.vision_service = (vision["url"], token if isinstance(token, str) else "")
+
+
+async def _result(sim: SimLoop, method: str, params: dict | None) -> dict:
     if method == "initialize":
+        _use_vision_service(sim, params)
         return {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {"tools": {}},
@@ -365,20 +409,22 @@ def _result(sim: SimLoop, method: str, params: dict | None) -> dict:
             ]
         }
     if method == "tools/call":
-        return _call(sim, params)
+        return await _call(sim, params)
     raise _RpcError(METHOD_NOT_FOUND, f"Method not implemented: {method}")
 
 
-def _reply(sim: SimLoop, message_id: int | str, method: str, params: dict | None) -> dict:
+async def _reply(
+    sim: SimLoop, message_id: int | str, method: str, params: dict | None
+) -> dict:
     reply: dict[str, Any] = {"jsonrpc": "2.0", "id": message_id}
     try:
-        reply["result"] = _result(sim, method, params)
+        reply["result"] = await _result(sim, method, params)
     except _RpcError as exc:
         reply["error"] = {"code": exc.code, "message": str(exc)}
     return reply
 
 
-def answer(sim: SimLoop, message: Any) -> dict | None:
+async def answer(sim: SimLoop, message: Any) -> dict | None:
     """The reply to a message that came over the device's own connection, if any.
 
     Like the device, this drops what it does not understand.
@@ -393,7 +439,7 @@ def answer(sim: SimLoop, message: Any) -> dict | None:
         or type(message_id) is not int
     ):
         return None
-    return _reply(sim, message_id, method, params)
+    return await _reply(sim, message_id, method, params)
 
 
 def is_local_origin(origin: str) -> bool:
@@ -438,7 +484,7 @@ def create_router(sim: SimLoop) -> APIRouter:
         ):
             return PlainTextResponse("invalid id or params", status_code=400)
 
-        reply = _reply(sim, message_id, method, params)
+        reply = await _reply(sim, message_id, method, params)
         await sim.broadcast_state()
         return JSONResponse(reply)
 

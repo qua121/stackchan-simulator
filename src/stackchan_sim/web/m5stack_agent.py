@@ -84,6 +84,7 @@ class AgentClient:
         self._tasks: set[asyncio.Task] = set()
         self._microphone: asyncio.Task | None = None
         self._recording = False  # whether the server has been told to listen
+        self._mcp_turn = asyncio.Lock()  # one tool at a time, in the order received
         sim.on_reset.append(self._reboot)
         sim.conversation = contract.CONVERSATION_IDLE
 
@@ -336,8 +337,14 @@ class AgentClient:
             self._show_emotion(content["emotion"])
 
     async def _on_mcp(self, content: dict) -> None:
-        reply = m5stack_mcp.answer(self._sim, content.get("payload"))
-        if reply is not None:
+        # A photo takes a while; the conversation goes on meanwhile.
+        self._start(self._answer_mcp(content.get("payload")))
+
+    async def _answer_mcp(self, payload: object) -> None:
+        connection = self._ws
+        async with self._mcp_turn:
+            reply = await m5stack_mcp.answer(self._sim, payload)
+        if reply is not None and self._ws is connection:
             await self._send({"type": "mcp", "payload": reply})
             await self._sim.broadcast_state()
 

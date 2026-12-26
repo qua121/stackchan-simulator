@@ -60,6 +60,8 @@ export class FaceRenderer {
     this.gazeMode = 'follow';       // follow | saccade | both
     this.videoShown = false;        // 遠隔操作アプリの映像を顔の上に出すか
     this._video = null;             // 届いた最新の映像 (Image)
+    this.previewShown = false;      // MCP ツールの画像を顔の上に出すか
+    this._preview = null;           // その画像 (Image)
     this.toast = '';                // 画面の上に出すエラーの文
     this._call = null;              // 通話の相手と状態
     this._callStart = 0;            // 出た時刻 (performance.now)
@@ -162,6 +164,20 @@ export class FaceRenderer {
     image.src = `data:image/jpeg;base64,${jpeg}`;
   }
 
+  setPreviewImage(url) {
+    const image = new Image();
+    this._preview = image; // 読み込みが終わるまで幅は0で、描かれない
+    this._previewReady = new Promise((done) => { image.onload = image.onerror = done; });
+    image.src = url;
+  }
+
+  // 今の画面の JPEG (base64)。quality は 1〜100
+  async snapshot(quality) {
+    await this._previewReady;
+    this._paint(); // 裏のタブでは _loop が止まり、古い画面が残っている
+    return this.canvas.toDataURL('image/jpeg', quality / 100).split(',')[1];
+  }
+
   _gaze() {
     if (this.gazeMode === 'saccade') {
       return { x: this._saccadeX, y: this._saccadeY };
@@ -177,6 +193,10 @@ export class FaceRenderer {
 
   _loop() {
     requestAnimationFrame(this._raf);
+    this._paint();
+  }
+
+  _paint() {
     const now = performance.now();
 
     // 呼吸: sin(count*2π/100) @ ~30fps
@@ -206,6 +226,11 @@ export class FaceRenderer {
       // 実機と同じく、拡大縮小せずに画面の中央へ置く
       const { width, height } = this._video;
       this.ctx.drawImage(this._video, Math.round((W - width) / 2), Math.round((H - height) / 2));
+    }
+    if (this.previewShown && this._preview?.width) {
+      // 実機と同じく、幅を画面に合わせて中央へ置く。縦にはみ出す分は見えない
+      const h = (this._preview.height * W) / this._preview.width;
+      this.ctx.drawImage(this._preview, 0, (H - h) / 2, W, h);
     }
     if (this.toast) this._drawToast();
     if (this._onChange) this._onChange();

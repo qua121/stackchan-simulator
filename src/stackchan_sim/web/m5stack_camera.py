@@ -12,12 +12,14 @@ import io
 from PIL import Image, ImageDraw
 
 SIZE = (320, 240)
-_QUALITY = 20
+_STREAM_QUALITY = 20
 _BARS = ("#c0c0c0", "#c0c000", "#00c0c0", "#00c000", "#c000c0", "#c00000", "#0000c0")
 _MARK_PX_PER_S = 40
 
 
-def draw_picture(t: float, yaw: float, pitch: float) -> bytes:
+def draw_picture(
+    t: float, yaw: float, pitch: float, quality: int = _STREAM_QUALITY
+) -> bytes:
     """The JPEG at time ``t`` (s), with the head at these angles (degrees)."""
     width, height = SIZE
     picture = Image.new("RGB", SIZE, "#202020")
@@ -30,5 +32,5 @@ def draw_picture(t: float, yaw: float, pitch: float) -> bytes:
     x = t * _MARK_PX_PER_S % width
     draw.ellipse((x - 5, 225, x + 5, 235), fill="white")
     data = io.BytesIO()
-    picture.save(data, "JPEG", quality=_QUALITY)
+    picture.save(data, "JPEG", quality=quality)
     return data.getvalue()

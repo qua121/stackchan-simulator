@@ -204,6 +204,13 @@ def test_user_tools_are_listed_only_on_request(device: Device) -> None:
     ]
 
 
+def test_system_info_names_the_device(device: Device) -> None:
+    result = device.rpc(
+        "tools/call", {"name": "self.get_system_info", "arguments": {}}
+    )["result"]
+    assert device.sim.memory.uuid in result["content"][0]["text"]
+
+
 # -- pictures ---------------------------------------------------------------- #
 def _with_page(
     scenario: Callable[[SimLoop, str], Awaitable[None]], bodies: dict[str, bytes]

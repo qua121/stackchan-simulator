@@ -109,6 +109,17 @@ def test_requests_that_only_the_device_accepts_or_drops(stackchan) -> None:
     assert "応答せずに切断" in stackchan.traffic()[-1]["result"]
 
 
+def test_old_http_versions_and_head_get_a_body(stackchan) -> None:
+    answer = _raw_request(stackchan.api_url, "HEAD /inline HTTP/1.0\r\n\r\n")
+    assert answer.startswith(b"HTTP/1.0 200 OK\r\n")
+    assert answer.endswith(b"this works as well")
+
+
+def test_a_body_that_stops_is_given_up(stackchan) -> None:
+    head = "POST /role_set HTTP/1.1\r\nHost: x\r\nContent-Length: 60\r\n\r\nshort"
+    assert _raw_request(stackchan.api_url, head) == b""
+
+
 def test_a_request_is_handled_although_its_sender_gave_up(stackchan) -> None:
     httpx.get(f"{stackchan.api_url}/speech", params={"say": "長い話" * 20})
     with pytest.raises(httpx.ReadTimeout):

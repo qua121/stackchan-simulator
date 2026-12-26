@@ -77,10 +77,15 @@ class OpenAICompatChat:
                 request=resp.request,
                 response=resp,
             )
-        document = json.loads(resp.content)
+        document = _first_value(resp.content.decode(errors="replace"))
         if _document_size(document) > _DOCUMENT_BYTES:
             raise UnreadableReply("the answer does not fit into the device's memory")
         return _content(document)
+
+
+def _first_value(text: str) -> object:
+    """Parse the JSON at the start of ``text``; the device ignores what follows."""
+    return json.JSONDecoder().raw_decode(text.lstrip(" \t\r\n"))[0]
 
 
 def chat_from_env() -> OpenAICompatChat | None:

@@ -807,8 +807,9 @@ async def scenario(script="scenario_check.py"):
 PARTS = {"ai2": ai2, "product": product, "motion": motion_error, "pace": pace, 
          "scenario": scenario, "scenario2": lambda: scenario("scenario_check_2.py"),
          "scenario3": lambda: scenario("scenario_check_3.py"),
+         "scenario4": lambda: scenario("scenario_check_4.py"),
          "detail": lambda: scenario("detail_check.py")}
-ALONE = ("scenario", "scenario2", "scenario3")  # 重いので、ほかの部分が終わってから1つずつ動かす
+ALONE = ("scenario", "scenario2", "scenario3", "scenario4")  # 重いので、ほかの部分が終わってから1つずつ動かす
 
 
 async def run_part(name, port):

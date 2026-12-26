@@ -19,6 +19,10 @@ SRC = "src/stackchan_sim"
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/device_memory.py", "self.store(uuid=str(uuid4()))", "return str(uuid4())",
+     "scenario4", "接続の見出しで名乗る内容が、つなぎ直しと再起動の後も同じ"),
+    (f"{SRC}/web/compat.py", "_BODY_WAIT_S = 1.0", "_BODY_WAIT_S = 20.0",
+     "scenario4", "役割を送る途中で本文が止まる"),
     (f"{SRC}/web/esp32_http.py", "            line = b\"\".join(\n                bytes([c]) if c < 0x80 else b\"%%%02X\" % c for c in line\n            )\n", "",
      "detail", "URL に日本語をそのまま書いた要求を受ける"),
     (f"{SRC}/web/esp32_http.py", "        return previous\n", "        return split_args(query)\n",

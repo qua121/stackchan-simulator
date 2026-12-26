@@ -371,7 +371,8 @@ class RemoteClient:
         if len(message) < HEADER_SIZE:
             return None
         if kind == DataType.SET_DEVICE_NAME:
-            self._sim.memory.store(device_name=payload.decode(errors="replace"))
+            name = payload.partition(b"\0")[0]  # stored as a C string
+            self._sim.memory.store(device_name=name.decode(errors="replace"))
         elif kind == DataType.REQUEST_CALL:
             if self._sim.caller is None:
                 self._sim.caller = payload.decode(errors="replace")

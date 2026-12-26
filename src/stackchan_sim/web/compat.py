@@ -68,6 +68,8 @@ _DEFAULT_VOLUME = 180
 _MAX_VOLUME = 255
 _MAX_SPEAKER = 60
 
+_BODY_WAIT_S = 1.0
+
 # Model name the device reports in its chat JSON (/role_set, /role_get).
 _DEVICE_CHAT_MODEL = "gpt-4o-mini"
 
@@ -180,16 +182,26 @@ def _arg(args: list[tuple[str, str]], name: str) -> str:
     return next((value for key, value in args if key == name), "")
 
 
-async def _read_body(receive) -> bytes | None:
-    """The whole body, or None if the sender left before its end."""
-    body = b""
-    while True:
-        message = await receive()
-        if message["type"] != "http.request":
-            return None
-        body += message.get("body", b"")
-        if not message.get("more_body"):
-            return body
+class _Body:
+    """Reads the body of a request; the device gives up when nothing comes for a second."""
+
+    def __init__(self, receive):
+        self._receive = receive
+        self.data = b""
+        self.complete = False
+        self._left = False
+
+    async def read(self) -> None:
+        while not (self.complete or self._left):
+            try:
+                message = await asyncio.wait_for(self._receive(), _BODY_WAIT_S)
+            except TimeoutError:
+                return
+            if message["type"] != "http.request":
+                self._left = True
+                return
+            self.data += message.get("body", b"")
+            self.complete = not message.get("more_body")
 
 
 class _DeviceServer:
@@ -205,18 +217,21 @@ class _DeviceServer:
         if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
-        body = await _read_body(receive)
-        if body is None:
-            return
-        leaving = asyncio.create_task(receive())  # lets the log notice it
-        try:
-            async with self._lock:
-                await self._sim.wait_until_free()
-                await self._serve(scope, body, receive, send)
-        finally:
-            leaving.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await leaving
+        body = _Body(receive)
+        await body.read()  # before the wait, as its sender may leave meanwhile
+        async with self._lock:
+            await self._sim.wait_until_free()
+            await body.read()
+            if not body.complete:
+                await self._drop(scope, "the body is incomplete", receive, send)
+                return
+            leaving = asyncio.create_task(receive())  # lets the log notice it
+            try:
+                await self._serve(scope, body.data, receive, send)
+            finally:
+                leaving.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await leaving
 
     async def _serve(self, scope, body: bytes, receive, send) -> None:
         method = scope["method"] if scope["method"] in KNOWN_METHODS else "GET"

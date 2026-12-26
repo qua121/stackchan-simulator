@@ -137,11 +137,30 @@ def read_args(
     return [*split_args(query), ("plain", _text(body.partition(b"\0")[0]))]
 
 
+class _Http10Transport:
+    """Answers with the status line of HTTP/1.0, which uvicorn cannot."""
+
+    def __init__(self, transport):
+        self._transport = transport
+        self._started = False
+
+    def write(self, data: bytes) -> None:
+        if not self._started and data.startswith(b"HTTP/1.1 "):
+            data = b"HTTP/1.0" + data[8:]
+        self._started = True
+        self._transport.write(data)
+
+    def __getattr__(self, name: str):
+        return getattr(self._transport, name)
+
+
 class DeviceHttpProtocol(AutoHTTPProtocol):
     """Uvicorn's HTTP protocol, for requests that only the device accepts.
 
     The device takes UTF-8 in the address as it is (``curl "…?say=こんにちは"``) and can
-    close a connection without an answer. It answers one request per connection.
+    close a connection without an answer. It answers one request per connection, in the
+    HTTP version of the request, and treats HEAD and unknown methods as GET: these get a
+    body too.
     """
 
     def __init__(self, *args, **kwargs) -> None:
@@ -164,6 +183,11 @@ class DeviceHttpProtocol(AutoHTTPProtocol):
                 return
             self._request_line = None
             line, newline, rest = data.partition(b"\n")
+            method, space, target = line.partition(b" ")
+            if space and method.decode("latin-1") not in KNOWN_METHODS:
+                line = b"GET " + target
+            if line.rstrip().endswith(b"HTTP/1.0"):
+                self.transport = _Http10Transport(self.transport)
             line = b"".join(
                 bytes([c]) if c < 0x80 else b"%%%02X" % c for c in line
             )

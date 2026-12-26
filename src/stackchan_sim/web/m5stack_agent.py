@@ -177,7 +177,7 @@ class AgentClient:
         headers = {
             "Protocol-Version": "1",
             "Device-Id": m5stack_mcp.MAC,
-            "Client-Id": m5stack_mcp.UUID,
+            "Client-Id": self._sim.memory.uuid,
         }
         if self._token:
             headers["Authorization"] = self._token

@@ -11,13 +11,12 @@ A binary message is ``[type: 1 byte][payload length: 4 bytes, big endian][payloa
 like the device, the client takes everything after the header as the payload.
 
 The camera sends a test picture (:mod:`.m5stack_camera`). Not simulated: audio,
-including that of calls, the direct LAN connection and continuous rotation of the yaw servo.
+including that of calls, and continuous rotation of the yaw servo.
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import enum
 import json
 import logging
@@ -40,6 +39,8 @@ from ..m5stack_motion import (
 )
 from . import contract
 from .m5stack_camera import draw_picture
+from .m5stack_lan import LanLink, parse_endpoint, send_in_time
+from .m5stack_pictures import MAC
 from .simloop import SimLoop
 from .traffic import CHANNEL_REMOTE, Body
 
@@ -55,6 +56,7 @@ _MAX_MESSAGE = 256 * 1024
 _RETRY_S = 5.0
 _RETRY_CHECK_S = 0.25
 _HEARTBEAT_TIMEOUT_S = 10.0
+_SEND_TIMEOUT_S = 1.0
 _TICK_S = 0.02
 _CAMERA_PERIOD_S = 0.35
 _CAMERA_PERIOD_VIDEO_S = 0.7  # while showing received pictures
@@ -95,6 +97,7 @@ class DataType(enum.IntEnum):
     START_AUDIO = 0x18
     STOP_AUDIO = 0x19
     AIMED_PHOTO = 0x1A
+    APP_LAN_ADDRESS = 0x1B
 
 
 def encode(kind: int, payload: bytes = b"") -> bytes:
@@ -152,6 +155,10 @@ class RemoteClient:
         self._sync_angle = True
         self._camera_on = False  # stays on over a reconnection
         self._ws: ClientConnection | None = None  # while connected
+        # Not the token for the server: that must not reach other machines.
+        self._lan = LanLink(MAC, DEFAULT_TOKEN, self._receive_from_app)
+        self._call_over_lan = False  # whether the last call came from the app itself
+        self._last_heard = -math.inf
         self._toasts = 0  # shown so far
         self._dance: asyncio.Task | None = None
         self._tasks: set[asyncio.Task] = set()
@@ -160,6 +167,8 @@ class RemoteClient:
     async def run(self) -> None:
         """Stay connected, retrying every few seconds, until cancelled."""
         self._sim.agent_screen = False
+        self._start(self._lan.run())
+        self._start(self._stream_camera())
         try:
             while True:
                 try:
@@ -200,49 +209,74 @@ class RemoteClient:
             self._sim.traffic.add(
                 CHANNEL_REMOTE, "サーバーに接続しました", response=hello
             )
-            camera = self._start(self._stream_camera(ws))
+            self._last_heard = time.monotonic()
             self._ws = ws
             try:
                 await self._receive(ws)
             finally:
                 self._ws = None
-                camera.cancel()
 
     async def _receive(self, ws: ClientConnection) -> None:
         while True:
+            silence = time.monotonic() - self._last_heard
             try:
-                data = await asyncio.wait_for(ws.recv(), _HEARTBEAT_TIMEOUT_S)
+                data = await asyncio.wait_for(
+                    ws.recv(), max(_HEARTBEAT_TIMEOUT_S - silence, 0.0)
+                )
             except TimeoutError:
+                if time.monotonic() - self._last_heard < _HEARTBEAT_TIMEOUT_S:
+                    continue  # the app has been heard over the LAN
+                self._last_heard = time.monotonic()
                 _log.warning("サーバーから 10 秒間、何も届いていません")
                 self._start(self._show_toast("Heartbeat Timeout"))
                 continue
+            self._last_heard = time.monotonic()
             if isinstance(data, str) or not 0 < len(data) <= _MAX_MESSAGE:
                 continue
-            try:
-                reply = self.handle(data)
-            except Exception:  # a bad message must not end the connection
-                _log.exception("遠隔操作の命令を処理できませんでした")
-                self._log_message(data, None, ok=False)
-                continue
-            self._log_message(data, reply)
+            reply = self._carry_out(data, over_lan=False)
             if reply is not None:
-                await ws.send(reply)
+                await send_in_time(ws, reply, _SEND_TIMEOUT_S)
 
-    async def _stream_camera(self, ws: ClientConnection) -> None:
-        """Send pictures while the camera is on, until the connection ends."""
+    async def _receive_from_app(self, kind: int, payload: bytes) -> None:
+        """Handle a message of the direct connection like one from the server."""
+        self._last_heard = time.monotonic()
+        reply = self._carry_out(encode(kind, payload), over_lan=True)
+        if isinstance(reply, bytes):  # the app takes no text
+            await self._lan.send(reply[0], reply[HEADER_SIZE:])
+
+    def _carry_out(self, data: bytes, over_lan: bool) -> bytes | str | None:
+        if data[0] == DataType.REQUEST_CALL:
+            self._call_over_lan = over_lan
+        try:
+            reply = self.handle(data)
+        except Exception:  # a bad message must not end the connection
+            _log.exception("遠隔操作の命令を処理できませんでした")
+            self._log_message(data, None, over_lan, ok=False)
+            return None
+        self._log_message(data, reply, over_lan)
+        return reply
+
+    async def _send_to_server(self, message: bytes) -> bool:
+        return self._ws is not None and await send_in_time(
+            self._ws, message, _SEND_TIMEOUT_S
+        )
+
+    async def _stream_camera(self) -> None:
+        """Send pictures while the camera is on, to the app itself if possible."""
         last = -math.inf
-        with contextlib.suppress(WebSocketException):  # _session() reports it
-            while True:
-                await asyncio.sleep(_TICK_S)
-                period = _CAMERA_PERIOD_VIDEO_S if self._sim.video_shown else _CAMERA_PERIOD_S
-                if not self._camera_on or time.monotonic() - last < period:
-                    continue
-                yaw, pitch = (angle / 10 for angle in read_head(*self._sim.head_pose()))
-                await ws.send(encode(DataType.JPEG, draw_picture(self._sim.t, yaw, pitch)))
-                last = time.monotonic()
+        while True:
+            await asyncio.sleep(_TICK_S)
+            period = _CAMERA_PERIOD_VIDEO_S if self._sim.video_shown else _CAMERA_PERIOD_S
+            if not self._camera_on or time.monotonic() - last < period:
+                continue
+            last = time.monotonic()
+            yaw, pitch = (angle / 10 for angle in read_head(*self._sim.head_pose()))
+            jpeg = draw_picture(self._sim.t, yaw, pitch)
+            if not await self._lan.send(DataType.JPEG, jpeg):
+                await self._send_to_server(encode(DataType.JPEG, jpeg))
 
     def _log_message(
-        self, data: bytes, reply: bytes | str | None, ok: bool = True
+        self, data: bytes, reply: bytes | str | None, over_lan: bool, ok: bool = True
     ) -> None:
         kind = data[0]
         if kind == DataType.PING:
@@ -252,7 +286,7 @@ class RemoteClient:
             reply = str(Body(reply[HEADER_SIZE:]))
         self._sim.traffic.add(
             CHANNEL_REMOTE,
-            f"0x{kind:02x} {name}",
+            f"0x{kind:02x} {name}{' (LAN)' if over_lan else ''}",
             request=str(Body(data[HEADER_SIZE:])),
             response=reply or "",
             result="" if ok else "処理できませんでした",
@@ -297,6 +331,9 @@ class RemoteClient:
         elif kind == DataType.JPEG:
             if payload.startswith(_JPEG_START):
                 self._start(self._sim.set_video_frame(payload))
+        elif kind == DataType.APP_LAN_ADDRESS:
+            if endpoint := parse_endpoint(payload):
+                self._lan.set_endpoint(endpoint)
         elif kind in _JSON_COMMANDS:
             try:
                 content = json.loads(payload)
@@ -334,10 +371,11 @@ class RemoteClient:
         await self._sim.broadcast_state()
 
     async def _answer(self, kind: DataType) -> None:
-        if self._ws is None:
-            return
-        with contextlib.suppress(WebSocketException):  # _session() reports it
-            await self._ws.send(encode(kind))
+        if self._call_over_lan:
+            sent = await self._lan.send(kind, b"")
+        else:
+            sent = await self._send_to_server(encode(kind))
+        if sent:
             self._sim.traffic.add(
                 CHANNEL_REMOTE, f"0x{kind:02x} {kind.name}", response="本体から送信"
             )

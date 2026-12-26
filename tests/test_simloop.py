@@ -62,6 +62,37 @@ def test_thinking_bubble_is_not_speech() -> None:
     assert (frame["expression"], frame["speech_text"]) == (3, "考え中…")
 
 
+def _playback(sim: SimLoop) -> list[int]:
+    sim.play()
+    shown = []
+    while sim.rec_state == contract.REC_PLAYING:
+        shown.append(sim._tick(8)["frame_idx"])
+    return shown
+
+
+def test_recording_can_be_played_again() -> None:
+    sim = SimLoop(_noop)
+    sim.rec_start()
+    for _ in range(10):
+        sim._tick(8)
+    sim.rec_stop()
+    assert _playback(sim) == _playback(sim) == list(range(10))
+
+
+def test_robot_goes_on_during_playback() -> None:
+    sim = SimLoop(_noop)
+    sim.rec_start()
+    recorded = [sim._tick(8)["pan"] for _ in range(120)]
+    sim.rec_stop()
+    sim.set_target(0.5, None)
+    sim.speak("あ")  # 0.6 s of the 1.9 s
+    reminder = sim.create_reminder(1, "お茶", False)
+    sim.play()
+    assert [sim._tick(8)["pan"] for _ in range(120)] == recorded
+    assert reminder and not sim.speaking and sim.reminders.notices == ["お茶"]
+    assert abs(sim.head_pose()[0] - 0.5) < 0.02
+
+
 def test_fast_playback_still_shows_the_last_frame() -> None:
     frames: list[dict] = []
 

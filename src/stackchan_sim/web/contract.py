@@ -29,7 +29,11 @@ Client -> server messages (JSON objects), discriminated by ``type``:
     {"type": "play"}                                            # replay recording
     {"type": "pause"}
     {"type": "seek",        "index": <int>}                     # timeline scrub
-    {"type": "user_utterance", "text": <str>}                   # mic->STT result
+    {"type": "press", "area": "listen" | "monologue" | "battery" | "head"}
+                                  # AI_StackChan2: areas of the touch screen
+    {"type": "user_utterance", "text": <str>}                   # mic->STT result; ""
+                                  # after "listen" if nothing was understood
+    {"type": "set_battery", "level": 0-100, "charging": <bool>} # what "battery" says
     {"type": "dismiss_reminder"}                                # OK on the notice
     {"type": "touch", "intensity": [0-3, 0-3, 0-3]}             # official product: head
                                                     # touch zones, until the next message
@@ -41,7 +45,10 @@ Server -> client messages:
     telemetry_frame(...)  ->  {"type": "telemetry", ...}        # ~60 Hz, see below
     {"type": "state", "mode": ..., "servo": ..., "profile": ...,
                       "kp": ..., "kv": ..., "rec_state": ...,
-                      "rec_len": <int>}                         # on change / on connect
+                      "rec_len": <int>, "listening": <bool>,
+                      "monologue": <bool>, "head_fixed": <bool>,
+                      "battery_level": <int>, "battery_charging": <bool>}
+                                                                # on change / on connect
     {"type": "error", "message": <str>}
     {"type": "traffic", "all": <bool>, "entries": [...]}        # messages of external
                       # apps, oldest first; "all": the whole log (on connect and when
@@ -78,6 +85,8 @@ MSG_PLAY = "play"
 MSG_PAUSE = "pause"
 MSG_SEEK = "seek"
 MSG_USER_UTTERANCE = "user_utterance"
+MSG_PRESS = "press"
+MSG_SET_BATTERY = "set_battery"
 MSG_DISMISS_REMINDER = "dismiss_reminder"
 MSG_TOUCH = "touch"
 MSG_SHAKE = "shake"
@@ -99,6 +108,13 @@ REC_IDLE = "idle"
 REC_RECORDING = "recording"
 REC_PLAYING = "playing"
 REC_PAUSED = "paused"
+
+# --- touch screen of AI_StackChan2 ------------------------------------------ #
+AREA_LISTEN = "listen"  # top: start a voice conversation
+AREA_MONOLOGUE = "monologue"  # left: talk to itself every 40-69 s, or stop
+AREA_BATTERY = "battery"  # right: say the battery level
+AREA_HEAD = "head"  # middle: keep the idle head facing forward, or stop
+SCREEN_AREAS = (AREA_LISTEN, AREA_MONOLOGUE, AREA_BATTERY, AREA_HEAD)
 
 # --- avatar expressions ---------------------------------------------------- #
 # Index -> expression name mapping matching the AI_StackChan2 ``GET /face``
@@ -220,7 +236,8 @@ def telemetry_frame(
 
 def state_frame(
     *, mode: str, servo: str, profile: str, kp: float, kv: float,
-    rec_state: str, rec_len: int,
+    rec_state: str, rec_len: int, listening: bool, monologue: bool,
+    head_fixed: bool, battery_level: int, battery_charging: bool,
 ) -> dict:
     """Build a server->client state message (sent on connect and on change)."""
     return {
@@ -232,6 +249,11 @@ def state_frame(
         "kv": kv,
         "rec_state": rec_state,
         "rec_len": rec_len,
+        "listening": listening,
+        "monologue": monologue,
+        "head_fixed": head_fixed,
+        "battery_level": battery_level,
+        "battery_charging": battery_charging,
     }
 
 

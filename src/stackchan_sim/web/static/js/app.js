@@ -42,6 +42,9 @@ const dom = {
   ledCard: $('led-card'), leds: $('leds'),
   ttsToggle: $('tts-toggle'),
   listenBtn: $('listen-btn'),
+  screenCard: $('screen-card'), monologueBtn: $('monologue-btn'), headBtn: $('head-btn'),
+  batteryBtn: $('battery-btn'), batterySlider: $('battery-slider'), batteryValue: $('battery-value'),
+  chargingToggle: $('charging-toggle'),
   audioHint: $('audio-hint'),
   gaugePanHost: $('gauge-pan-host'),
   gaugeTiltHost: $('gauge-tilt-host'),
@@ -236,6 +239,11 @@ function onState(m) {
       dom.kvValue.textContent = m.kv.toFixed(3);
     }
     if (m.rec_state) updateRecState(m.rec_state, null, m.rec_len);
+    dom.monologueBtn.setAttribute('aria-pressed', m.monologue);
+    dom.headBtn.setAttribute('aria-pressed', m.head_fixed);
+    dom.batterySlider.value = m.battery_level;
+    dom.batteryValue.textContent = `${m.battery_level}%`;
+    dom.chargingToggle.checked = m.battery_charging;
   } finally {
     state.applyingState = false;
   }
@@ -319,6 +327,7 @@ function updateProfileStats(profileKey) {
   dom.speedRow.hidden = !p.m5stack;
   dom.ledCard.hidden = !p.m5stack;
   dom.touchCard.hidden = !p.m5stack;
+  dom.screenCard.hidden = p.m5stack; // AI_StackChan2 の画面
   dom.gazeModeCard.hidden = p.m5stack; // 製品版の顔は瞳を動かさない
   syncManualLabels();
 }
@@ -410,8 +419,22 @@ function bindControls() {
   dom.listenBtn.addEventListener('click', () => {
     if (!state.audio.sttSupported) return;
     const started = state.audio.startListening();
-    if (started) dom.listenBtn.textContent = '聞き取り中…';
+    if (!started) return;
+    dom.listenBtn.textContent = '聞き取り中…';
+    state.heard = false;
+    // 製品版には AI_StackChan2 の画面がないので、結果だけを送る
+    if (!dom.screenCard.hidden) wsSend({ type: 'press', area: 'listen' });
   });
+
+  // AI_StackChan2 の画面
+  for (const [btn, area] of [[dom.monologueBtn, 'monologue'], [dom.headBtn, 'head'], [dom.batteryBtn, 'battery']]) {
+    btn.addEventListener('click', () => wsSend({ type: 'press', area }));
+  }
+  const sendBattery = () => wsSend({
+    type: 'set_battery', level: parseInt(dom.batterySlider.value, 10), charging: dom.chargingToggle.checked,
+  });
+  dom.batterySlider.addEventListener('input', sendBattery);
+  dom.chargingToggle.addEventListener('change', sendBattery);
 
   // 構成 / サーボ
   dom.profileSelect.addEventListener('change', () => {
@@ -525,8 +548,15 @@ async function init() {
 
   // 音声 I/O（ブラウザ TTS / STT）
   state.audio = new SpeechIO();
-  state.audio.onTranscript = (text) => wsSend({ type: 'user_utterance', text });
-  state.audio.onListenEnd = () => { dom.listenBtn.textContent = 'マイクで話す'; };
+  state.audio.onTranscript = (text) => {
+    state.heard = true;
+    wsSend({ type: 'user_utterance', text });
+  };
+  state.audio.onListenEnd = () => {
+    dom.listenBtn.textContent = 'マイクで話す';
+    if (!state.heard) wsSend({ type: 'user_utterance', text: '' }); // 聞き取れなかった
+    state.heard = true;
+  };
   if (!state.audio.ttsSupported) dom.ttsToggle.disabled = true;
   if (!state.audio.sttSupported) {
     dom.listenBtn.disabled = true;

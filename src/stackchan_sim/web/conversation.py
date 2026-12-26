@@ -35,28 +35,29 @@ async def converse(sim: SimLoop, backend: ChatBackend | None, text: str) -> str:
     Without a backend the input is echoed (a simulator stub, not device
     behaviour). A failing backend gives one of the device's fixed failure replies.
     """
-    sim.chat_history.append({"role": "user", "content": text})
-    if len(sim.chat_history) > MAX_TURNS * 2:
-        del sim.chat_history[:2]
-    history = sim.chat_history  # replaced, not mutated, when the role changes
-    sim.chat_messages = request_messages(sim)
+    with sim.occupy():
+        sim.chat_history.append({"role": "user", "content": text})
+        if len(sim.chat_history) > MAX_TURNS * 2:
+            del sim.chat_history[:2]
+        history = sim.chat_history  # replaced, not mutated, when the role changes
+        sim.chat_messages = request_messages(sim)
 
-    reply: str | None = None
-    if backend is not None:
-        sim.show_face("doubt", THINKING_TEXT)
-        try:
-            # The leading empty user message is a device quirk; skip it here.
-            reply = await backend(sim.chat_messages[1:])
-        except Exception as exc:
-            unreadable = isinstance(exc, json.JSONDecodeError)
-            reply = UNREADABLE_TEXT if unreadable else FAILURE_TEXT
-            sim.show_face("sad", reply)
-            await asyncio.sleep(FAILURE_SECONDS)
-        finally:
-            sim.show_face(contract.EXPRESSION_BY_INDEX[contract.EXPRESSION_NEUTRAL])
-    if not reply:
-        reply = text
-    reply = reply.replace("\n", " ")
-    history.append({"role": "assistant", "content": reply})
-    sim.speak(reply)
-    return reply
+        reply: str | None = None
+        if backend is not None:
+            sim.show_face("doubt", THINKING_TEXT)
+            try:
+                # The leading empty user message is a device quirk; skip it here.
+                reply = await backend(sim.chat_messages[1:])
+            except Exception as exc:
+                unreadable = isinstance(exc, json.JSONDecodeError)
+                reply = UNREADABLE_TEXT if unreadable else FAILURE_TEXT
+                sim.show_face("sad", reply)
+                await asyncio.sleep(FAILURE_SECONDS)
+            finally:
+                sim.show_face(contract.EXPRESSION_BY_INDEX[contract.EXPRESSION_NEUTRAL])
+        if not reply:
+            reply = text
+        reply = reply.replace("\n", " ")
+        history.append({"role": "assistant", "content": reply})
+        sim.speak(reply)
+        return reply

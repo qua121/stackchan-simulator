@@ -299,6 +299,8 @@ body {
   box-shadow: var(--shadow);
 }
 .card.is-hidden { display: none; }
+.screen-buttons { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.btn[aria-pressed="true"] { border-color: var(--c-accent); color: var(--c-accent); }
 
 .card__title {
   margin: 0 0 var(--sp-3);

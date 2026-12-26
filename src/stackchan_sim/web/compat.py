@@ -139,7 +139,7 @@ class _OneAtATime:
             await self._app(scope, receive, send)
             return
         async with self._lock:
-            await self._sim.wait_until_silent()
+            await self._sim.wait_until_free()
             await self._app(scope, receive, send)
 
 

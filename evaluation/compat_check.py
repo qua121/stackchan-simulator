@@ -216,12 +216,53 @@ async def ai2():
         for _ in range(3600): f = fresh._tick(8); p.append((math.degrees(f["pan"]), math.degrees(f["tilt"])))
         w = [max(x) - min(x) for x in zip(*p[300:])]; return 20 < w[0] <= 31 and 12 < w[1] <= 21, w
     await item(U, "待機中に首を左右15度、上下10度まで動かす", "main.cpp:705-735", idle())
-    for n, s in [("独り言モード(画面の左を押す)", "1140-1160"), ("電池残量を話す(ボタン C)", "1122-1137"),
-                 ("ウェイクワードの有効化と登録", "1240-1290"), ("画面の上を押して音声で会話", "1170-1215"),
-                 ("画面の中央を押して首を正面に固定", "1310-1316"), ("音声合成に失敗したあとの /chat は busy を返す", "380-388"), ("Wi-Fi 未接続時の SmartConfig", "796-830"),
+    await screen(U)
+    for n, s in [                 ("ウェイクワードの有効化と登録", "1240-1290"), 
+                 ("音声合成に失敗したあとの /chat は busy を返す", "380-388"), ("Wi-Fi 未接続時の SmartConfig", "796-830"),
                  ("SD カードの wifi.txt と apikey.txt", "900-985"),
                  ("stack-chan.local の名前で接続", "23-25"), ("VOICEVOX の音声を実際に鳴らす", "Voicevox_tts")]:
         rec(U, n, "main.cpp:" + s, None, "コードを読んで判断。該当する実装なし")
+
+async def screen(U):
+    """画面の操作。長い待ち時間を縮めるため、20 倍の速さで動かす。"""
+    topics = "あなたは誰 楽しい 怒った 可愛い 悲しい 眠い ジョークを言って 泣きたい 怒ったぞ こんにちは お疲れ様 詩を書いて 疲れた お腹空いた 嫌いだ 苦しい 俳句を作って 歌をうたって".split()
+    asked = []
+    async def backend(messages): asked.append((sim._t, messages[-1]["content"])); await asyncio.sleep(.3); return "はい"
+    m = ConnectionManager(); sim = SimLoop(m.broadcast, speed=20)
+    s, t = await start(create_app(sim=sim, manager=m, chat=backend), PORT + 4)
+    async with connect(f"ws://127.0.0.1:{PORT + 4}/ws", max_queue=None) as ws:
+        async def drain():
+            async for _ in ws: pass
+        reader = asyncio.create_task(drain())
+        async def send(**k): await ws.send(json.dumps(k))
+        press = lambda area: send(type="press", area=area)
+        async def battery():
+            await send(type="set_battery", level=42, charging=False); await press("battery"); await until(lambda: sim.last_speech); a = sim.last_speech, sim.expression
+            await until(lambda: not sim.speaking); await send(type="set_battery", level=43, charging=True); await press("battery"); await until(lambda: "43" in sim.last_speech); return (a, sim.last_speech) == (("バッテリーのレベルは42％です。", 1), "充電中、バッテリーのレベルは43％です。"), (a, sim.last_speech)
+        await item(U, "電池残量を話す(ボタン C)", "main.cpp:1122-1137", battery())
+        async def mono():
+            await press("monologue"); await until(lambda: "独り言" in sim.last_speech); on, t0 = sim.last_speech, sim._t
+            await until(lambda: len(asked) > 1); a = list(asked); await asyncio.sleep(1); await press("monologue"); await until(lambda: "やめ" in sim.last_speech); n = len(asked)
+            await asyncio.sleep(4); gaps = [a[0][0] - t0, a[1][0] - a[0][0]]
+            return (on, sim.last_speech) == ("独り言始めます。", "独り言やめます。") and all(x in topics for _, x in a) and 18 < gaps[0] < 72 and 39 < gaps[1] < 72 and len(asked) == n, (a, gaps, len(asked) - n)
+        await item(U, "独り言モード(画面の左を押す)", "main.cpp:1140-1160", mono())
+        async def moved():
+            p = []
+            for _ in range(100): await asyncio.sleep(.01); p.append(math.degrees(sim._robot.pan))
+            return max(p) - min(p), max(map(abs, p))
+        async def head():
+            await send(type="set_mode", mode="idle"); a = await moved(); await press("head"); await asyncio.sleep(.3); b = await moved()
+            await press("head"); await asyncio.sleep(.2); c = await moved(); return a[0] > 8 and c[0] > 8 and b[1] < .5, (a, b, c)
+        await item(U, "画面の中央を押して首を正面に固定", "main.cpp:1310-1316", head())
+        async def listen():
+            await press("listen"); await until(lambda: sim.speech_text); await asyncio.sleep(.3); a = sim.expression, sim.speech_text, (await moved())[1] < .5
+            await send(type="user_utterance", text="天気は"); await until(lambda: sim.last_speech == "はい"); b = asked[-1][1]
+            await until(lambda: not sim.speaking); await press("listen"); await until(lambda: "御用" in sim.speech_text)
+            await send(type="user_utterance", text=""); await until(lambda: sim.expression == 4); t0 = time.monotonic(); c = sim.speech_text; await until(lambda: sim.expression == 0)
+            d = time.monotonic() - t0; return a == (1, "御用でしょうか？", True) and b == "天気は" and c == "聞き取れませんでした" and 1.8 < d < 2.3, (a, b, c, d)
+        await item(U, "画面の上を押して音声で会話", "main.cpp:1170-1215", listen())
+        reader.cancel()
+    s.should_exit = True; await t
 
 # ---- 2. M5Stack 製品版 --------------------------------------------------------
 def frame(kind, payload=b""): return bytes([kind]) + len(payload).to_bytes(4, "big") + payload

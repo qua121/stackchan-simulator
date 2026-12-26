@@ -243,6 +243,12 @@ curl -H "Content-Type: text/plain" --data "あなたは猫です" "http://127.0.
 始める場合は `--no-memory` を付けるか、このファイルを消してください。実機と違い、
 `/apikey_set` の API キーは保存しません。`run_web_dashboard.py` でも同じです。
 
+実機の画面を押す操作は、ダッシュボードの「本体の画面」と「マイクで話す」で試せます
+（M5Stack 製品版の構成を除く）。独り言（40〜69 秒おきに決まった言葉を LLM に送って答えを話す）、
+電池残量の読み上げ、首の正面への固定、音声での会話です。考え中や聞き取り中は、実機と同じく
+ほかの操作に反応せず、API の応答を待たせます。独り言は、LLM を設定していると止めるまで
+呼び出し続けるため、料金にご注意ください。ウェイクワードには対応していません。
+
 起動時は待機モードで、実機のように首を左右15度、上下10度の範囲で動かします。止める場合は
 `--no-idle-motion` を付けるか、ダッシュボードで「手動」を選んでください。
 
@@ -348,6 +354,7 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 | `src/stackchan_sim/idle.py` | 待機中の首の動き（AI_StackChan2 の動作を参考） |
 | `src/stackchan_sim/web/m5stack_mcp.py` | M5Stack 製品版の MCP ツール（HTTP で提供） |
 | `src/stackchan_sim/web/m5stack_remote.py` | M5Stack 製品版の遠隔操作（本体側の接続） |
+| `src/stackchan_sim/web/ai_stackchan_screen.py` | AI_StackChan2 の画面の操作（独り言、電池残量など） |
 | `src/stackchan_sim/web/device_memory.py` | 再起動後も残る設定（音量、声、役割、名前） |
 | `src/stackchan_sim/web/traffic.py` | 外部のアプリとの通信ログ |
 | `src/stackchan_sim/web/m5stack_relay.py` | 遠隔操作を手元で試すための中継サーバー |

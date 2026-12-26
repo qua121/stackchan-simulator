@@ -37,6 +37,8 @@ MUTATIONS = [
      "product", "待機中の表情の変化"),
     (f"{SRC}/web/simloop.py", "        self.memory.store(role=self.role)\n", "",
      "ai2", "役割が再起動後も残る"),
+    (f"{SRC}/web/ai_stackchan_screen.py", "_MONOLOGUE_S = (40, 69)", "_MONOLOGUE_S = (10, 30)",
+     "ai2", "独り言モード(画面の左を押す)"),
 ]
 
 

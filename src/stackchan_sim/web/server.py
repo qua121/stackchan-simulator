@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+from collections.abc import Coroutine
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -30,7 +31,7 @@ from starlette.websockets import WebSocketState
 
 from ..m5stack_motion import DEFAULT_SPRING, spring_for_speed
 from . import ai, contract, m5stack_mcp
-from .conversation import converse
+from .ai_stackchan_screen import Screen
 from .m5stack_remote import RemoteClient
 from .simloop import SimLoop
 from .traffic import CHANNEL_MCP, LogHttp
@@ -108,6 +109,8 @@ def _dispatch(loop: SimLoop, msg: dict) -> bool:
     elif mtype == contract.MSG_SHAKE:
         loop.shake()
         return False
+    elif mtype == contract.MSG_SET_BATTERY:
+        loop.set_battery(msg["level"], msg["charging"])
     elif mtype == contract.MSG_PAUSE:
         loop.pause()
     elif mtype == contract.MSG_SEEK:
@@ -140,16 +143,28 @@ def create_app(
     if chat is None:
         chat = ai.from_env().chat  # swappable LLM; None -> echo
 
+    screen = Screen(sim, chat)
+    screen_tasks: set[asyncio.Task] = set()
+
+    async def use_screen(ws: WebSocket, action: Coroutine) -> None:
+        """Carry out a press or an utterance, reporting errors to the page."""
+        try:
+            await action
+        except Exception as exc:
+            with contextlib.suppress(Exception):  # the page may be gone
+                await ws.send_json({"type": contract.MSG_ERROR, "message": str(exc)})
+
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
         tasks = [asyncio.create_task(sim.run())]
         if remote is not None:
             tasks.append(asyncio.create_task(remote.run()))
+        tasks.append(asyncio.create_task(screen.run()))
         try:
             yield
         finally:
             sim.stop()
-            for task in tasks:
+            for task in [*tasks, *screen_tasks]:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
@@ -230,11 +245,16 @@ def create_app(
                         contract.traffic_message([], everything=True)
                     )
                     continue
-                # Mic->STT result: run it through the chat component, then speak.
+                # These take a while; other messages go on meanwhile.
+                action = None
                 if msg.get("type") == contract.MSG_USER_UTTERANCE:
-                    text = str(msg.get("text", ""))
-                    if text:
-                        await converse(sim, chat, text)
+                    action = screen.hear(str(msg.get("text", "")))
+                elif msg.get("type") == contract.MSG_PRESS:
+                    action = screen.press(msg.get("area"))
+                if action is not None:
+                    task = asyncio.create_task(use_screen(ws, action))
+                    screen_tasks.add(task)
+                    task.add_done_callback(screen_tasks.discard)
                     continue
                 try:
                     changed = _dispatch(sim, msg)

@@ -19,6 +19,14 @@ SRC = "src/stackchan_sim"
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/esp32_http.py", "            line = b\"\".join(\n                bytes([c]) if c < 0x80 else b\"%%%02X\" % c for c in line\n            )\n", "",
+     "detail", "URL に日本語をそのまま書いた要求を受ける"),
+    (f"{SRC}/web/esp32_http.py", "        return previous\n", "        return split_args(query)\n",
+     "detail", "本文のない POST は、前の要求の引数を使う"),
+    (f"{SRC}/web/esp32_http.py", "(form + split_args(query))", "(split_args(query) + form)",
+     "detail", "フォームの引数は URL の引数より先で、改行は LF になる"),
+    (f"{SRC}/web/ai_stackchan_screen.py", "_BEEP_S = 0.5", "_BEEP_S = 0.0",
+     "detail", "画面の右を押すと、音が鳴り終わる0.5秒後に表情が変わり、1秒後に話す"),
     (f"{SRC}/web/conversation.py", "_DOCUMENT_BYTES = 10240", "_DOCUMENT_BYTES = 20480",
      "scenario3", "長すぎる役割を設定する"),
     (f"{SRC}/web/ai/llm_openai.py", "timeout: float = 65.0", "timeout: float = 30.0",

@@ -606,6 +606,7 @@ async function init() {
     state.heard = true;
     wsSend({ type: 'user_utterance', text });
   };
+  state.audio.onRecorded = () => wsSend({ type: 'recorded' });
   state.audio.onListenEnd = () => {
     dom.listenBtn.textContent = 'マイクで話す';
     if (!state.heard) wsSend({ type: 'user_utterance', text: '' }); // 聞き取れなかった

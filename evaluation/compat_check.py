@@ -388,7 +388,8 @@ async def product():
         w = [f["avatar"]["left_eye"]["weight"] for f in run(12)]; n = sum(a == 100 and b == 25 for a, b in zip(w, w[1:]))
         return n == 2 and set(w) == {25, 100}, (n, sorted(set(w)))
     await item(P, "瞬き (5.2〜5.7 秒おき)", "blink.h", blink())
-    async def breath(): y = [f["avatar"]["mouth"]["y"] for f in run(7)]; return min(y) < -10 and max(y) > 10, (min(y), max(y))
+    async def breath():  # 待機中の表情で口の位置も変わるので、その分を引く
+        y = [sim._tick(8)["avatar"]["mouth"]["y"] - sim.avatar.mouth.y for _ in range(440)]; return min(y) < -10 and max(y) > 10, (min(y), max(y))
     await item(P, "呼吸で顔が上下する", "breath.h", breath())
     async def pet():
         a = sim.head_angles()
@@ -399,8 +400,28 @@ async def product():
     async def shake():
         sim.shake(); f = run(.2)[-1]["avatar"]["decorations"]; e = run(4.5)[-1]["avatar"]["decorations"]; return f["dizzy"] is not None and e["dizzy"] is None, f
     await item(P, "本体を振ると目を回し、元に戻る", "imu.h", shake())
-    for n, src in [("待機中の表情の変化", "idle_expression.h"), ("待機中の首の動き", "idle_motion.h"),
-                   ("止まったあとに首の力を抜く", "servo.cpp:60-68"), ("首が押さえられたときの保護", "hal_servo.cpp"),
+    async def idleface():
+        """240秒の目と口の変化。変わった時刻の間隔は、公式の 2〜6 秒より短くならない。"""
+        sim.reset(); fs = [f["avatar"] for f in run(240)]
+        s = [(f["left_eye"]["x"], f["right_eye"]["x"], f["mouth"]["rotation"]) for f in fs]
+        at = [i / 60 for i, (a, b) in enumerate(zip(s, s[1:])) if a != b]; gaps = [b - a for a, b in zip(at, at[1:])]
+        x = [a for a, _, _ in s]; r = [c for _, _, c in s]
+        ok = (all(a == b for a, b, _ in s) and -20 <= min(x) < -10 and 10 < max(x) <= 20 and any(r) and max(map(abs, r)) <= 30
+              and (0, 0, 0) in s[60:] and min(gaps) > 1.9 and 3 < st.median(gaps) < 6)
+        return ok, (min(x), max(x), min(r), max(r), round(min(gaps), 2), round(st.median(gaps), 2))
+    await item(P, "待機中の表情の変化", "idle_expression.h", idleface())
+    async def idlehead():
+        """240秒の首の角度。止まった状態から動き出す間隔は、公式の 4〜8 秒より短くならない。"""
+        sim.reset(); sim.set_mode("idle"); fs = run(240); sim.set_mode("manual")
+        yaw = [-math.degrees(f["pan"]) for f in fs]; pitch = [math.degrees(f["tilt"]) for f in fs]
+        moving = [max(abs(a - yaw[i]), abs(b - pitch[i])) > .7 for i, (a, b) in enumerate(zip(yaw[12:], pitch[12:]))]
+        at = [i * .016 for i, (a, b) in enumerate(zip(moving, moving[1:])) if b and not a and not any(moving[max(0, i - 30):i])]
+        gaps = [b - a for a, b in zip(at, at[1:])]
+        ok = (-81 < min(yaw) < -20 and 20 < max(yaw) < 81 and min(pitch) > 2 and 35 < max(pitch) < 61
+              and .7 < at[0] < 1.3 and min(gaps) > 3.7 and 4 < st.median(gaps) < 9)
+        return ok, [round(v, 1) for v in (min(yaw), max(yaw), min(pitch), max(pitch), at[0], min(gaps), st.median(gaps))]
+    await item(P, "待機中の首の動き", "idle_motion.h", idlehead())
+    for n, src in [("止まったあとに首の力を抜く", "servo.cpp:60-68"), ("首が押さえられたときの保護", "hal_servo.cpp"),
                    ("会話サーバー (xiaozhi) への接続", "xiaozhi application.cc"), ("会話: 聞き取りと文字起こしの表示", "stackchan_display.cc"),
                    ("会話: 届いた音声を鳴らし、口を動かす", "stackchan_display.cc"), ("会話: サーバーの emotion による表情", "stackchan_display.cc:321-379"),
                    ("会話: 答えの文の吹き出し", "stackchan_display.cc:381-401"), ("画面を押して会話を始める、終える", "stackchan_display.cc:256-267"),

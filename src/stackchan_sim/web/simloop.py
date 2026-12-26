@@ -24,6 +24,7 @@ from .. import ik, params
 from ..controller import ServoController, set_pd_gains
 from ..idle import IdleMotion
 from ..m5stack_avatar import Avatar
+from ..m5stack_idle import IdleHead
 from ..m5stack_motion import (
     DEFAULT_SPRING,
     HeadMotion,
@@ -230,6 +231,9 @@ class SimLoop:
                 self.gaze_target, pivot, self._robot.limits
             )
             gaze_err = self._gaze_error(pivot)
+        elif mode == contract.MODE_IDLE and self._motion is not None:
+            self._move_idle_head()
+            gaze_err = None
         elif mode == contract.MODE_IDLE:
             home = (self.manual_pan, self.manual_tilt)
             pan, tilt = self._idle.target(self._t, home)
@@ -238,7 +242,7 @@ class SimLoop:
             pan, tilt = self.manual_pan, self.manual_tilt
             gaze_err = None
         for i in range(substeps):
-            if mode == contract.MODE_MANUAL and self._motion is not None:
+            if mode != contract.MODE_GAZE and self._motion is not None:
                 pan, tilt = self._motion.target(self._t + i * self._robot.dt)
             self._controller.command(pan, tilt)
             self._robot.step()
@@ -335,6 +339,10 @@ class SimLoop:
         self._idle = IdleMotion(*pose, limits=limits)
         profile = params.MASS_PROFILES[self.profile]
         self._motion = HeadMotion(*pose, limits) if profile.m5stack_motion else None
+        if self._motion is not None:
+            self._idle_head = IdleHead(
+                self._t, self._motion.yaw.limits, self._motion.pitch.limits
+            )
 
     def set_target(
         self,
@@ -428,9 +436,25 @@ class SimLoop:
         if not self._reacting:
             self._restart_motion()
             self._reacting = True
+        self._spring_to(yaw, pitch, spring)
+
+    def _spring_to(self, yaw: int, pitch: int, spring: tuple[float, float]) -> None:
+        """Start a move without changing the manual target."""
         now_yaw, now_pitch = to_device(*self.head_pose())
         self._motion.yaw.move(yaw, now_yaw, spring)
         self._motion.pitch.move(pitch, now_pitch, spring)
+
+    def _move_idle_head(self) -> None:
+        """Let the idle product's head look around, except while it speaks."""
+        if self.speaking:
+            self._idle_head.restart(self._t)
+            return
+        move = self._idle_head.next_move(
+            self._t, self.head_angles(), self.head_is_moving
+        )
+        if move is not None:
+            yaw, pitch, speed = move
+            self._spring_to(yaw, pitch, spring_for_speed(speed))
 
     def set_leds(
         self, left: tuple[int, int, int], right: tuple[int, int, int]

@@ -44,8 +44,13 @@ class IdleMotion:
         self._t0 = t
         self._duration = 0.0
 
-    def target(self, t: float, home: tuple[float, float]) -> tuple[float, float]:
-        """Target at time ``t`` (s), moving around the ``home`` pose (rad)."""
+    def target(
+        self, t: float, home: tuple[float, float], fixed: bool = False
+    ) -> tuple[float, float]:
+        """Target at time ``t`` (s), moving around the ``home`` pose (rad).
+
+        If ``fixed``, the head goes to that pose after the present move and stays.
+        """
         if t >= self._next_gaze:
             pan_gaze, tilt_gaze = (self._rng.uniform(-1.0, 1.0) for _ in range(2))
             self._offset = (
@@ -54,17 +59,19 @@ class IdleMotion:
             )
             self._next_gaze = t + 0.5 + 0.1 * self._rng.randrange(20)
         if t >= self._t0 + self._duration + PAUSE_S:
-            self._begin_move(t, home)
+            self._begin_move(t, home, (0, 0) if fixed else self._offset)
         if t >= self._t0 + self._duration:
             return self._goal
         progress = _ease_in_out((t - self._t0) / self._duration)
         pan, tilt = (a + (b - a) * progress for a, b in zip(self._start, self._goal))
         return pan, tilt
 
-    def _begin_move(self, t: float, home: tuple[float, float]) -> None:
+    def _begin_move(
+        self, t: float, home: tuple[float, float], offset: tuple[int, int]
+    ) -> None:
         limits = self._limits
-        pan = home[0] + math.radians(self._offset[0])
-        tilt = home[1] + math.radians(self._offset[1])
+        pan = home[0] + math.radians(offset[0])
+        tilt = home[1] + math.radians(offset[1])
         self._start = self._goal
         self._goal = (
             min(max(pan, limits.pan_min), limits.pan_max),

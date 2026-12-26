@@ -12,10 +12,11 @@ run in the same loop), so no locking is required.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import math
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Awaitable, Callable
 
 import numpy as np
@@ -111,6 +112,14 @@ class SimLoop:
         self.chat_history: list[dict[str, str]] = []
         self.chat_messages: list[dict[str, str]] = []
         self.api_keys: dict[str, str] = {}
+
+        # AI_StackChan2's touch screen; see web/ai_stackchan_screen.py.
+        self.listening = False
+        self.monologue_at: float | None = None  # sim time to talk to itself, or off
+        self.head_fixed = False
+        self.battery_level = 100
+        self.battery_charging = False
+        self._occupied = 0  # number of activities that keep it from noticing others
 
         # Messages of external apps; kept over reset().
         self.traffic = TrafficLog()
@@ -241,7 +250,8 @@ class SimLoop:
             gaze_err = None
         elif mode == contract.MODE_IDLE:
             home = (self.manual_pan, self.manual_tilt)
-            pan, tilt = self._idle.target(self._t, home)
+            fixed = self.head_fixed or self.listening
+            pan, tilt = self._idle.target(self._t, home, fixed)
             gaze_err = None
         else:
             pan, tilt = self.manual_pan, self.manual_tilt
@@ -267,15 +277,20 @@ class SimLoop:
         return 0.5 + 0.5 * math.sin(2.0 * math.pi * 8.0 * self._t)
 
     @property
-    def _is_product(self) -> bool:
+    def is_product(self) -> bool:
         return params.MASS_PROFILES[self.profile].m5stack_motion
+
+    @property
+    def t(self) -> float:
+        """Simulated time (s); starts again at 0 after a reset."""
+        return self._t
 
     def _reminder_notice(self) -> str | None:
         return self.reminders.notices[-1] if self.reminders.notices else None
 
     def _avatar_frame(self, speaking: bool) -> dict | None:
         """The product's face, or None for the other configurations."""
-        if not self._is_product:
+        if not self.is_product:
             return None
         self._avatar_t += self._frame_s
         return self.avatar.frame(self._avatar_t, speaking, self.agent_screen)
@@ -407,7 +422,7 @@ class SimLoop:
         return Reactions(self, contract.EXPRESSION_BY_INDEX.index("happy"))
 
     def _update_reactions(self) -> None:
-        if not (self.agent_screen and self._is_product):
+        if not (self.agent_screen and self.is_product):
             return
         self._reactions.update(self._t)
         if (
@@ -425,7 +440,7 @@ class SimLoop:
 
     def shake(self) -> None:
         """Shake the body."""
-        if self.agent_screen and self._is_product:
+        if self.agent_screen and self.is_product:
             self._reactions.shake()
 
     def head_angles(self) -> tuple[int, int]:
@@ -509,6 +524,8 @@ class SimLoop:
         limits = params.MASS_PROFILES[profile].limits
         self.manual_pan = min(max(self.manual_pan, limits.pan_min), limits.pan_max)
         self.manual_tilt = min(max(self.manual_tilt, limits.tilt_min), limits.tilt_max)
+        self.monologue_at = None
+        self.head_fixed = False
         self._rebuild()
 
     # -- avatar / speech / device settings (HTTP-compat layer) ------------- #
@@ -540,9 +557,28 @@ class SimLoop:
         self.set_expression(contract.EXPRESSION_BY_INDEX.index(expression))
         self.speech_text = bubble
 
-    async def wait_until_silent(self) -> None:
-        """Wait for the current utterance to end (returns if the loop is stopped)."""
-        while self.speaking and self._running:
+    @property
+    def occupied(self) -> bool:
+        """Whether it listens, thinks or is about to speak."""
+        return self._occupied > 0
+
+    @contextlib.contextmanager
+    def occupy(self) -> Iterator[None]:
+        self._occupied += 1
+        try:
+            yield
+        finally:
+            self._occupied -= 1
+
+    def set_battery(self, level: int, charging: bool) -> None:
+        if type(level) is not int or not 0 <= level <= 100:
+            raise ValueError(f"battery level out of range: {level!r}")
+        self.battery_level = level
+        self.battery_charging = bool(charging)
+
+    async def wait_until_free(self) -> None:
+        """Wait until it is silent and not occupied (or the loop is stopped)."""
+        while (self.speaking or self.occupied) and self._running:
             await asyncio.sleep(1.0 / contract.TELEMETRY_HZ)
 
     def set_expression(self, index: int) -> None:
@@ -601,6 +637,8 @@ class SimLoop:
         self.speaking = False
         self._speech_until = 0.0
         self.last_speech = ""
+        self.monologue_at = None
+        self.head_fixed = False
         self.avatar = Avatar()
         self._reactions = self._new_reactions()
         self._clear_leds()
@@ -669,4 +707,9 @@ class SimLoop:
             kv=self.kv,
             rec_state=self.rec_state,
             rec_len=len(self._frames),
+            listening=self.listening,
+            monologue=self.monologue_at is not None,
+            head_fixed=self.head_fixed,
+            battery_level=self.battery_level,
+            battery_charging=self.battery_charging,
         )

@@ -138,6 +138,28 @@
           <p class="hint" id="audio-hint">ブラウザの音声合成・音声認識を使用します（対応ブラウザのみ）。</p>
         </section>
 
+        <!-- AI_StackChan2 の画面 -->
+        <section class="card" id="screen-card" hidden>
+          <h2 class="card__title">本体の画面</h2>
+          <div class="screen-buttons">
+            <button class="btn" id="monologue-btn" aria-pressed="false">独り言</button>
+            <button class="btn" id="head-btn" aria-pressed="false">首を正面に固定</button>
+            <button class="btn" id="battery-btn">電池残量を話す</button>
+          </div>
+          <div class="slider-row">
+            <div class="slider-row__head">
+              <span class="slider-row__name">電池残量</span>
+              <span class="slider-row__value" id="battery-value">100%</span>
+            </div>
+            <input type="range" id="battery-slider" class="slider" min="0" max="100" step="1" value="100" aria-label="電池残量" />
+          </div>
+          <label class="toggle-row">
+            <input type="checkbox" id="charging-toggle" />
+            <span>充電中</span>
+          </label>
+          <p class="hint">独り言は 40〜69 秒おきに LLM を呼び出します。首の固定は待機モードで効きます。</p>
+        </section>
+
         <!-- PDゲイン -->
         <section class="card">
           <h2 class="card__title">PDゲイン</h2>

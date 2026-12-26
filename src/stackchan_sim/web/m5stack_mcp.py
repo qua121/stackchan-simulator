@@ -13,7 +13,7 @@ Differences from the device:
 * The device exchanges these JSON-RPC messages with its xiaozhi server over that
   service's own connection. Here a client on the PC connects with MCP's Streamable
   HTTP transport instead: ``POST /mcp``, one JSON response per request.
-* Of xiaozhi's general tools, only the firmware upgrade is missing. The network,
+* The firmware upgrade downloads and checks the file but installs nothing. The network,
   the ids and the details of the chip and the firmware are placeholders.
 * Messages the device silently drops get HTTP 400, and string ids are accepted.
 
@@ -35,6 +35,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from ..m5stack_motion import read_head, spring_for_speed
+from .m5stack_firmware import upgrade_firmware
 from .m5stack_pictures import (
     MAC,
     UUID,
@@ -287,6 +288,12 @@ _TOOLS: dict[
     ),
     "self.get_system_info": (_get_system_info, "Details of the chip, firmware, screen and network", {}),
     "self.reboot": (reboot, "Restart the device", {}),
+    "self.upgrade_firmware": (
+        upgrade_firmware,
+        "Download the firmware at a URL, install it and restart the device",
+        # The firmware gives a description where its library takes the default value.
+        {"url": {"type": "string", "default": "Where to get the firmware"}},
+    ),
     "self.screen.get_info": (
         _get_screen_info,
         "Width and height of the screen, and whether it is monochrome",
@@ -312,6 +319,7 @@ _TOOLS: dict[
 _USER_TOOLS = {
     "self.get_system_info",
     "self.reboot",
+    "self.upgrade_firmware",
     "self.screen.get_info",
     "self.screen.snapshot",
     "self.screen.preview_image",

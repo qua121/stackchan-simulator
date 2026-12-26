@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 import pytest
 from websockets.asyncio.server import serve
 
-from stackchan_sim.web import contract, m5stack_agent
+from stackchan_sim.web import contract, m5stack_agent, m5stack_firmware
 from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.simloop import SimLoop
 
@@ -141,6 +141,26 @@ def test_a_conversation_ends_the_sleep() -> None:
         server.sim._tick(8)
         assert server.sim.speech_text == ""
         server.sim.reset()
+
+    _talk(scenario)
+
+
+def test_an_upgrade_ends_the_conversation(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(m5stack_firmware, "_NOTICE_S", 0.05)
+    monkeypatch.setattr(m5stack_firmware, "_BEFORE_DOWNLOAD_S", 0.05)
+
+    async def scenario(server: Server) -> None:
+        call = {"name": "self.upgrade_firmware", "arguments": {"url": "nonsense"}}
+        request = {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": call}
+        await server.say(type="mcp", payload=request)
+        await asyncio.wait_for(server.ws.wait_closed(), 5)
+        assert server.sent[-1]["payload"]["id"] == 5
+        await asyncio.sleep(0.3)
+        assert server.sim.conversation == contract.CONVERSATION_IDLE
+        assert server.sim.speech_text == m5stack_firmware.FAILED_TEXT
+        server.agent._last_press = float("-inf")
+        await server.agent.press()  # does nothing until the device is restarted
+        assert server.sim.conversation == contract.CONVERSATION_IDLE
 
     _talk(scenario)
 

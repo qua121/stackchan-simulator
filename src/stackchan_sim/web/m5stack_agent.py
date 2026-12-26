@@ -85,6 +85,7 @@ class AgentClient:
         self._recording = False  # whether the server has been told to listen
         self._mcp_turn = asyncio.Lock()  # one tool at a time, in the order received
         sim.on_reset.append(self._reboot)
+        sim.on_hang_up = self._hang_up
         sim.conversation = contract.CONVERSATION_IDLE
 
     async def run(self) -> None:
@@ -99,7 +100,7 @@ class AgentClient:
     async def press(self) -> None:
         """Press the face: start a conversation, interrupt speech, or end it."""
         now = time.monotonic()
-        if now - self._last_press < _PRESS_INTERVAL_S:
+        if self._sim.upgrading or now - self._last_press < _PRESS_INTERVAL_S:
             return
         self._last_press = now
         state = self._sim.conversation
@@ -109,6 +110,14 @@ class AgentClient:
             await self._send({"type": "abort"})
         elif state == contract.CONVERSATION_LISTENING and self._ws is not None:
             await self._ws.close()
+
+    async def _hang_up(self) -> None:
+        """End the conversation and wait until it has ended."""
+        ws = self._ws
+        if ws is not None:
+            await ws.close()
+            while self._ws is ws or self._sim.conversation != contract.CONVERSATION_IDLE:
+                await asyncio.sleep(0.01)
 
     async def hear(self, opus: bytes) -> None:
         """Pass on one packet of sound from a page's microphone."""

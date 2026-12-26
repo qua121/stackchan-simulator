@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import pytest
 from websockets.asyncio.server import serve
@@ -156,6 +157,7 @@ def test_dance_plays_keyframes_and_is_replaced(client, sim) -> None:
         assert _device_angles(sim) == (200, 30)  # a missing pitch means 0: the limit
         assert sim.avatar.left_eye.weight == 80
         assert sim.avatar.right_eye.weight == 0
+        sim._tick(200)  # the time of the fade
         assert (sim.leds[0], sim.leds[11]) == ((16, 32, 48), (0, 0, 0))
         await asyncio.sleep(0.03)
         assert _device_angles(sim) == (-200, 30)
@@ -164,6 +166,31 @@ def test_dance_plays_keyframes_and_is_replaced(client, sim) -> None:
         assert _device_angles(sim) == (100, 30)
 
     asyncio.run(scenario())
+
+
+def test_retry_time_counts_from_the_last_attempt(sim, monkeypatch) -> None:
+    monkeypatch.setattr(m5stack_remote, "_RETRY_S", 0.4)
+    monkeypatch.setattr(m5stack_remote, "_RETRY_CHECK_S", 0.0)
+
+    async def gap(connected_for: float) -> float:
+        """Time from a lost connection to the next one."""
+        times: asyncio.Queue = asyncio.Queue()
+
+        async def server(ws) -> None:
+            times.put_nowait(time.monotonic())
+            await asyncio.sleep(connected_for)
+            times.put_nowait(time.monotonic())
+
+        async with serve(server, "127.0.0.1", 0) as listening:
+            port = listening.sockets[0].getsockname()[1]
+            task = asyncio.create_task(RemoteClient(sim, f"http://127.0.0.1:{port}").run())
+            _start, lost, again = [await asyncio.wait_for(times.get(), 5) for _ in range(3)]
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        return again - lost
+
+    assert asyncio.run(gap(0.6)) < 0.2
+    assert 0.3 < asyncio.run(gap(0.0)) < 0.7
 
 
 def test_connects_and_reconnects_like_the_device(sim, monkeypatch) -> None:

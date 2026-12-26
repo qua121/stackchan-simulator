@@ -11,7 +11,7 @@ A binary message is ``[type: 1 byte][payload length: 4 bytes, big endian][payloa
 like the device, the client takes everything after the header as the payload.
 
 Not simulated: audio, camera pictures, received pictures, calls, the direct LAN
-connection and continuous rotation of the yaw servo. LEDs change at once instead of fading.
+connection and continuous rotation of the yaw servo.
 """
 
 from __future__ import annotations
@@ -51,6 +51,7 @@ DEFAULT_TOKEN = "hi-stack-chan"
 HEADER_SIZE = 5
 _MAX_MESSAGE = 256 * 1024
 _RETRY_S = 5.0
+_RETRY_CHECK_S = 0.25
 _HEARTBEAT_TIMEOUT_S = 10.0
 _ANGLE_SYNC_S = 2.0  # commands closer together than this keep the head's momentum
 _BUBBLE_S = 6.0
@@ -140,6 +141,7 @@ class RemoteClient:
         self._make_token = make_token
         self._device_name = "StackChan"
         self._connected: bool | None = None  # None before the first attempt
+        self._last_attempt = -math.inf  # when it last connected or failed to
         self._last_motion = -math.inf
         self._sync_angle = True
         self._dance: asyncio.Task | None = None
@@ -163,19 +165,25 @@ class RemoteClient:
                             response=str(exc),
                             ok=False,
                         )
-                await asyncio.sleep(_RETRY_S)
+                # Counted from the last attempt, not from the loss of the connection.
+                wait = self._last_attempt + _RETRY_S - time.monotonic()
+                await asyncio.sleep(max(wait, _RETRY_CHECK_S))
         finally:
             for task in self._tasks:
                 task.cancel()
             self._sim.agent_screen = True
 
     async def _session(self) -> None:
-        async with connect(
-            websocket_url(self._server_url),
-            additional_headers={"Authorization": self._make_token()},
-            ping_interval=None,  # the server checks the connection, not the device
-            max_size=None,
-        ) as ws:
+        try:
+            connection = await connect(
+                websocket_url(self._server_url),
+                additional_headers={"Authorization": self._make_token()},
+                ping_interval=None,  # the server checks the connection, not the device
+                max_size=None,
+            )
+        finally:
+            self._last_attempt = time.monotonic()
+        async with connection as ws:
             _log.info("遠隔操作サーバーに接続しました: %s", self._server_url)
             hello = '{"type":"hello", "msg":"Hello from StackChan!"}'
             await ws.send(hello)

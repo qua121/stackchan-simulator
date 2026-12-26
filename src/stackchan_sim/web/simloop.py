@@ -119,6 +119,7 @@ class SimLoop:
         self.video_frame = b""  # JPEG
         # A picture on top of the face until this time (sim time), or None.
         self._preview_until: float | None = None
+        self._sounds: list[str] = []  # not sent to the pages yet
         self.preview_message: dict | None = None  # with the latest such picture
         self._snapshots: dict[int, asyncio.Future[bytes]] = {}  # asked of the pages
         self._snapshot_ids = itertools.count(1)
@@ -201,6 +202,11 @@ class SimLoop:
                         if playing and self.rec_state != contract.REC_PLAYING:
                             break  # show the last frame of the recording
                     await self._broadcast(frame)
+                    sounds, self._sounds = self._sounds, []
+                    for name in sounds:
+                        await self._broadcast(
+                            contract.sound_message(name, self.output_volume)
+                        )
                     if self._preview_until is not None and self._t >= self._preview_until:
                         self._preview_until = None
                         await self.broadcast_state()
@@ -226,7 +232,8 @@ class SimLoop:
         """Advance one telemetry frame and return the message to broadcast."""
         gaze_err = self._advance(substeps)
         self._t += substeps * self._robot.dt
-        self.reminders.update(self._t)
+        if self.reminders.update(self._t):
+            self.play_sound(contract.SOUND_NOTIFICATION)
         self._update_leds()
         self._update_reactions()
         self._update_sleep()
@@ -595,6 +602,10 @@ class SimLoop:
         await self._broadcast(
             contract.audio_message(opus, sample_rate, self.output_volume)
         )
+
+    def play_sound(self, name: str) -> None:
+        """Let the pages play a sound effect with the next frame."""
+        self._sounds.append(name)
 
     async def show_video(self, shown: bool) -> None:
         """Show or hide the pictures from the remote control app."""

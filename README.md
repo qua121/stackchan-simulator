@@ -218,6 +218,11 @@ uv run python scripts/run_web_dashboard.py --server-url http://127.0.0.1:12800
 | `0x10` | Ping | `0x11` を返す |
 | `0x12` `0x13` | 映像モードの開始と終了 | 届いた映像を出す、隠す。その間、送る映像は0.7秒おきになる |
 | `0x14` | DanceSequence | 顔、首、LED を順に動かす |
+| `0x1B` | AppLanAddress | 書かれた住所（`{"port": 45678, "ip": ["192.168.1.5"]}`）のアプリに直接つなぐ |
+
+`0x1B` を受け取ると、本体は `ws://住所:ポート/ws` にもつなぎます。つながっている間、映像はアプリに
+直接送り、切れるとサーバー経由に戻して2秒おきにつなぎ直します。直接の接続では、公式と同じ
+20バイトの見出しが付いた形式を使います（`web/m5stack_lan.py`）。
 
 着信に出る、断る、切る操作と、画面を押してダンスを止める操作は、ダッシュボードの
 「本体の画面（遠隔操作）」のボタンでできます。10秒間サーバーから何も届かないと、実機と同じく
@@ -227,8 +232,7 @@ uv run python scripts/run_web_dashboard.py --server-url http://127.0.0.1:12800
 
 - カメラの映像の代わりに、時刻と首の角度を書いたテスト用の画像（320×240）を送ります。
 - 通話は画面と応答（`0x0A` 断る、`0x0B` 出る、`0x0C` 切る）だけで、声は流れません（公開されている公式コードでも、本体は通話の音声を扱いません）。
-- 音声、LAN での直接接続、左右の連続回転には
-  対応していません。
+- 音声と、左右の連続回転には対応していません。
 - 認証には、公開されているコードをビルドしたときと同じ固定の文字列 `hi-stack-chan` を送ります。
   M5Stack が運営するサーバーや、認証を有効にした公式サーバーにはつながりません。
 
@@ -417,6 +421,7 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 | `src/stackchan_sim/ik.py` | 2 自由度 注視 逆運動学（解析解） |
 | `src/stackchan_sim/idle.py` | 待機中の首の動き（AI_StackChan2 の動作を参考） |
 | `src/stackchan_sim/web/m5stack_agent.py` | M5Stack 製品版の会話サーバーへの接続（本体側） |
+| `src/stackchan_sim/web/m5stack_lan.py` | 製品版の遠隔操作で、アプリと直接つなぐ接続 |
 | `src/stackchan_sim/web/m5stack_pictures.py` | 製品版の MCP ツールのうち、画像を送る、表示するもの |
 | `src/stackchan_sim/web/m5stack_camera.py` | カメラの映像の代わりに送るテスト用の画像 |
 | `src/stackchan_sim/web/m5stack_mcp.py` | M5Stack 製品版の MCP ツール（HTTP で提供） |

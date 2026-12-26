@@ -478,8 +478,25 @@ async def product():
         await send(frame(0x14, J([kf(10), kf(90)])), .3); await tap("face"); await asyncio.sleep(.8); return sim.avatar.left_eye.weight == 10, sim.avatar.left_eye.weight
     await item(W, "画面を押すとダンスが止まる", "app_avatar.cpp:249-256", stopdance())
     await item(W, "10秒何も届かないと画面に知らせる", "hal_ws_avatar.cpp:172", quiet)
-    for n, src in [("アプリの LAN の住所を受けて直接つなぐ", "AppLanAddress (0x1B)")]:
-        rec(W, n, src, None, "コードを読んで判断。該当する実装なし")
+    async def lan():
+        got, links = [], []
+        async def app(ws):
+            links.append((ws, ws.request.path, ws.request.headers.get("Authorization")))
+            async for x in ws: got.append(x)
+        def pack(kind, p=b""): return b"SC\x01" + bytes([kind, 0, 0]) + bytes(12) + len(p).to_bytes(2, "big") + p
+        jpegs = lambda box: [x for x in box if isinstance(x, bytes) and x[3 if x[:2] == b"SC" else 0] == 2]
+        async with serve(app, "127.0.0.1", PORT + 10):
+            await send(frame(0x1B, J({"port": PORT + 10, "path": "/ws", "ip": ["", "127.0.0.1"]})), .6); ws = links[0][0]
+            await ws.send(pack(0x10)); await ws.send(pack(0x05, b"0" * 12)); await ws.send(pack(0x06, b"f" * 12)); inbox.clear(); await asyncio.sleep(1.2)
+            pong = got[0]; mine, theirs = len(jpegs(got)), len(jpegs(inbox))
+            await ws.send(pack(4, b"0" * 12 + J({"yawServo": {"angle": 300, "speed": 700}}))); await asyncio.sleep(1.5); yaw = deg()[0]
+        inbox.clear(); await asyncio.sleep(1.2); back = len(jpegs(inbox))  # アプリが閉じている間
+        async with serve(app, "127.0.0.1", PORT + 10):
+            await until(lambda: len(links) > 1, 4); await links[-1][0].send(pack(0x06, b"0" * 12)); await asyncio.sleep(.3)
+        text = [x for x in got if isinstance(x, str)]
+        return (links[0][1:] == ("/ws", "hi-stack-chan") and len(links) == 2 and pong[:6] == b"SC\x01\x11\0\0" and pong[14:20] == b"\0\0\0\x01\0\0" and not text
+                and mine >= 2 and theirs == 0 and back >= 1 and abs(yaw - 30) < 1.5), (links[0][1:], len(links), pong, mine, theirs, back, yaw)
+    await item(W, "アプリの LAN の住所を受けて直接つなぐ", "hal_ws_avatar.cpp:376-411, local_network/", lan())
     async def bad(): await send(frame(4, b"{bad")); return await reply(frame(0x10), frame(0x11))
     await item(W, "壊れた JSON のあとも動く", "json_helper.cpp:131-135", bad())
     async def reconnect():

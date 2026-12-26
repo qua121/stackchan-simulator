@@ -37,7 +37,7 @@ from ..m5stack_motion import (
     read_head,
     spring_for_speed,
 )
-from . import contract
+from . import cjson, contract
 from .m5stack_camera import draw_picture
 from .m5stack_lan import LanLink, parse_endpoint, send_in_time
 from .m5stack_pictures import MAC
@@ -144,17 +144,10 @@ def _color(value: Any) -> tuple[int, int, int]:
     return (number >> 16) & 0xFF, (number >> 8) & 0xFF, number & 0xFF
 
 
-def _reject_constant(name: str) -> None:
-    raise ValueError(f"{name} is not JSON")
-
-
-_JSON_DECODER = json.JSONDecoder(strict=False, parse_constant=_reject_constant)
-
-
 def _read_json(payload: bytes) -> Any:
     """The first JSON value; like the device, ignore what follows it."""
     text = payload.partition(b"\0")[0].decode(errors="replace")
-    return _JSON_DECODER.raw_decode(text.lstrip(" \t\r\n"))[0]
+    return cjson.parse(text)
 
 
 class Effects:

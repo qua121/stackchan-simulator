@@ -66,7 +66,7 @@ export class OpusVoice {
     this._next += buffer.duration;
   }
 
-  // 会話が終わったら、まだ鳴っていない声も止める
+  // まだ鳴っていない声も止める。会話が終わっただけなら、実機と同じく最後まで鳴らす
   stopPlaying() {
     this._sources.forEach((source) => source.stop());
     this._next = 0;

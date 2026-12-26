@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import Awaitable, Callable
 
 import pytest
 from websockets.asyncio.server import serve
 
-from stackchan_sim.web import contract, m5stack_agent, m5stack_firmware
+from stackchan_sim.web import contract, m5stack_agent, m5stack_firmware, m5stack_mcp
 from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.simloop import SimLoop
 
@@ -148,19 +149,21 @@ def test_a_conversation_ends_the_sleep() -> None:
 def test_an_upgrade_ends_the_conversation(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(m5stack_firmware, "_NOTICE_S", 0.05)
     monkeypatch.setattr(m5stack_firmware, "_BEFORE_DOWNLOAD_S", 0.05)
+    monkeypatch.setattr(m5stack_firmware, "_AFTER_FAILURE_S", 0.2)
 
     async def scenario(server: Server) -> None:
         call = {"name": "self.upgrade_firmware", "arguments": {"url": "nonsense"}}
         request = {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": call}
         await server.say(type="mcp", payload=request)
         await asyncio.wait_for(server.ws.wait_closed(), 5)
-        assert server.sent[-1]["payload"]["id"] == 5
-        await asyncio.sleep(0.3)
-        assert server.sim.conversation == contract.CONVERSATION_IDLE
+        await asyncio.sleep(0.2)
+        assert "mcp" not in [message["type"] for message in server.sent]  # too late
+        assert server.sim.conversation == contract.CONVERSATION_LISTENING
         assert server.sim.speech_text == m5stack_firmware.FAILED_TEXT
-        server.agent._last_press = float("-inf")
-        await server.agent.press()  # does nothing until the device is restarted
+        await asyncio.sleep(0.2)
         assert server.sim.conversation == contract.CONVERSATION_IDLE
+        assert server.sim.speech_text == ""
+        assert not server.sim.upgrading
 
     _talk(scenario)
 
@@ -246,5 +249,78 @@ def test_the_head_is_slow_during_a_conversation() -> None:
         await asyncio.sleep(0.05)
         sim._tick(250)
         assert 0 < slow < 200 < sim.head_angles()[0]
+
+    _talk(scenario)
+
+
+def test_a_tool_holds_up_the_messages_after_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def slow(_sim: SimLoop, question: str) -> str:
+        await asyncio.sleep(0.2)
+        return question
+
+    tool = ("self.camera.take_photo", (slow, "", {"question": {"type": "string"}}))
+    monkeypatch.setitem(m5stack_mcp._TOOLS, *tool)
+
+    async def scenario(server: Server) -> None:
+        call = {"name": "self.camera.take_photo", "ARGUMENTS": {"Question": "?"}}
+        request = {"jsonrpc": "2.0", "id": 5.5, "Method": "tools/call", "params": call}
+        await server.say(type="mcp", payload=request)
+        await server.say(type="tts", state="start")
+        await server.ws.send(b"dropped")
+        assert server.sim.conversation == contract.CONVERSATION_LISTENING
+        # Only the list of tools does not need the main task, but its answer does.
+        await server.say(type="mcp", payload={"jsonrpc": "2.0", "id": 6, "method": "tools/list"})
+        await asyncio.sleep(0.2)
+        assert server.sim.conversation == contract.CONVERSATION_SPEAKING
+        replies = [m["payload"]["id"] for m in server.sent if m["type"] == "mcp"]
+        assert replies == [6, 5]
+        assert server.agent._playing_until == 0.0
+
+    _talk(scenario)
+
+
+def test_a_late_server_can_still_make_it_speak(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(m5stack_agent, "_HELLO_TIMEOUT_S", 0.05)
+
+    async def noop(_message: dict) -> None:
+        return None
+
+    async def server(ws) -> None:
+        await asyncio.sleep(0.15)
+        for message in (
+            {"type": "hello", "transport": "websocket", "session_id": "s"},
+            {"type": "tts", "state": "start"},
+            {"type": "tts", "state": "sentence_start", "text": "hi"},
+        ):
+            await ws.send(json.dumps(message))
+        await ws.wait_closed()
+
+    async def main() -> None:
+        sim = SimLoop(noop, profile="m5stack")
+        async with serve(server, "127.0.0.1", 0) as listening:
+            port = listening.sockets[0].getsockname()[1]
+            agent = AgentClient(sim, f"ws://127.0.0.1:{port}")
+            await agent.press()
+            await asyncio.sleep(0.12)
+            shown = sim.conversation, sim.speech_text
+            assert shown == (contract.CONVERSATION_IDLE, m5stack_agent.TIMEOUT_TEXT)
+            await asyncio.sleep(0.15)
+            shown = sim.conversation, sim.speech_text
+            assert shown == (contract.CONVERSATION_SPEAKING, "hi")
+            sim.reset()
+            await asyncio.sleep(0.05)
+            assert sim.avatar.talkers == 0
+
+    asyncio.run(main())
+
+
+def test_only_some_speech_is_kept() -> None:
+    async def scenario(server: Server) -> None:
+        await server.say(type="tts", state="start")
+        for _ in range(40):
+            await server.ws.send(b"sound")
+        await asyncio.sleep(0.1)
+        left = server.agent._playing_until - time.monotonic()
+        assert 1.2 < left < 1.4  # 22 packets of 60 ms and the one that is played
 
     _talk(scenario)

@@ -133,8 +133,8 @@ claude mcp add --transport http stackchan http://127.0.0.1:8000/mcp   # Claude C
 | `self.screen.set_theme` | 画面のテーマを選ぶ（`theme`、`light` か `dark`。実機と同じく顔は変わらない） |
 | `self.camera.take_photo` | 写真を撮り、`question` への答えを画像の説明サービスから受け取る |
 | `self.get_system_info` ※ | チップ、ファームウェア、画面、通信の情報を読む |
-| `self.reboot` ※ | 1秒後に再起動する |
-| `self.upgrade_firmware` ※ | `url` のファームウェアに更新し、再起動する。進み具合と結果は画面に出る |
+| `self.reboot` ※ | 1秒後に会話サーバーから切断し、その1秒後に再起動する |
+| `self.upgrade_firmware` ※ | `url` のファームウェアに更新し、再起動する。結果は画面に出る。進み具合は、失敗したときだけ最後に出る（実機と同じ） |
 | `self.screen.get_info` ※ | 画面の大きさを読む |
 | `self.screen.snapshot` ※ | 今の画面を JPEG にして `url` に送る（`quality`、1〜100、既定は80） |
 | `self.screen.preview_image` ※ | `url` の画像（PNG だけ）を6秒間、画面に出す |
@@ -160,7 +160,7 @@ claude mcp add --transport http stackchan http://127.0.0.1:8000/mcp   # Claude C
 - 待機モードでは、首を動かしても待機中の動きが続き、数秒後に別の向きへ動きます（実機と同じ）。
   注視モードでは手動モードに切り替わります。
 - 会話サーバーとの会話中は、首が普段の約6分の1の速さで動きます（公式コードの更新間隔どおり）。
-- リマインダーの通知音と写真のシャッター音は、公式の音ではなく、このプロジェクトが作った音です。
+- リマインダーの通知、写真のシャッター、警告、エラー、更新の音は、公式の音ではなく、このプロジェクトが作った音です。
   ブラウザの決まりで、ページを一度クリックするまで鳴りません。
 
 `set_head_angles` の説明文には左がマイナスとありますが、公式の Arduino 用ライブラリの
@@ -186,7 +186,8 @@ uv run python scripts/run_web_dashboard.py --chat-url ws://サーバー/xiaozhi/
 
 ダッシュボードの「会話サーバーとの会話」で「顔を押す」と、つないで聞き取りを始めます。話している
 間に押すと話を止めるよう頼み、聞き取り中に押すと会話を終えます。答えの文、表情、口の動き、LED は
-実機と同じように変わり、サーバーから MCP ツールも呼べます。`--chat-token` を付けると、認証の
+実機と同じように変わり、サーバーから MCP ツールも呼べます。写真の説明を待つ間など、ツールの実行中に
+届いた発話の開始や、画面を押した操作は、実機と同じく終わってから処理します。`--chat-token` を付けると、認証の
 文字列を送ります。
 
 実機と違う点:
@@ -431,6 +432,7 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 | `src/stackchan_sim/ik.py` | 2 自由度 注視 逆運動学（解析解） |
 | `src/stackchan_sim/idle.py` | 待機中の首の動き（AI_StackChan2 の動作を参考） |
 | `src/stackchan_sim/web/m5stack_agent.py` | M5Stack 製品版の会話サーバーへの接続（本体側） |
+| `src/stackchan_sim/web/m5stack_main.py` | M5Stack 製品版の、仕事を順番に処理する部分 |
 | `src/stackchan_sim/web/m5stack_lan.py` | 製品版の遠隔操作で、アプリと直接つなぐ接続 |
 | `src/stackchan_sim/web/m5stack_pictures.py` | 製品版の MCP ツールのうち、画像を送る、表示するもの |
 | `src/stackchan_sim/web/m5stack_camera.py` | カメラの映像の代わりに送るテスト用の画像 |

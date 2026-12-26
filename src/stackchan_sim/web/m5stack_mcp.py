@@ -24,7 +24,6 @@ first request gets a 400 that is not one of the new JSON-RPC errors.
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import json
 from collections.abc import Awaitable, Callable
@@ -35,7 +34,8 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from ..m5stack_motion import read_head, spring_for_speed
-from .m5stack_firmware import upgrade_firmware
+from . import cjson
+from .m5stack_firmware import reboot, upgrade_firmware
 from .m5stack_pictures import (
     MAC,
     UUID,
@@ -55,8 +55,6 @@ _SCREEN_SIZE = {"width": 320, "height": 240}
 _SSID = "simulator"
 _BOARD = "m5stack-stack-chan"
 _VERSION = "0.0.0-simulator"
-_REBOOT_DELAY_S = 1.0
-_reboots: set[asyncio.Task] = set()
 
 INVALID_PARAMS = -32602
 METHOD_NOT_FOUND = -32601
@@ -136,19 +134,6 @@ def _get_system_info(_sim: SimLoop) -> str:
             },
         }
     )
-
-
-def reboot(sim: SimLoop) -> bool:
-    """Restart the device a moment later."""
-    async def later() -> None:
-        await asyncio.sleep(_REBOOT_DELAY_S)
-        sim.reset()
-        await sim.broadcast_state()
-
-    task = asyncio.create_task(later())
-    _reboots.add(task)  # keeps it from being garbage collected
-    task.add_done_callback(_reboots.discard)
-    return True
 
 
 def _get_screen_info(_sim: SimLoop) -> str:
@@ -338,22 +323,20 @@ def _arguments(properties: dict[str, dict], given: dict) -> dict[str, Any]:
     """Check ``given`` like the device; unknown arguments are ignored."""
     result = {}
     for name, prop in properties.items():
-        if name not in given:
+        if not cjson.has(given, name):
             if "default" not in prop:
                 raise _RpcError(INVALID_PARAMS, f"Missing required argument: {name}")
             result[name] = prop["default"]
             continue
-        value = given[name]
-        is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
+        value = cjson.get(given, name)
         if not {
-            "integer": is_number,
+            "integer": cjson.is_number(value),
             "string": isinstance(value, str),
             "boolean": isinstance(value, bool),
         }[prop["type"]]:
             raise _RpcError(INVALID_PARAMS, f"Invalid type for argument: {name}")
         if prop["type"] == "integer":
-            # Fractions are cut off and values are limited to 32 bits.
-            value = int(min(max(value, -(2**31)), 2**31 - 1))
+            value = cjson.to_int(value)
             for key, bad, text in (
                 ("minimum", value < prop.get("minimum", value), "is below minimum"),
                 ("maximum", value > prop.get("maximum", value), "exceeds maximum"),
@@ -370,10 +353,10 @@ def _arguments(properties: dict[str, dict], given: dict) -> dict[str, Any]:
 async def _call(sim: SimLoop, params: dict | None) -> dict:
     if params is None:
         raise _RpcError(INVALID_PARAMS, "Missing params")
-    name = params.get("name")
+    name = cjson.get(params, "name")
     if not isinstance(name, str):
         raise _RpcError(INVALID_PARAMS, "Missing tool name")
-    given = params.get("arguments", {})
+    given = cjson.get(params, "arguments", {})
     if not isinstance(given, dict):
         raise _RpcError(INVALID_PARAMS, "Invalid arguments: expected object")
     if name not in _TOOLS:
@@ -391,11 +374,10 @@ async def _call(sim: SimLoop, params: dict | None) -> dict:
 
 def _use_vision_service(sim: SimLoop, params: dict | None) -> None:
     """Keep where to send photos, which the client says when it connects."""
-    capabilities = (params or {}).get("capabilities")
-    vision = capabilities.get("vision") if isinstance(capabilities, dict) else None
-    if isinstance(vision, dict) and isinstance(vision.get("url"), str):
-        token = vision.get("token")
-        sim.vision_service = (vision["url"], token if isinstance(token, str) else "")
+    vision = cjson.get(cjson.get(params, "capabilities"), "vision")
+    url, token = cjson.get(vision, "url"), cjson.get(vision, "token")
+    if isinstance(url, str):
+        sim.vision_service = (url, token if isinstance(token, str) else "")
 
 
 def _list_tools(params: dict) -> list[dict]:
@@ -404,10 +386,10 @@ def _list_tools(params: dict) -> list[dict]:
     The device splits lists over 8000 bytes, which this one does not reach.
     """
     names = list(_TOOLS)
-    cursor = params.get("cursor")
+    cursor = cjson.get(params, "cursor")
     if isinstance(cursor, str) and cursor:
         names = names[names.index(cursor) :] if cursor in _TOOLS else []
-    if params.get("withUserTools") is not True:
+    if cjson.get(params, "withUserTools") is not True:
         names = [name for name in names if name not in _USER_TOOLS]
     if not names:
         # The device's words for any empty list; the name of the tool is missing there too.
@@ -448,17 +430,24 @@ async def answer(sim: SimLoop, message: Any) -> dict | None:
 
     Like the device, this drops what it does not understand.
     """
-    if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+    if cjson.get(message, "jsonrpc") != "2.0":
         return None
-    method, params, message_id = (message.get(k) for k in ("method", "params", "id"))
+    method, params, message_id = (
+        cjson.get(message, name) for name in ("method", "params", "id")
+    )
     if (
         not isinstance(method, str)
         or method.startswith("notifications")
-        or not (params is None or isinstance(params, dict))
-        or type(message_id) is not int
+        or (cjson.has(message, "params") and not isinstance(params, dict))
+        or not cjson.is_number(message_id)
     ):
         return None
-    return await _reply(sim, message_id, method, params)
+    return await _reply(sim, cjson.to_int(message_id), method, params)
+
+
+def calls_a_tool(message: Any) -> bool:
+    """Whether the main task of the device has to answer."""
+    return cjson.get(message, "method") == "tools/call"
 
 
 def is_local_origin(origin: str) -> bool:
@@ -499,7 +488,7 @@ def create_router(sim: SimLoop) -> APIRouter:
         if (
             isinstance(message_id, bool)
             or not isinstance(message_id, (int, str))
-            or not (params is None or isinstance(params, dict))
+            or ("params" in message and not isinstance(params, dict))
         ):
             return PlainTextResponse("invalid id or params", status_code=400)
 

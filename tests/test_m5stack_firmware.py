@@ -41,10 +41,11 @@ async def _noop(_message: dict) -> None:
 
 
 def test_upgrade_shows_the_result_and_restarts(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("_NOTICE_S", "_BEFORE_DOWNLOAD_S", "_BEFORE_RESTART_S"):
+    for name in ("_NOTICE_S", "_BEFORE_DOWNLOAD_S", "_BEFORE_RESTART_S", "_RESTART_S"):
         monkeypatch.setattr(m5stack_firmware, name, 0.05)
+    monkeypatch.setattr(m5stack_firmware, "_AFTER_FAILURE_S", 0.2)
 
-    async def upgrade(sim: SimLoop, image: bytes) -> None:
+    async def upgrade(sim: SimLoop, image: bytes) -> list[str]:
         async def web(reader, writer) -> None:
             await reader.readuntil(b"\r\n\r\n")
             head = f"HTTP/1.1 200 OK\r\nContent-Length: {len(image)}\r\n\r\n"
@@ -55,15 +56,22 @@ def test_upgrade_shows_the_result_and_restarts(monkeypatch: pytest.MonkeyPatch) 
         async with await asyncio.start_server(web, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
             assert upgrade_firmware(sim, f"http://127.0.0.1:{port}/")
+            texts = []
             async with asyncio.timeout(5):
-                while sim in m5stack_firmware._running or sim.on_reset:
+                while not texts or sim.main_task.busy:
                     await asyncio.sleep(0.01)
+                    if sim.speech_text not in texts[-1:]:
+                        texts.append(sim.speech_text)
+            await asyncio.sleep(0.01)
+            return texts
 
     async def main() -> None:
         sim = SimLoop(_noop, profile="m5stack")
-        for image in (b"nothing", b""):
-            await upgrade(sim, image)
-            assert sim.speech_text == m5stack_firmware.FAILED_TEXT
+        for image, last in ((b"nothing", "100% 0KB/s"), (b"", "")):
+            texts = await upgrade(sim, image)
+            assert texts[2] == m5stack_firmware.FAILED_TEXT
+            # The progress was waiting for the upgrade to end.
+            assert sim.speech_text == (last or m5stack_firmware.FAILED_TEXT)
             assert sim.upgrading
         assert upgrade_firmware(sim, "nonsense")
         sim.reset()
@@ -72,6 +80,5 @@ def test_upgrade_shows_the_result_and_restarts(monkeypatch: pytest.MonkeyPatch) 
         sim._t = 100.0
         await upgrade(sim, _image())
         assert (sim.speech_text, sim.upgrading, sim.t) == ("", False, 0.0)
-        assert sim.on_reset == []
 
     asyncio.run(main())

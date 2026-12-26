@@ -74,7 +74,8 @@ Server -> client messages:
                       # "snapshot" of the screen as JPEG
     {"type": "audio", "opus": <base64>, "sample_rate": <Hz>, "volume": 0-100}
                       # official product: a packet of speech to play now, in order
-    {"type": "sound", "name": "notification" | "shutter", "volume": 0-100}
+    {"type": "stop_audio"}  # official product: drop the speech not played yet
+    {"type": "sound", "name": <one of SOUNDS>, "volume": 0-100}
                       # official product: a short sound effect to play now
     {"type": "error", "message": <str>}
     {"type": "traffic", "all": <bool>, "entries": [...]}        # messages of external
@@ -131,11 +132,16 @@ MSG_VIDEO_FRAME = "video_frame"
 MSG_PREVIEW_IMAGE = "preview_image"
 MSG_TAKE_SNAPSHOT = "take_snapshot"
 MSG_AUDIO = "audio"
+MSG_STOP_AUDIO = "stop_audio"
 MSG_SOUND = "sound"
 
 # --- sound effects ---------------------------------------------------------- #
 SOUND_NOTIFICATION = "notification"  # a reminder is due
 SOUND_SHUTTER = "shutter"
+SOUND_ALERT = "alert"  # the conversation server sent an alert
+SOUND_ERROR = "error"
+SOUND_UPGRADE = "upgrade"
+SOUNDS = (SOUND_NOTIFICATION, SOUND_SHUTTER, SOUND_ALERT, SOUND_ERROR, SOUND_UPGRADE)
 
 # --- modes & recording states ---------------------------------------------- #
 MODE_MANUAL = "manual"

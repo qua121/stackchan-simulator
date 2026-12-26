@@ -86,3 +86,31 @@ def test_port_in_use_is_reported_and_nothing_is_left_running() -> None:
 def test_speed_must_be_a_whole_number(speed) -> None:
     with pytest.raises(ValueError):
         SimLoop(None, speed=speed)
+
+
+def _raw_request(url: str, request: str) -> bytes:
+    host, port = url.removeprefix("http://").split(":")
+    with socket.create_connection((host, int(port)), timeout=5) as sock:
+        sock.sendall(request.encode())
+        return b"".join(iter(lambda: sock.recv(4096), b""))
+
+
+def test_requests_that_only_the_device_accepts_or_drops(stackchan) -> None:
+    answer = _raw_request(
+        stackchan.api_url, "GET /speech?say=こんにちは HTTP/1.1\r\nHost: x\r\n\r\n"
+    )
+    assert answer.startswith(b"HTTP/1.1 200") and answer.endswith(b"OK")
+    assert stackchan.status().last_speech == "こんにちは"
+    form = '--b\r\nContent-Disposition: form-data; name="say"\r\n\r\nx\r\n--b--\r\n'
+    kind = 'Content-Type: multipart/form-data; boundary="b"'  # quotes are not removed
+    head = f"POST /speech HTTP/1.1\r\nHost: x\r\n{kind}\r\nContent-Length: {len(form)}"
+    assert _raw_request(stackchan.api_url, f"{head}\r\n\r\n{form}") == b""
+    assert stackchan.status().last_speech == "こんにちは"
+    assert "応答せずに切断" in stackchan.traffic()[-1]["result"]
+
+
+def test_a_request_is_handled_although_its_sender_gave_up(stackchan) -> None:
+    httpx.get(f"{stackchan.api_url}/speech", params={"say": "長い話" * 20})
+    with pytest.raises(httpx.ReadTimeout):
+        httpx.get(f"{stackchan.api_url}/speech?say=next", timeout=0.05)
+    stackchan.wait_until(lambda status: status.last_speech == "next")

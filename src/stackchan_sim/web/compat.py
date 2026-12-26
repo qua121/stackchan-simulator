@@ -23,10 +23,10 @@ Routes and the device behaviour they emulate:
 
 Routes listed as GET accept any method on the device; the two POST routes answer
 404 to anything else. Arguments may come from the query string, a urlencoded body
-or a multipart body. Any other body arrives as the argument ``plain``, which is
-what ``/role_set`` reads: a urlencoded ``/role_set`` therefore *clears* the role,
-exactly as on the device. Content types carry no charset, and bodies are not
-HTML-escaped, also as on the device.
+or a multipart body (read by :mod:`.esp32_http`). Any other body arrives as the
+argument ``plain``, which is what ``/role_set`` reads: a urlencoded ``/role_set``
+therefore *clears* the role, exactly as on the device. Content types carry no charset,
+and bodies are not HTML-escaped, also as on the device.
 
 `/face` index mapping (0=neutral,1=happy,2=sleepy,3=doubt,4=sad,5=angry) matches
 the AI_StackChan2 `/face` behaviour and lives in
@@ -38,32 +38,30 @@ stream. No audio is produced here. Without an LLM, `/chat` echoes the input as i
 "reply"; this is a documented stub, not device-identical text.
 
 The device's web server is single-threaded and is not polled during playback, so
-requests are handled one at a time and wait until the current speech has ended.
+requests are handled one at a time and wait until the current speech has ended. A
+request is handled even if its sender has given up by then.
 """
 
 from __future__ import annotations
 
 import asyncio
-import html
+import contextlib
 import json
 import re
-from email.parser import BytesParser
-from email.policy import HTTP
-from urllib.parse import parse_qsl
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
 from . import contract, llm
 from .conversation import converse, request_messages
+from .esp32_http import CLOSE, KNOWN_METHODS, Args, Unreadable, read_args
 from .llm import ChatBackend
 from .simloop import SimLoop
 from .traffic import CHANNEL_HTTP, LogHttp
 
 
 # Methods accepted by routes the firmware registers without naming a method.
-_ANY_METHOD = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
-_BODY_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+_ANY_METHOD = list(KNOWN_METHODS)
 
 # Volume the device falls back to when /setting is called without ``volume``.
 _DEFAULT_VOLUME = 180
@@ -84,6 +82,72 @@ _HEAD = """
 # Like the device, some pages contain text from the request as it is. This keeps a
 # browser from running scripts in it.
 _NO_SCRIPTS = {"content-security-policy": "sandbox"}
+
+
+def _page(title: str, content: str, script: str) -> str:
+    return f"""<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>{title}</title></head>
+<body><h1>{title}</h1>{content}<script>{script}</script></body>
+</html>"""
+
+
+# The settings pages, with the same fields and requests as the device's. Neither shows
+# the current values.
+_APIKEY_PAGE = _page(
+    "APIキー設定",
+    """
+<form>
+<label for="openai">OpenAI API Key</label>
+<input type="text" id="openai" name="openai"><br>
+<label for="voicevox">VoiceVox API Key</label>
+<input type="text" id="voicevox" name="voicevox"><br>
+<label for="sttapikey">Speech to Text API Key</label>
+<input type="text" id="sttapikey" name="sttapikey"><br>
+<button type="button">送信する</button>
+</form>
+""",
+    # An empty field is left out, which clears that key like an empty value would.
+    """
+document.querySelector("button").onclick = async () => {
+  const data = new FormData();
+  for (const input of document.querySelectorAll("input")) {
+    if (input.value) data.append(input.name, input.value);
+  }
+  let ok = false;
+  try {
+    ok = (await fetch("/apikey_set", { method: "POST", body: data })).ok;
+  } catch { /* reported below */ }
+  alert(ok ? "データを送信しました！" : "送信に失敗しました。");
+};
+""",
+)
+# Sent as text/plain, because /role_set reads only that. Its answer replaces the page.
+_ROLE_PAGE = _page(
+    "ロール設定",
+    """
+<form>
+<label for="textarea">ここにロールを記述してください。:</label><br>
+<textarea id="textarea" name="textarea" style="width: 80%; height: 200px"></textarea><br>
+<input type="submit" value="Submit">
+</form>
+""",
+    """
+document.querySelector("form").onsubmit = async (event) => {
+  event.preventDefault();
+  const sent = fetch("/role_set", {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=UTF-8" },
+    body: document.getElementById("textarea").value.trim(),
+  });
+  alert("Data sent successfully!");
+  const page = await (await sent).text();
+  document.open();
+  document.write(page);
+  document.close();
+};
+""",
+)
 
 
 def _text(body: str, status_code: int = 200) -> Response:
@@ -107,29 +171,8 @@ def _to_capped(value: str, maximum: int) -> int:
     return maximum if number < 0 else min(number, maximum)
 
 
-async def _args(request: Request) -> list[tuple[str, str]]:
-    """Collect request arguments in the order the device's web server does."""
-    args = list(request.query_params.multi_items())
-    if request.method not in _BODY_METHODS:
-        return args
-    body = await request.body()
-    if not body:
-        return args
-    content_type = request.headers.get("content-type", "")
-    kind = content_type.lower()
-    if kind.startswith("application/x-www-form-urlencoded"):
-        args += parse_qsl(body.decode("utf-8", "replace"), keep_blank_values=True)
-    elif kind.startswith("multipart/"):
-        # Parsed with the stdlib to avoid a python-multipart dependency.
-        header = f"Content-Type: {content_type}\r\n\r\n".encode("latin-1", "replace")
-        for part in BytesParser(policy=HTTP).parsebytes(header + body).iter_parts():
-            name = part.get_param("name", header="content-disposition")
-            if name and part.get_filename() is None:
-                value = part.get_payload(decode=True) or b""
-                args.append((str(name), value.decode("utf-8", "replace")))
-    else:
-        args.append(("plain", body.decode("utf-8", "replace")))
-    return args
+def _args(request: Request) -> Args:
+    return request.scope["device.args"]
 
 
 def _arg(args: list[tuple[str, str]], name: str) -> str:
@@ -137,21 +180,83 @@ def _arg(args: list[tuple[str, str]], name: str) -> str:
     return next((value for key, value in args if key == name), "")
 
 
-class _OneAtATime:
-    """ASGI middleware serving requests like the device's blocking main loop."""
+async def _read_body(receive) -> bytes | None:
+    """The whole body, or None if the sender left before its end."""
+    body = b""
+    while True:
+        message = await receive()
+        if message["type"] != "http.request":
+            return None
+        body += message.get("body", b"")
+        if not message.get("more_body"):
+            return body
+
+
+class _DeviceServer:
+    """ASGI middleware serving requests like the web server in the device's main loop."""
 
     def __init__(self, app, sim: SimLoop):
         self._app = app
         self._sim = sim
         self._lock = asyncio.Lock()
+        self._args: Args = []  # of the latest request
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
-        async with self._lock:
-            await self._sim.wait_until_free()
-            await self._app(scope, receive, send)
+        body = await _read_body(receive)
+        if body is None:
+            return
+        leaving = asyncio.create_task(receive())  # lets the log notice it
+        try:
+            async with self._lock:
+                await self._sim.wait_until_free()
+                await self._serve(scope, body, receive, send)
+        finally:
+            leaving.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await leaving
+
+    async def _serve(self, scope, body: bytes, receive, send) -> None:
+        method = scope["method"] if scope["method"] in KNOWN_METHODS else "GET"
+        try:
+            self._args = read_args(
+                method, scope["query_string"], scope["headers"], body, self._args
+            )
+        except Unreadable as exc:
+            await self._drop(scope, str(exc), receive, send)
+            return
+
+        async def closing_send(message) -> None:
+            if message["type"] == "http.response.start":
+                headers = [*message.get("headers", ()), (b"connection", b"close")]
+                message = {**message, "headers": headers}
+            await send(message)
+
+        # The device does not decode the path.
+        path = scope.get("raw_path", scope["path"].encode()).partition(b"?")[0]
+        await self._app(
+            {
+                **scope,
+                "method": method,
+                "path": path.decode("utf-8", "replace"),
+                "device.args": self._args,
+            },
+            receive,
+            closing_send,
+        )
+
+    async def _drop(self, scope, reason: str, receive, send) -> None:
+        """Close the connection without an answer, or say why where that is impossible."""
+        close = scope.get("extensions", {}).get(CLOSE)
+        if close is None:
+            await _text(f"unreadable request: {reason}", 400)(scope, receive, send)
+            return
+        scope["device.dropped"] = True
+        close()
+        while (await receive())["type"] != "http.disconnect":
+            pass
 
 
 def _chat_json(sim: SimLoop) -> str:
@@ -174,7 +279,7 @@ def create_compat_app(
     """
     app = FastAPI(title="AI_StackChan2 compatible API", redirect_slashes=False)
     app.state.sim = sim
-    app.add_middleware(_OneAtATime, sim=sim)
+    app.add_middleware(_DeviceServer, sim=sim)
     # Outside of the above, so that the logged time includes the wait.
     app.add_middleware(LogHttp, log=sim.traffic, channel=CHANNEL_HTTP)
     if chat_backend is None:
@@ -196,20 +301,20 @@ def create_compat_app(
 
     @app.api_route("/speech", methods=_ANY_METHOD)
     async def speech(request: Request) -> Response:
-        args = await _args(request)
+        args = _args(request)
         sim.speak(_arg(args, "say"), _arg(args, "voice") or None)
         return _text("OK")
 
     @app.api_route("/face", methods=_ANY_METHOD)
     async def face(request: Request) -> Response:
-        idx = _to_int(_arg(await _args(request), "expression"))
+        idx = _to_int(_arg(_args(request), "expression"))
         if 0 <= idx < len(contract.EXPRESSION_BY_INDEX):
             sim.set_expression(idx)
         return _text("OK")
 
     @app.api_route("/chat", methods=_ANY_METHOD)
     async def chat(request: Request) -> Response:
-        args = await _args(request)
+        args = _args(request)
         if voice := _arg(args, "voice"):
             sim.set_voice(voice)
         reply = await converse(sim, chat_backend, _arg(args, "text"))
@@ -217,7 +322,7 @@ def create_compat_app(
 
     @app.api_route("/setting", methods=_ANY_METHOD)
     async def setting(request: Request) -> Response:
-        args = await _args(request)
+        args = _args(request)
         volume, speaker, led = (_arg(args, k) for k in ("volume", "speaker", "led"))
         sim.set_setting(
             volume=_to_capped(volume, _MAX_VOLUME) if volume else _DEFAULT_VOLUME,
@@ -228,45 +333,30 @@ def create_compat_app(
 
     @app.api_route("/role", methods=_ANY_METHOD)
     async def role_form() -> Response:
-        # Sent as text/plain by script: /role_set only reads a raw body.
-        return _html(
-            f"{_HEAD}<body>"
-            f'<textarea id="role" rows="10" cols="60">{html.escape(sim.role)}</textarea>'
-            '<br/><button id="send">設定</button><div id="result"></div><script>'
-            'document.getElementById("send").onclick = async () => {'
-            'const r = await fetch("/role_set", {method: "POST",'
-            'headers: {"Content-Type": "text/plain;charset=UTF-8"},'
-            'body: document.getElementById("role").value.trim()});'
-            'document.getElementById("result").textContent ='
-            ' r.ok ? "設定しました" : "設定に失敗しました";};'
-            "</script></body></html>"
-        )
+        return _html(_ROLE_PAGE)
 
     @app.post("/role_set")
     async def role_set(request: Request) -> Response:
-        sim.set_role(_arg(await _args(request), "plain"))
-        return _html(f"<html><body><pre>{_chat_json(sim)}</pre></body></html>")
+        sim.set_role(_arg(_args(request), "plain"))
+        return _html(
+            f"<html><body><pre>{_chat_json(sim)}</pre></body></html>",
+            headers=_NO_SCRIPTS,
+        )
 
     @app.api_route("/role_get", methods=_ANY_METHOD)
     async def role_get() -> Response:
         return _html(
-            f"{_HEAD}<html><body><pre>{_chat_json(sim)}</pre></body></html>"
+            f"{_HEAD}<html><body><pre>{_chat_json(sim)}</pre></body></html>",
+            headers=_NO_SCRIPTS,
         )
 
     @app.api_route("/apikey", methods=_ANY_METHOD)
     async def apikey_form() -> Response:
-        return _html(
-            f"{_HEAD}<body>"
-            '<form method="POST" action="/apikey_set">'
-            'OpenAI: <input name="openai"/><br/>'
-            'VOICEVOX: <input name="voicevox"/><br/>'
-            'Speech to Text: <input name="sttapikey"/><br/>'
-            '<input type="submit" value="設定"/></form></body></html>'
-        )
+        return _html(_APIKEY_PAGE)
 
     @app.post("/apikey_set")
     async def apikey_set(request: Request) -> Response:
-        args = await _args(request)
+        args = _args(request)
         sim.set_api_keys(
             **{name: _arg(args, name) for name in ("openai", "voicevox", "sttapikey")}
         )
@@ -275,10 +365,10 @@ def create_compat_app(
     @app.exception_handler(404)
     @app.exception_handler(405)  # the device has no 405: unmatched means not found
     async def not_found(request: Request, _exc: Exception) -> Response:
-        args = await _args(request)
+        args = _args(request)
         lines = [
             "File Not Found\n",
-            f"URI: {request.url.path}",
+            f"URI: {request.scope['path']}",
             f"Method: {'GET' if request.method == 'GET' else 'POST'}",
             f"Arguments: {len(args)}",
             *(f" {key}: {value}" for key, value in args),

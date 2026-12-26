@@ -5,7 +5,8 @@ Written for this project from the observable behaviour of ``robo8080/AI_StackCha
 talking to itself, the right edge says the battery level and the middle keeps the head
 facing forward.
 
-Not modelled: the wake word (buttons A and B) and the beep when an area is pressed.
+Not modelled: the wake word (buttons A and B) and the sound of the beep when an area is
+pressed. The time it takes is.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from .conversation import converse
 from .simloop import SimLoop
 
 LISTENING_TEXT = "御用でしょうか？"
+RECORDED_TEXT = "わかりました"  # while the speech is recognised
 NOT_HEARD_TEXT = "聞き取れませんでした"
 MONOLOGUE_ON_TEXT = "独り言始めます。"
 MONOLOGUE_OFF_TEXT = "独り言やめます。"
@@ -30,6 +32,7 @@ MONOLOGUE_TOPICS = (
     "お腹空いた", "嫌いだ", "苦しい", "俳句を作って", "歌をうたって",
 )
 
+_BEEP_S = 0.5  # the device waits for its beep; not for the middle area
 _ANNOUNCE_S = 1.0  # happy face before an announcement
 _NOT_HEARD_S = 2.0
 _MONOLOGUE_S = (40, 69)
@@ -59,25 +62,36 @@ class Screen:
             raise ValueError("画面の操作は M5Stack 製品版の構成では使えません")
         if sim.occupied:
             return
-        if area == contract.AREA_LISTEN:
-            if not sim.speaking:
-                await self._listen()
-        elif area == contract.AREA_HEAD:
+        if area == contract.AREA_HEAD:
             sim.head_fixed = not sim.head_fixed
             await sim.broadcast_state()
-        elif area == contract.AREA_BATTERY:
-            charging = "充電中、" if sim.battery_charging else ""
-            await self._announce(
-                f"{charging}バッテリーのレベルは{sim.battery_level}％です。"
-            )
-        elif sim.monologue_at is None:
-            self._plan_monologue()
-            await sim.broadcast_state()
-            await self._announce(MONOLOGUE_ON_TEXT)
-        else:
-            sim.monologue_at = None
-            await sim.broadcast_state()
-            await self._announce(MONOLOGUE_OFF_TEXT)
+            return
+        if area == contract.AREA_LISTEN and sim.speaking:
+            return
+        if area == contract.AREA_LISTEN:  # an answer may come during the beep
+            self._heard = asyncio.get_running_loop().create_future()
+        with sim.occupy():
+            await asyncio.sleep(_BEEP_S)
+            if area == contract.AREA_LISTEN:
+                await self._listen()
+            elif area == contract.AREA_BATTERY:
+                charging = "充電中、" if sim.battery_charging else ""
+                await self._announce(
+                    f"{charging}バッテリーのレベルは{sim.battery_level}％です。"
+                )
+            elif sim.monologue_at is None:
+                self._plan_monologue()
+                await sim.broadcast_state()
+                await self._announce(MONOLOGUE_ON_TEXT)
+            else:
+                sim.monologue_at = None
+                await sim.broadcast_state()
+                await self._announce(MONOLOGUE_OFF_TEXT)
+
+    def recorded(self) -> None:
+        """The microphone stopped; what was said is being recognised."""
+        if self._sim.listening:
+            self._sim.speech_text = RECORDED_TEXT
 
     async def hear(self, text: str) -> None:
         """Take the result of the speech recognition; empty if nothing was understood."""
@@ -103,30 +117,27 @@ class Screen:
         self._sim.monologue_at = self._sim.t + self._rng.randint(*_MONOLOGUE_S)
 
     async def _announce(self, text: str) -> None:
-        with self._sim.occupy():
-            self._sim.show_face("happy")
-            await asyncio.sleep(_ANNOUNCE_S)
-            self._sim.speak(text)
+        self._sim.show_face("happy")
+        await asyncio.sleep(_ANNOUNCE_S)
+        self._sim.speak(text)
 
     async def _listen(self) -> None:
         sim = self._sim
-        with sim.occupy():
-            sim.monologue_at = None
-            sim.listening = True
-            sim.show_face("happy", LISTENING_TEXT)
-            self._heard = asyncio.get_running_loop().create_future()
-            try:
-                await sim.broadcast_state()
-                text = ""
-                with contextlib.suppress(TimeoutError):
-                    text = await asyncio.wait_for(self._heard, _LISTEN_TIMEOUT_S)
-            finally:
-                self._heard = None
-                sim.listening = False
+        sim.monologue_at = None
+        sim.listening = True
+        sim.show_face("happy", LISTENING_TEXT)
+        try:
             await sim.broadcast_state()
-            if text:
-                await converse(sim, self._chat, text)
-            else:
-                sim.show_face("sad", NOT_HEARD_TEXT)
-                await asyncio.sleep(_NOT_HEARD_S)
-                sim.show_face("neutral")
+            text = ""
+            with contextlib.suppress(TimeoutError):
+                text = await asyncio.wait_for(self._heard, _LISTEN_TIMEOUT_S)
+        finally:
+            self._heard = None
+            sim.listening = False
+        await sim.broadcast_state()
+        if text:
+            await converse(sim, self._chat, text)
+        else:
+            sim.show_face("sad", NOT_HEARD_TEXT)
+            await asyncio.sleep(_NOT_HEARD_S)
+            sim.show_face("neutral")

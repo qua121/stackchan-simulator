@@ -293,6 +293,7 @@ class Emu:
 
     async def silent(self, timeout=25):
         """話し終わるまで待つ。終了後の 0.2 秒の待ち (main.cpp:1319) も含める。"""
+        await asyncio.sleep(0.1)  # 直前の要求の結果が画面に届くのを待つ
         t = await self.tel.until(lambda f: not f["speaking"], timeout)
         await asyncio.sleep(0.4)
         return t
@@ -378,14 +379,14 @@ async def e_freshvoice(e: Emu, c: Checks):
 
 @item("E1", "引用符、改行、タグ、絵文字が入った質問と答え", "AI2:308-343, 347-409",
       "/chat (引用符、円記号、改行、タブ、タグ、絵文字入り) → 同じく記号入りの答え → もう一度 /chat",
-      "質問はそのまま LLM に届く。答えは改行 (LF) だけが空白になり、CR やタグや & はそのまま HTML に"
+      "質問は & の前までが LLM に届く (%26 も引数の区切りになる。Parsing.cpp)。答えは改行 (LF) だけが空白になり、CR やタグや & はそのまま HTML に"
       "入る (エスケープしない)。同じ文を話し、履歴にも置き換えた後の文が残る", "完全一致")
 async def e_symbols(e: Emu, c: Checks):
     await e.role()
-    q = 'He said "hi" \\ <b>&\n二行目\t😀'
+    q = 'He said "hi" \\ <b>\n二行目\t😀'
     e.llm.reply = lambda m: e.llm.good('1行目\n<b>太字</b>&amp;\r\n"引用" 😀')
     want = '1行目 <b>太字</b>&amp;\r "引用" 😀'
-    r, _ = await e.get("/chat", text=q)
+    r, _ = await e.get("/chat", text=q + "&後ろは届かない")
     body = r.content.decode()
     c.ok("返答の本文", f"<body>{want}</body>" in body, body[-90:])
     c.eq("LLM に届いた質問", e.llm.payloads[-1][-1:], [U(q)])
@@ -398,13 +399,15 @@ async def e_symbols(e: Emu, c: Checks):
 @item("E1", "PUT、DELETE、末尾のスラッシュ、大文字の経路で呼ぶ", "AI2:231-245, 1059-1075",
       "表情 2 の状態から PUT /role_set → DELETE /nothing?a=あ&a=2 → GET /face/ → GET /Face?expression=1",
       "どれも 404 のページ。GET 以外の方法はすべて POST と表示し、同じ名前の引数も順に全部並べる。"
+      "本文のない PUT と DELETE では、前の要求の引数が残る (Parsing.cpp)。"
       "経路は完全一致なので表情は変わらない", "本文は部分一致")
 async def e_methods(e: Emu, c: Checks):
     await e.role()
     await e.get("/face", expression="2")
     for method, url, uri, shown, args in (
-            ("PUT", "/role_set?x=1", "/role_set", "POST", [("x", "1")]),
-            ("DELETE", "/nothing?a=%E3%81%82&a=2", "/nothing", "POST", [("a", "あ"), ("a", "2")]),
+            ("PUT", "/role_set?x=1", "/role_set", "POST", [("expression", "2")]),
+            ("DELETE", "/nothing?a=%E3%81%82&a=2", "/nothing", "POST", [("expression", "2")]),
+            ("GET", "/nothing?a=%E3%81%82&a=2", "/nothing", "GET", [("a", "あ"), ("a", "2")]),
             ("GET", "/face/", "/face/", "GET", []),
             ("GET", "/Face?expression=1", "/Face", "GET", [("expression", "1")])):
         r = await e.http.request(method, url)

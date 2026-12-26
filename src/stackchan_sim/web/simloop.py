@@ -27,7 +27,9 @@ from ..idle import IdleMotion
 from ..m5stack_avatar import Avatar
 from ..m5stack_idle import IdleHead
 from ..m5stack_motion import (
+    BUSY_PERIOD_S,
     DEFAULT_SPRING,
+    UPDATE_PERIOD_S,
     HeadMotion,
     from_device,
     read_head,
@@ -278,6 +280,8 @@ class SimLoop:
         its command by one timestep's worth of travel on each call.
         """
         mode = contract.MODE_MANUAL if self._reacting else self.mode
+        if self._motion is not None:
+            self._motion.period_s = BUSY_PERIOD_S if self.busy else UPDATE_PERIOD_S
         if mode == contract.MODE_GAZE:
             pivot = self._robot.head_pivot()
             pan, tilt, _clamped = ik.gaze_ik(
@@ -312,6 +316,7 @@ class SimLoop:
             return 0.0
         if self._t >= self._speech_until:
             self.show_face("neutral")
+            self._reactions.forget_expression(contract.EXPRESSION_NEUTRAL)
             return 0.0
         return 0.5 + 0.5 * math.sin(2.0 * math.pi * 8.0 * self._t)
 
@@ -457,6 +462,11 @@ class SimLoop:
         self.set_target(
             None if yaw is None else pan, None if pitch is None else tilt, spring, sync
         )
+
+    @property
+    def busy(self) -> bool:
+        """Whether the product's AI screen shows something else than standby."""
+        return self.agent_screen and self.idle_paused and not self._asleep
 
     def turn_head(
         self, yaw: int | None, pitch: int | None, spring: tuple[float, float]

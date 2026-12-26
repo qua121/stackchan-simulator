@@ -172,7 +172,7 @@ def create_compat_app(
     :func:`llm.from_env`; if that is also unconfigured, ``/chat`` echoes its
     input (the device-compatible interface still works without any LLM).
     """
-    app = FastAPI(title="AI_StackChan2 compatible API")
+    app = FastAPI(title="AI_StackChan2 compatible API", redirect_slashes=False)
     app.state.sim = sim
     app.add_middleware(_OneAtATime, sim=sim)
     # Outside of the above, so that the logged time includes the wait.

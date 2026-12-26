@@ -150,7 +150,7 @@ def test_dance_plays_keyframes_and_is_replaced(client, sim) -> None:
     async def scenario() -> None:
         _send(client, DataType.DANCE, [
             {"yawServo": {"angle": 200, "speed": 500}, "leftEye": {"weight": 80},
-             "leftRgbColor": "#102030", "rightRgbColor": "bad", "durationMs": 20},
+             "leftRgbColor": "#102030", "rightRgbColor": "ff0000", "durationMs": 20},
             {"yawServo": {"angle": -200, "speed": 500}, "durationMs": 20},
         ])
         await asyncio.sleep(0.01)

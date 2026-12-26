@@ -57,7 +57,7 @@ def _content(document: Any) -> str | None:
 class OpenAICompatChat:
     """Async client for an OpenAI-compatible ``/v1/chat/completions`` endpoint."""
 
-    def __init__(self, base_url: str, api_key: str, model: str, *, timeout: float = 30.0):
+    def __init__(self, base_url: str, api_key: str, model: str, *, timeout: float = 65.0):
         self._url = base_url.rstrip("/") + "/v1/chat/completions"
         self._api_key = api_key
         self._model = model

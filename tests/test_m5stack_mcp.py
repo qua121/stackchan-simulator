@@ -104,7 +104,8 @@ def test_argument_errors(device: Device) -> None:
 
 def test_led_color_reaches_telemetry(device: Device) -> None:
     device.call("set_led_color", red=168, blue=5)
-    assert device.run(0.02)["leds"] == [[168, 0, 5]] * 12
+    assert device.run(0.15)["leds"][0][0] in range(70, 100)  # fades in 0.3 s
+    assert device.run(0.2)["leds"] == [[168, 0, 5]] * 12
 
 
 def test_reminders(device: Device) -> None:

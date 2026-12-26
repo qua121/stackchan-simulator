@@ -42,6 +42,8 @@ Broadcast = Callable[[dict], Awaitable[None]]
 
 #: Most simulated time (s) to catch up on at once; after a longer delay it lags behind.
 _MAX_CATCH_UP_S = 0.25
+#: Time (s) in which the product's body LEDs fade to a new colour.
+_LED_FADE_S = 0.3
 
 
 class SimLoop:
@@ -95,7 +97,7 @@ class SimLoop:
         self.agent_screen = True
         self._avatar_t = 0.0  # keeps running during playback, unlike _t
         self._frame_s = 1.0 / contract.TELEMETRY_HZ  # time since the last frame
-        self.leds = [(0, 0, 0)] * contract.LED_COUNT
+        self._clear_leds()
         self.reminders = Reminders()
         self.role = ""
         # Conversation so far, and the messages of the latest request (reported
@@ -182,6 +184,7 @@ class SimLoop:
         gaze_err = self._advance(substeps)
         self._t += substeps * self._robot.dt
         self.reminders.update(self._t)
+        self._update_leds()
         self._update_reactions()
 
         pan_vel, tilt_vel = self._robot.qvel
@@ -432,8 +435,25 @@ class SimLoop:
     def set_leds(
         self, left: tuple[int, int, int], right: tuple[int, int, int]
     ) -> None:
+        """Fade to these colours from the present ones."""
         half = contract.LED_COUNT // 2
-        self.leds = [left] * half + [right] * half
+        goal = [left] * half + [right] * half
+        if goal == self._led_goal:
+            return  # a fade to it goes on
+        self._led_start, self._led_goal = self.leds, goal
+        self._led_since = self._t
+
+    def _clear_leds(self) -> None:
+        self.leds = [(0, 0, 0)] * contract.LED_COUNT
+        self._led_start = self._led_goal = self.leds
+        self._led_since = 0.0
+
+    def _update_leds(self) -> None:
+        progress = min((self._t - self._led_since) / _LED_FADE_S, 1.0)
+        self.leds = [
+            tuple(int(a + (b - a) * progress) for a, b in zip(start, goal))
+            for start, goal in zip(self._led_start, self._led_goal)
+        ]
 
     def create_reminder(self, seconds: int, message: str, repeat: bool) -> int:
         return self.reminders.create(self._t, seconds, message, repeat)
@@ -513,7 +533,8 @@ class SimLoop:
         if volume is not None:
             self.volume = max(0, min(255, int(volume)))
         if speaker is not None:
-            self.speaker = max(0, min(60, int(speaker)))
+            # The device keeps one voice: this also changes the next utterance.
+            self.speaker = self.voice = max(0, min(60, int(speaker)))
         if led is not None:
             self.led = bool(led)
 
@@ -548,7 +569,7 @@ class SimLoop:
         self.last_speech = ""
         self.avatar = Avatar()
         self._reactions = self._new_reactions()
-        self.leds = [(0, 0, 0)] * contract.LED_COUNT
+        self._clear_leds()
         self.reminders = Reminders()
 
     # -- recording / playback --------------------------------------------- #

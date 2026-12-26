@@ -94,7 +94,7 @@ def test_setting_updates_device_state() -> None:
     assert r.status_code == 200
     assert r.text == "OK"
     assert sim.volume == 200
-    assert sim.speaker == 10
+    assert sim.speaker == sim.voice == 10  # one voice, used by the next utterance
     assert sim.led is False
 
 
@@ -207,6 +207,18 @@ def test_chat_failure_uses_device_reply(monkeypatch) -> None:
     assert r.status_code == 200  # never 500
     assert "わかりません" in r.text
     assert sim.speech_text == "わかりません"
+
+
+def test_chat_tells_an_unreadable_answer_from_a_failure(monkeypatch) -> None:
+    monkeypatch.setattr(conversation, "FAILURE_SECONDS", 0.0)
+    sim = SimLoop(_noop)
+
+    async def not_json(messages: list[dict]) -> str:
+        return json.loads("<html>")
+
+    client = TestClient(create_compat_app(sim, chat_backend=not_json))
+    assert "エラーです" in client.get("/chat", params={"text": "hello"}).text
+    assert sim.speech_text == "エラーです"
 
 
 def test_requests_wait_for_speech_to_end() -> None:

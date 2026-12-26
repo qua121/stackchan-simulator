@@ -29,6 +29,8 @@ MUTATIONS = [
      "product", "set_led_color の引数の定義"),
     (f"{SRC}/m5stack_avatar.py", "_BLINK_OPEN_S = 5.2", "_BLINK_OPEN_S = 2.2",
      "product", "瞬き (5.2〜5.7 秒おき)"),
+    (f"{SRC}/web/simloop.py", "_LED_FADE_S = 0.3", "_LED_FADE_S = 0.03",
+     "product", "LED の色が 0.3 秒かけて変わる"),
 ]
 
 

@@ -74,13 +74,24 @@ def test_initialize_and_list(device: Device) -> None:
 
 
 def test_head_moves_left_for_positive_yaw_and_reads_back(device: Device) -> None:
-    device.sim.set_mode(contract.MODE_IDLE)
+    device.sim.set_mode(contract.MODE_GAZE)
     assert device.call("set_head_angles", yaw=30, pitch=20, speed=500) == "true"
     assert device.sim.mode == contract.MODE_MANUAL
     frame = device.run(2.0)
     assert frame["pan"] == pytest.approx(math.radians(-30), abs=math.radians(0.5))
     angles = json.loads(device.call("get_head_angles"))
     assert angles["yaw"] in (29, 30) and angles["pitch"] in (19, 20)
+
+
+def test_idle_motion_goes_on_after_a_move(device: Device) -> None:
+    device.sim.set_mode(contract.MODE_IDLE)
+    device.call("set_head_angles", yaw=100, speed=1000)
+    device.run(0.9)  # before the first idle move
+    yaw, pitch = device.sim.head_angles()
+    assert yaw > 900 and pitch == 450  # an omitted axis stays
+    assert device.sim.mode == contract.MODE_IDLE
+    device.run(20.0)
+    assert device.sim.head_angles()[0] < 900
 
 
 def test_omitted_axis_keeps_moving_to_its_target(device: Device) -> None:

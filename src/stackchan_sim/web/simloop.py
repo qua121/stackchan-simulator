@@ -458,6 +458,15 @@ class SimLoop:
             None if yaw is None else pan, None if pitch is None else tilt, spring, sync
         )
 
+    def turn_head(
+        self, yaw: int | None, pitch: int | None, spring: tuple[float, float]
+    ) -> None:
+        """Like :meth:`move_head`, but idle mode stays on and later moves the head again."""
+        if self.mode != contract.MODE_IDLE:
+            self.move_head(yaw, pitch, spring)
+            return
+        self._spring_to(yaw, pitch, spring)
+
     def _new_reactions(self) -> Reactions:
         return Reactions(self, contract.EXPRESSION_BY_INDEX.index("happy"))
 
@@ -498,11 +507,15 @@ class SimLoop:
             self._reacting = True
         self._spring_to(yaw, pitch, spring)
 
-    def _spring_to(self, yaw: int, pitch: int, spring: tuple[float, float]) -> None:
-        """Start a move without changing the manual target."""
+    def _spring_to(
+        self, yaw: int | None, pitch: int | None, spring: tuple[float, float]
+    ) -> None:
+        """Start a move without changing the manual target; None = leave alone."""
         now_yaw, now_pitch = to_device(*self.head_pose())
-        self._motion.yaw.move(yaw, now_yaw, spring)
-        self._motion.pitch.move(pitch, now_pitch, spring)
+        if yaw is not None:
+            self._motion.yaw.move(yaw, now_yaw, spring)
+        if pitch is not None:
+            self._motion.pitch.move(pitch, now_pitch, spring)
 
     def _move_idle_head(self) -> None:
         """Let the idle product's head look around, except while it speaks."""

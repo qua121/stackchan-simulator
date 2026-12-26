@@ -1,8 +1,8 @@
 """AI component interfaces and configuration.
 
 The chat component is a plain async callable ``(messages) -> str | None``, where
-``messages`` is an OpenAI-style list of role/content dicts. ``None`` falls back to
-the echo stub; an exception means the request failed. TTS/STT are Protocols for future server-side adapters; the default
+``messages`` is an OpenAI-style list of role/content dicts. An exception means the
+request failed. TTS/STT are Protocols for future server-side adapters; the default
 implementation runs in the browser, so these are ``None`` here unless a server
 adapter is configured.
 """
@@ -12,8 +12,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Protocol, runtime_checkable
 
-# messages -> assistant_text, or None to fall back to echo.
+# messages -> assistant_text, or None if the answer holds no text: nothing is said then.
 ChatBackend = Callable[["list[dict[str, str]]"], Awaitable["str | None"]]
+
+
+class UnreadableReply(Exception):
+    """The device could not read the answer of the LLM server."""
 
 
 @runtime_checkable

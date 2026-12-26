@@ -19,6 +19,16 @@ SRC = "src/stackchan_sim"
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/conversation.py", "backend(list(sim.chat_messages))", "backend(sim.chat_messages[1:])",
+     "scenario2", "会話した後に電源を入れ直し、役割を消してもう一度入れ直す"),
+    (f"{SRC}/web/conversation.py", "        if reply:\n", "        if True:\n",
+     "scenario2", "LLM が 200 で、文のない答えを返す"),
+    (f"{SRC}/web/ai/llm_openai.py", "_DOCUMENT_BYTES = 2000", "_DOCUMENT_BYTES = 4000",
+     "scenario2", "LLM の応答が長すぎる"),
+    (f"{SRC}/web/ai/llm_openai.py", "not in (200, 301)", ">= 400",
+     "scenario2", "LLM が 201 を返す、途中で切断する"),
+    (f"{SRC}/web/m5stack_mcp.py", "sim.turn_head(", "sim.move_head(",
+     "scenario2", "待機中に首を向けさせて、そのまま待つ"),
     (f"{SRC}/web/m5stack_remote.py", "if self._free:", "if False:",
      "scenario", "ダンス、メッセージ、ダンスの順に送る"),
     (f"{SRC}/web/m5stack_mcp.py", '"message": "{r.message}"', '"message": {json.dumps(r.message)}',

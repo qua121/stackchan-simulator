@@ -176,23 +176,24 @@ def test_chat_sends_role_and_history() -> None:
     assert sim.speech_text == "にゃー ん"
     assert faces == [("doubt", "考え中…")]
     assert seen[0] == [
+        {"role": "user", "content": ""},  # as the device sends it
         {"role": "system", "content": "猫"},
         {"role": "user", "content": "元気?"},
     ]
 
     for i in range(8):
         client.get("/chat", params={"text": str(i)})
-    assert seen[1][1:] == [
+    assert seen[1][2:] == [
         {"role": "user", "content": "元気?"},
         {"role": "assistant", "content": "にゃー ん"},
         {"role": "user", "content": "0"},
     ]
-    assert len(seen[-1]) == 1 + 9  # role, then at most 4 past turns + the question
+    assert len(seen[-1]) == 2 + 9  # empty message, role, 4 past turns, question
     # /role_get reports the latest request; /role_set forgets the conversation.
-    assert _pre_json(client.get("/role_get").text)["messages"][1:] == seen[-1]
+    assert _pre_json(client.get("/role_get").text)["messages"] == seen[-1]
     client.post("/role_set", content="犬".encode(), headers={"Content-Type": "text/plain"})
     client.get("/chat", params={"text": "はじめまして"})
-    assert [m["content"] for m in seen[-1]] == ["犬", "はじめまして"]
+    assert [m["content"] for m in seen[-1]] == ["", "犬", "はじめまして"]
 
 
 def test_chat_failure_uses_device_reply(monkeypatch) -> None:
@@ -219,6 +220,18 @@ def test_chat_tells_an_unreadable_answer_from_a_failure(monkeypatch) -> None:
     client = TestClient(create_compat_app(sim, chat_backend=not_json))
     assert "エラーです" in client.get("/chat", params={"text": "hello"}).text
     assert sim.speech_text == "エラーです"
+
+
+def test_answer_without_text_is_silent() -> None:
+    sim = SimLoop(_noop)
+
+    async def no_text(_messages: list[dict]) -> None:
+        return None
+
+    client = TestClient(create_compat_app(sim, chat_backend=no_text))
+    assert client.get("/chat", params={"text": "元気?"}).text.endswith("<body></body>")
+    assert (sim.speaking, sim.speech_text, sim.expression) == (False, "", 0)
+    assert sim.chat_history[-1] == {"role": "assistant", "content": ""}
 
 
 def test_requests_wait_for_speech_to_end() -> None:

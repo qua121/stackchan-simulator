@@ -138,6 +138,10 @@ function handleMessage(msg) {
     case 'state': onState(msg); break;
     case 'traffic': onTraffic(msg); break;
     case 'audio': state.voice.play(msg); break;
+    case 'preview_image': state.face?.setPreviewImage(msg.image); break;
+    case 'take_snapshot':
+      state.face?.snapshot(msg.quality).then((jpeg) => wsSend({ type: 'snapshot', id: msg.id, jpeg }));
+      break;
     case 'video_frame': state.face?.setVideoFrame(msg.jpeg); break;
     case 'error': console.warn('[server error]', msg.message); break;
   }
@@ -255,6 +259,7 @@ function onState(m) {
     state.scene.setBrightness(m.brightness / 100);
     if (state.face) {
       state.face.videoShown = m.video_shown;
+      state.face.previewShown = m.preview_shown;
       state.face.toast = m.toast;
       state.face.setCall(m.call);
     }

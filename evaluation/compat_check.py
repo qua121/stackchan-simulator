@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import httpx
 import uvicorn
+from fastapi import FastAPI, Request, Response
 from PIL import Image
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
@@ -563,7 +564,31 @@ async def product():
             g = [txt(await call("self.screen.set_theme", theme=t)) for t in ("light", "dark", "blue")]
             return defined("self.screen.set_theme", {"theme": {"type": "string"}}) and g == ["true", "true", "false"], g
         await item(M, "共通ツール self.screen.set_theme", common, theme())
-        rec(M, "共通ツール self.camera.take_photo", common, True if "self.camera.take_photo" in tools else None)
+        # 画像を受け取る側と、画面を描くページの代わり
+        web = FastAPI(); posts = []; seen = []
+        png = io.BytesIO(); Image.new("RGB", (640, 320), "red").save(png, "PNG")
+        @web.post("/{kind}")
+        async def receive(kind: str, r: Request):
+            posts.append((dict(r.headers), await r.body())); return Response('{"text":"赤"}', 500 if kind == "bad" else 200)
+        @web.get("/{kind}")
+        async def picture(kind: str): return Response(png.getvalue() if kind == "png" else b"GIF89a")
+        ws, wt = await start(web, PORT + 9); base = f"http://127.0.0.1:{PORT + 9}"
+        async def page():
+            async with connect(f"ws://127.0.0.1:{PORT + 2}/ws", max_size=None) as w:
+                async for x in w:
+                    x = json.loads(x)
+                    if x["type"] in ("preview_image", "state"): seen.append(x)
+                    if x["type"] == "take_snapshot":
+                        await w.send(json.dumps({"type": "snapshot", "id": x["id"], "jpeg": base64.b64encode(b"\xff\xd8%d" % x["quality"]).decode()}))
+        pt = asyncio.create_task(page()); await until(lambda: seen)
+        def form(p, boundary, name): return p[0]["content-type"] == f"multipart/form-data; boundary={boundary}" and f'name="file"; filename="{name}"\r\nContent-Type: image/jpeg\r\n\r\n'.encode() + b"\xff\xd8" in p[1]
+        async def photo():
+            tool = "self.camera.take_photo"; none = await call(tool, question="何色")
+            await rpc("initialize", {"capabilities": {"vision": {"url": base + "/ok", "token": "T"}}}); g = await call(tool, question="何色"); p = posts[-1]
+            shown = seen[-1].get("preview_shown"); await rpc("initialize", {"capabilities": {"vision": {"url": base + "/bad"}}}); bad = await call(tool, question="何色")
+            ok = form(p, "----ESP32_CAMERA_BOUNDARY", "camera.jpg") and 'name="question"\r\n\r\n何色\r\n'.encode() in p[1] and p[0]["authorization"] == "Bearer T" and {"device-id", "client-id"} <= set(p[0])
+            return defined(tool, {"question": {"type": "string"}}) and txt(g) == '{"text":"赤"}' and ok and shown and (none["code"], bad["code"]) == (-32603, -32603), (none, g, shown, bad)
+        await item(M, "共通ツール self.camera.take_photo", "mcp_server.cc:92-119, esp_video.cc:945", photo())
         user = "xiaozhi v2.5.2 mcp_server.cc:124-327"
         async def info():
             g = json.loads(txt(await call("self.get_system_info")))
@@ -583,8 +608,20 @@ async def product():
             after = json.loads(txt(await call("self.robot.get_reminders"))); s = await status()
             return defined("self.reboot", {}, True) and g == "true" and len(before) == 1 and after == [] and s["audio_speaker"]["volume"] == 35, (g, before, after, s)
         await item(M, "利用者向けツール self.reboot", user, reboot())
-        for n in ("upgrade_firmware", "screen.snapshot", "screen.preview_image"):
-            rec(M, f"利用者向けツール self.{n}", "xiaozhi v2.5.2 mcp_server.cc:124-327", True if "self." + n in tools else None)
+        async def snap():
+            tool = "self.screen.snapshot"; g = [await call(tool, url=base + "/ok"), await call(tool, url=base + "/ok", quality=30)]; p = posts[-2:]; bad = await call(tool, url=base + "/bad")
+            props = {"url": {"type": "string"}, "quality": I(80, 1, 100)}; s = users[tool]["inputSchema"]
+            return s["properties"] == props and s["required"] == ["url"] and tool not in tools and [txt(x) for x in g] == ["true"] * 2 and all(form(x, "----ESP32_SCREEN_SNAPSHOT_BOUNDARY", "screenshot.jpg") for x in p) \
+                and [b"\xff\xd8" + q in x[1] for q, x in zip((b"80", b"30"), p)] == [True, True] and bad == {"code": -32603, "message": "Unexpected status code: 500"}, (g, bad)
+        await item(M, "利用者向けツール self.screen.snapshot", user, snap())
+        async def preview():
+            tool = "self.screen.preview_image"; await until(lambda: not seen[-1].get("preview_shown", True), 8); g = await call(tool, url=base + "/png"); t0 = time.monotonic()
+            await until(lambda: seen[-1].get("preview_shown"), 1); image = next(x["image"] for x in reversed(seen) if x["type"] == "preview_image")
+            await until(lambda: seen[-1].get("preview_shown") is False, 8); d = time.monotonic() - t0; bad = await call(tool, url=base + "/gif")
+            return defined(tool, {"url": {"type": "string"}}, True) and txt(g) == "true" and base64.b64decode(image.split(",")[1]) == png.getvalue() and abs(d - 6) < .3 and bad["code"] == -32603, (g, f"{d:.2f}s", bad)
+        await item(M, "利用者向けツール self.screen.preview_image", user + ", stackchan_display.cc:417", preview())
+        pt.cancel(); ws.should_exit = True; await wt
+        rec(M, "利用者向けツール self.upgrade_firmware", user, None, "該当する実装なし")
     s.should_exit = True; await t; srv.close()
 
     P = "本体の画面と動き (M5Stack 製品版)"

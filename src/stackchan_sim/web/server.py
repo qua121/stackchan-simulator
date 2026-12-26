@@ -243,6 +243,8 @@ def create_app(
             await ws.send_json(
                 contract.traffic_message(sim.traffic.entries, everything=True)
             )
+            if sim.preview_message:
+                await ws.send_json(sim.preview_message)
             if sim.video_frame:
                 await ws.send_json(contract.video_frame(sim.video_frame))
             while True:
@@ -257,6 +259,10 @@ def create_app(
                     if agent is not None:
                         with contextlib.suppress(KeyError, TypeError, ValueError):
                             await agent.hear(base64.b64decode(msg["opus"]))
+                    continue
+                if msg.get("type") == contract.MSG_SNAPSHOT:
+                    with contextlib.suppress(KeyError, TypeError, ValueError):
+                        sim.snapshot_taken(msg["id"], base64.b64decode(msg["jpeg"]))
                     continue
                 # These take a while; other messages go on meanwhile.
                 action = None

@@ -19,6 +19,8 @@ SRC = "src/stackchan_sim"
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/simloop.py", "_PREVIEW_S = 6.0", "_PREVIEW_S = 5.0",
+     "product", "利用者向けツール self.screen.preview_image"),
     (f"{SRC}/web/m5stack_agent.py", '    "crying": "sad",\n', "",
      "product", "会話: サーバーの emotion による表情"),
     (f"{SRC}/web/m5stack_remote.py", "await self._answer(DataType.DECLINE_CALL)", "pass",

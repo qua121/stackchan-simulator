@@ -11,13 +11,13 @@ import asyncio
 import json
 
 from . import contract
-from .ai.base import ChatBackend
+from .ai.base import ChatBackend, UnreadableReply
 from .simloop import SimLoop
 
 MAX_TURNS = 5
 THINKING_TEXT = "考え中…"
 FAILURE_TEXT = "わかりません"
-UNREADABLE_TEXT = "エラーです"  # the reply of the LLM server is not JSON
+UNREADABLE_TEXT = "エラーです"  # the reply of the LLM server is not JSON or too long
 FAILURE_SECONDS = 1.0
 
 
@@ -42,22 +42,23 @@ async def converse(sim: SimLoop, backend: ChatBackend | None, text: str) -> str:
         history = sim.chat_history  # replaced, not mutated, when the role changes
         sim.chat_messages = request_messages(sim)
 
-        reply: str | None = None
-        if backend is not None:
+        if backend is None:
+            reply = text
+        else:
             sim.show_face("doubt", THINKING_TEXT)
             try:
-                # The leading empty user message is a device quirk; skip it here.
-                reply = await backend(sim.chat_messages[1:])
+                reply = await backend(list(sim.chat_messages)) or ""
             except Exception as exc:
-                unreadable = isinstance(exc, json.JSONDecodeError)
+                unreadable = isinstance(
+                    exc, (json.JSONDecodeError, UnreadableReply)
+                )
                 reply = UNREADABLE_TEXT if unreadable else FAILURE_TEXT
                 sim.show_face("sad", reply)
                 await asyncio.sleep(FAILURE_SECONDS)
             finally:
                 sim.show_face(contract.EXPRESSION_BY_INDEX[contract.EXPRESSION_NEUTRAL])
-        if not reply:
-            reply = text
         reply = reply.replace("\n", " ")
         history.append({"role": "assistant", "content": reply})
-        sim.speak(reply)
+        if reply:
+            sim.speak(reply)
         return reply

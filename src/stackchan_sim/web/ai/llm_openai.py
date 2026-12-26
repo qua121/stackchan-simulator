@@ -15,9 +15,43 @@ None and callers fall back to echoing input.
 
 from __future__ import annotations
 
+import json
 import os
+from typing import Any
 
 import httpx
+
+from .base import UnreadableReply
+
+#: Memory in which AI_StackChan2 holds the parsed answer.
+_DOCUMENT_BYTES = 2000
+_SLOT_BYTES = 16  # of each value inside an object or array: ArduinoJson 6 on 32 bits
+
+
+def _document_size(document: Any) -> int:
+    """The memory that ArduinoJson 6 takes for ``document``; it stores equal strings once."""
+    slots = 0
+    strings = set()
+    pending = [document]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            strings.add(value)
+        elif isinstance(value, (dict, list)):
+            slots += len(value)
+            pending += value if isinstance(value, list) else [*value, *value.values()]
+    # "surrogatepass": JSON can hold half a surrogate pair.
+    text = sum(len(s.encode("utf-8", "surrogatepass")) + 1 for s in strings)
+    return slots * _SLOT_BYTES + text
+
+
+def _content(document: Any) -> str | None:
+    """The answer's text; like the device, None instead of an error if there is none."""
+    try:
+        content = document["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        return None
+    return content if isinstance(content, str) else None
 
 
 class OpenAICompatChat:
@@ -36,9 +70,17 @@ class OpenAICompatChat:
                 headers={"Authorization": f"Bearer {self._api_key}"},
                 json={"model": self._model, "messages": messages},
             )
-            resp.raise_for_status()
-            data = resp.json()
-        return data["choices"][0]["message"]["content"]
+        # The device reads no other answers, not even other successful ones.
+        if resp.status_code not in (200, 301) or not resp.content:
+            raise httpx.HTTPStatusError(
+                f"unusable answer (HTTP {resp.status_code})",
+                request=resp.request,
+                response=resp,
+            )
+        document = json.loads(resp.content)
+        if _document_size(document) > _DOCUMENT_BYTES:
+            raise UnreadableReply("the answer does not fit into the device's memory")
+        return _content(document)
 
 
 def chat_from_env() -> OpenAICompatChat | None:

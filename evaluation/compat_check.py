@@ -786,12 +786,12 @@ async def pace():
     return {"実時間に対する時間の進み方": values}
 
 
-async def scenario():
-    """続けた操作の照合。シミュレータを何台も起動するので scenario_check.py に分けてある。"""
+async def scenario(script="scenario_check.py"):
+    """続けた操作の照合。シミュレータを何台も起動するので別のファイルに分けてある。"""
     with TemporaryDirectory() as d:
         out = Path(d) / "scenario.json"
         process = await asyncio.create_subprocess_exec(
-            sys.executable, Path(__file__).with_name("scenario_check.py"), "--json", out,
+            sys.executable, Path(__file__).with_name(script), "--json", out,
             stdout=asyncio.subprocess.DEVNULL,
         )
         if await process.wait():
@@ -799,8 +799,9 @@ async def scenario():
         RESULTS.extend(json.loads(out.read_text(encoding="utf-8")))
 
 
-PARTS = {"ai2": ai2, "product": product, "motion": motion_error, "pace": pace, "scenario": scenario}
-ALONE = "scenario"  # 重いので、ほかの部分が終わってから動かす
+PARTS = {"ai2": ai2, "product": product, "motion": motion_error, "pace": pace, 
+         "scenario": scenario, "scenario2": lambda: scenario("scenario_check_2.py")}
+ALONE = ("scenario", "scenario2")  # 重いので、ほかの部分が終わってから1つずつ動かす
 
 
 async def run_part(name, port):
@@ -816,10 +817,11 @@ async def run_part(name, port):
 
 
 async def run_all(names, port):
-    together = [n for n in names if n != ALONE]
+    together = [n for n in names if n not in ALONE]
     parts = await asyncio.gather(*(run_part(n, port + 10 * i) for i, n in enumerate(together)))
-    if ALONE in names:
-        parts.append(await run_part(ALONE, port))
+    for name in ALONE:
+        if name in names:
+            parts.append(await run_part(name, port))
     return {
         "items": [r for p in parts for r in p["items"]],
         "numbers": {k: v for p in parts for k, v in p["numbers"].items()},

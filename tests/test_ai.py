@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+
+import httpx
+import pytest
+
 from stackchan_sim.web import ai, llm
+from stackchan_sim.web.ai import llm_openai
+from stackchan_sim.web.ai.base import UnreadableReply
 from stackchan_sim.web.ai.llm_openai import OpenAICompatChat, chat_from_env
 
 
@@ -39,3 +47,39 @@ def test_llm_facade_reexports() -> None:
     # Backwards-compatible facade still exposes the same names.
     assert llm.ChatBackend is ai.ChatBackend
     assert llm.from_env is chat_from_env
+
+
+_CLIENT = httpx.AsyncClient
+
+
+def _answer(content: object) -> str:
+    return json.dumps({"choices": [{"message": {"content": content}}]})
+
+
+def _ask(monkeypatch: pytest.MonkeyPatch, status: int, body: str) -> str | None:
+    """What the provider makes of this answer of the LLM server."""
+    transport = httpx.MockTransport(lambda _: httpx.Response(status, text=body))
+    monkeypatch.setattr(
+        llm_openai.httpx, "AsyncClient", lambda **_: _CLIENT(transport=transport)
+    )
+    return asyncio.run(OpenAICompatChat("http://host", "k", "m")([]))
+
+
+def test_answers_are_read_like_the_device_does(monkeypatch) -> None:
+    assert _ask(monkeypatch, 200, _answer("はい")) == "はい"
+    for body in (_answer(None), _answer(3), '{"error": {}}', "[]", '{"choices": []}'):
+        assert _ask(monkeypatch, 200, body) is None
+    for status, body in ((201, _answer("はい")), (500, "{}"), (200, "")):
+        with pytest.raises(httpx.HTTPStatusError):
+            _ask(monkeypatch, status, body)
+    with pytest.raises(json.JSONDecodeError):
+        _ask(monkeypatch, 200, "<html>")
+
+
+def test_long_answers_do_not_fit_into_the_device(monkeypatch) -> None:
+    # 4 values of 16 bytes; "choices", "message" and "content" with their ends.
+    space = 2000 - 4 * 16 - 3 * 8 - 1
+    longest = "a" * space
+    assert _ask(monkeypatch, 200, _answer(longest)) == longest
+    with pytest.raises(UnreadableReply):
+        _ask(monkeypatch, 200, _answer(longest + "a"))

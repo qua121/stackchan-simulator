@@ -167,7 +167,7 @@ def _get_head_angles(sim: SimLoop) -> str:
 
 
 def _set_head_angles(sim: SimLoop, yaw: int, pitch: int, speed: int) -> bool:
-    sim.move_head(
+    sim.turn_head(
         None if yaw == _UNCHANGED else yaw * 10,
         None if pitch == _UNCHANGED else pitch * 10,
         spring_for_speed(speed),

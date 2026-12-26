@@ -6,7 +6,7 @@
 
     uv run python scripts/run_device_emulator.py [--host H] [--port P]
         [--dashboard-port P] [--profile NAME] [--speed N]
-        [--no-idle-motion] [--no-browser]
+        [--no-idle-motion] [--no-browser] [--memory-file FILE | --no-memory]
 
 例(外部アプリからの利用):
     curl "http://127.0.0.1/speech?say=こんにちは"
@@ -27,6 +27,10 @@ from stackchan_sim.emulator import Emulator
 from stackchan_sim.web import llm
 
 
+#: Where the robot's settings are kept between runs (not under version control).
+MEMORY_FILE = Path(__file__).resolve().parents[1] / "artifacts" / "device_memory.json"
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--host", default="127.0.0.1")
@@ -43,6 +47,11 @@ def main() -> None:
                     help="実際の N 倍の速さで動かす (1〜100。自動テスト用)")
     ap.add_argument("--no-browser", action="store_true",
                     help="ブラウザを開かない (画面のない環境用)")
+    ap.add_argument("--memory-file", type=Path, default=MEMORY_FILE,
+                    help="音量、声、役割、本体の名前を次の起動まで残すファイル "
+                         "(既定は artifacts/device_memory.json)")
+    ap.add_argument("--no-memory", action="store_true",
+                    help="設定を残さず、初期値で起動する")
     args = ap.parse_args()
 
     emulator = Emulator(
@@ -53,6 +62,7 @@ def main() -> None:
         port=args.port,
         dashboard_port=args.dashboard_port,
         chat_backend=llm.from_env(),
+        memory_file=None if args.no_memory else args.memory_file,
     )
     try:
         emulator.start()

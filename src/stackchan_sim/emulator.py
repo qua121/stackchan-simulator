@@ -15,6 +15,7 @@ import socket
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import TypeVar
 
 import uvicorn
@@ -24,6 +25,7 @@ from .web import contract, m5stack_mcp
 from .web.ai import ChatBackend
 from .web.compat import create_compat_app
 from .web.contract import Status
+from .web.device_memory import DeviceMemory
 from .web.server import ConnectionManager, create_app
 from .web.simloop import SimLoop
 
@@ -44,7 +46,8 @@ class Emulator:
     to simulate at most, so that speech and motion take less long. ``chat_backend``
     answers ``/chat`` and the dashboard's microphone; without it, and whatever the
     environment variables say, the input is echoed, so that tests are repeatable and
-    call no outside service.
+    call no outside service. ``memory_file`` keeps the volume, voice, role and name of
+    the robot for the next start; without it every start is that of a new robot.
     """
 
     def __init__(
@@ -57,9 +60,15 @@ class Emulator:
         port: int = 0,
         dashboard_port: int = 0,
         chat_backend: ChatBackend | None = None,
+        memory_file: Path | None = None,
     ) -> None:
         manager = ConnectionManager()
-        self._sim = SimLoop(manager.broadcast, profile=profile, speed=speed)
+        self._sim = SimLoop(
+            manager.broadcast,
+            profile=profile,
+            speed=speed,
+            memory=DeviceMemory(memory_file),
+        )
         if idle_motion:
             self._sim.set_mode(contract.MODE_IDLE)
         self._host = host

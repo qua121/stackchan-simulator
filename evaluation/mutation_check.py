@@ -35,6 +35,8 @@ MUTATIONS = [
      "product", "待機中の首の動き"),
     (f"{SRC}/m5stack_avatar.py", "_IDLE_INTERVAL_MS = (2000, 6000)", "_IDLE_INTERVAL_MS = (1000, 3000)",
      "product", "待機中の表情の変化"),
+    (f"{SRC}/web/simloop.py", "        self.memory.store(role=self.role)\n", "",
+     "ai2", "役割が再起動後も残る"),
 ]
 
 

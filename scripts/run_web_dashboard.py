@@ -2,6 +2,7 @@
 
     uv run python scripts/run_web_dashboard.py [--host H] [--port P]
         [--profile {report,m5stack,rt,cad}] [--server-url URL] [--no-browser]
+        [--memory-file FILE | --no-memory]
 
 M5Stack 製品版の MCP ツールも /mcp で使えます。--server-url を付けると、製品版の本体として
 遠隔操作サーバーに接続します。
@@ -21,9 +22,14 @@ import uvicorn
 
 from stackchan_sim import params
 from stackchan_sim.web import m5stack_mcp
+from stackchan_sim.web.device_memory import DeviceMemory
 from stackchan_sim.web.m5stack_remote import RemoteClient
 from stackchan_sim.web.server import ConnectionManager, create_app
 from stackchan_sim.web.simloop import SimLoop
+
+
+#: Where the robot's settings are kept between runs (not under version control).
+MEMORY_FILE = Path(__file__).resolve().parents[1] / "artifacts" / "device_memory.json"
 
 
 def main() -> None:
@@ -37,6 +43,11 @@ def main() -> None:
                     help="M5Stack 製品版の本体として接続する遠隔操作サーバー "
                          "(例: http://127.0.0.1:12800)")
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--memory-file", type=Path, default=MEMORY_FILE,
+                    help="音量、声、役割、本体の名前を次の起動まで残すファイル "
+                         "(既定は artifacts/device_memory.json)")
+    ap.add_argument("--no-memory", action="store_true",
+                    help="設定を残さず、初期値で起動する")
     args = ap.parse_args()
 
     url = f"http://{args.host}:{args.port}"
@@ -48,7 +59,8 @@ def main() -> None:
 
     manager = ConnectionManager()
     profile = args.profile or ("m5stack" if args.server_url else "report")
-    sim = SimLoop(manager.broadcast, profile=profile)
+    memory = DeviceMemory(None if args.no_memory else args.memory_file)
+    sim = SimLoop(manager.broadcast, profile=profile, memory=memory)
     remote = RemoteClient(sim, args.server_url) if args.server_url else None
     app = create_app(sim, manager, remote)
     uvicorn.run(app, host=args.host, port=args.port)

@@ -1,0 +1,75 @@
+"""Settings that outlast a restart, as in the device's flash memory.
+
+AI_StackChan2 keeps the values of ``/setting`` and the role, and the official M5Stack
+product keeps its name. The devices also keep the API keys; the simulator does not,
+because the file is plain text.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from pathlib import Path
+
+_log = logging.getLogger(__name__)
+
+#: Stored values and what a new device has.
+_DEFAULTS: dict[str, int | bool | str] = {
+    "volume": 180,
+    "speaker": 3,
+    "led": True,
+    "role": "",
+    "device_name": "StackChan",
+}
+
+
+class DeviceMemory:
+    """The stored values, kept in the JSON file ``path`` or, without one, nowhere."""
+
+    def __init__(self, path: Path | None = None):
+        self._path = path
+        self._values = dict(_DEFAULTS)
+        if path is not None:
+            self._values.update(_read(path))
+
+    def __getitem__(self, name: str) -> int | bool | str:
+        return self._values[name]
+
+    def store(self, **values: int | bool | str) -> None:
+        if unknown := values.keys() - _DEFAULTS.keys():
+            raise ValueError(f"not a stored setting: {sorted(unknown)}")
+        if all(self._values[name] == value for name, value in values.items()):
+            return
+        self._values.update(values)
+        if self._path is None:
+            return
+        # Replaced as a whole, so that a crash cannot leave half a file.
+        temporary = self._path.with_name(self._path.name + ".tmp")
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(
+                json.dumps(self._values, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            os.replace(temporary, self._path)
+        except OSError as exc:  # like the device, go on with the new values
+            _log.warning("設定を保存できませんでした: %s", exc)
+
+
+def _read(path: Path) -> dict[str, int | bool | str]:
+    """The valid values in the file; none if there is no readable file."""
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        _log.warning("保存した設定を読めないため、初期値で始めます: %s", exc)
+        return {}
+    if not isinstance(stored, dict):
+        _log.warning("保存した設定を読めないため、初期値で始めます: %s", path)
+        return {}
+    return {
+        name: stored[name]
+        for name, default in _DEFAULTS.items()
+        if type(stored.get(name)) is type(default)
+    }

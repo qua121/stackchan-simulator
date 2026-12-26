@@ -139,7 +139,6 @@ class RemoteClient:
         self._sim = sim
         self._server_url = server_url
         self._make_token = make_token
-        self._device_name = "StackChan"
         self._connected: bool | None = None  # None before the first attempt
         self._last_attempt = -math.inf  # when it last connected or failed to
         self._last_motion = -math.inf
@@ -240,7 +239,8 @@ class RemoteClient:
         if kind == DataType.PING:
             return encode(DataType.PONG)
         if kind == DataType.GET_DEVICE_NAME:
-            return encode(DataType.GET_DEVICE_NAME, self._device_name.encode())
+            name = self._sim.memory["device_name"]
+            return encode(DataType.GET_DEVICE_NAME, name.encode())
         if kind == DataType.START_CAMERA:
             return "camera stream started"
         if kind == DataType.STOP_CAMERA:
@@ -248,7 +248,7 @@ class RemoteClient:
         if len(message) < HEADER_SIZE:
             return None
         if kind == DataType.SET_DEVICE_NAME:
-            self._device_name = payload.decode(errors="replace")
+            self._sim.memory.store(device_name=payload.decode(errors="replace"))
         elif kind in _JSON_COMMANDS:
             try:
                 content = json.loads(payload)

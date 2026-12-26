@@ -1,0 +1,64 @@
+"""わざと壊した写しを照合し、compat_check.py が見つけられるかを確かめる。
+
+    uv run python evaluation/mutation_check.py
+
+リポジトリは変えない。一時フォルダーの写しを1か所ずつ壊し、並行に照合する。
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = "src/stackchan_sim"
+
+# (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
+MUTATIONS = [
+    (f"{SRC}/web/compat.py", "_MAX_SPEAKER = 60", "_MAX_SPEAKER = 50",
+     "ai2", "/setting?speaker=99 で speaker が 60"),
+    (f"{SRC}/web/conversation.py", "MAX_TURNS = 5", "MAX_TURNS = 4",
+     "ai2", "会話の履歴は5往復まで"),
+    (f"{SRC}/m5stack_motion.py", "_MIN_STIFFNESS = 10.0", "_MIN_STIFFNESS = 40.0",
+     "product", "遅い速度指定の動き方"),
+    (f"{SRC}/web/m5stack_mcp.py", '"red", "green", "blue")},', '"red", "green")},',
+     "product", "set_led_color の引数の定義"),
+    (f"{SRC}/m5stack_avatar.py", "_BLINK_OPEN_S = 5.2", "_BLINK_OPEN_S = 2.2",
+     "product", "瞬き (5.2〜5.7 秒おき)"),
+]
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        jobs = []
+        for i, (file, old, new, part, item) in enumerate(MUTATIONS):
+            copy = Path(temp) / str(i)
+            for folder in ("src", "models", "evaluation"):
+                shutil.copytree(ROOT / folder, copy / folder)
+            target = copy / file
+            text = target.read_text(encoding="utf-8")
+            if text.count(old) != 1:
+                raise SystemExit(f"壊す場所が見つかりません: {file} の {old}")
+            target.write_text(text.replace(old, new), encoding="utf-8")
+            command = [
+                sys.executable, copy / "evaluation/compat_check.py",
+                "--part", part, "--port", str(19000 + 50 * i), "--json", copy / "result.json",
+            ]
+            jobs.append((item, copy, subprocess.Popen(command, stdout=subprocess.DEVNULL)))
+        missed = 0
+        for item, copy, process in jobs:
+            process.wait()
+            result = copy / "result.json"
+            items = json.loads(result.read_text(encoding="utf-8"))["items"] if result.exists() else []
+            found = any(r["name"] == item and r["state"] == "不一致" for r in items)
+            missed += not found
+            print(f"{'見つけた' if found else '見逃した'}: {item}")
+    raise SystemExit(1 if missed else 0)
+
+
+if __name__ == "__main__":
+    main()

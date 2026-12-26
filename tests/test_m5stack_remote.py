@@ -33,7 +33,7 @@ def _send(client: RemoteClient, kind: int, content: object) -> None:
 
 
 def _device_angles(sim: SimLoop) -> tuple[float, float]:
-    return tuple(round(a) for a in (sim._motion.yaw._goal, sim._motion.pitch._goal))
+    return tuple(round(a) for a in (sim._motion.yaw.goal, sim._motion.pitch.goal))
 
 
 def test_url_and_frame_format() -> None:
@@ -69,14 +69,14 @@ def test_motion_control(client, sim) -> None:
         "yawServo": {"angle": 300, "speed": 1000}, "pitchServo": {"angle": 5000},
     })
     assert _device_angles(sim) == (300, 870)
-    assert sim._motion.yaw._stiffness == 650.0
-    assert sim._motion.pitch._stiffness == 170.0
+    assert sim._motion.yaw._spring.options[0] == 650.0
+    assert sim._motion.pitch._spring.options[0] == 170.0
     _send(client, DataType.CONTROL_MOTION, {
         "yawServo": {"rotate": 500, "angle": 0},  # rotation is not simulated
-        "pitchServo": {"angle": 100, "spring": {"stiffness": 50, "damping": 1e999}},
+        "pitchServo": {"angle": 100, "spring": {"stiffness": 50, "damping": "x"}},
     })
     assert _device_angles(sim) == (300, 100)
-    assert (sim._motion.pitch._stiffness, sim._motion.pitch._damping) == (50.0, 26.0)
+    assert sim._motion.pitch._spring.options == (50.0, 26.0)
 
 
 def test_dashboards_hear_that_a_dance_leaves_idle_mode() -> None:
@@ -102,14 +102,41 @@ def test_quick_commands_keep_the_momentum(client, sim) -> None:
             sim._tick(8)
         client._last_motion -= gap
         _send(client, DataType.CONTROL_MOTION, {"yawServo": {"angle": 901}})
-        return sim._motion.yaw._velocity
+        return sim._motion.yaw._spring._velocity
 
     assert velocity_after_second_command(3.0) == 0.0
     assert velocity_after_second_command(0.0) > 0.0
 
 
+@pytest.mark.parametrize("payload", [b" %s junk", b"%s\0{", b"%s}"])
+def test_what_follows_the_json_is_ignored(client, sim, payload: bytes) -> None:
+    client.handle(encode(DataType.CONTROL_MOTION, payload % b'{"yawServo": {"angle": 77}}'))
+    assert _device_angles(sim)[0] == 77
+
+
+@pytest.mark.parametrize("text, color", [
+    ("#102030", (16, 32, 48)), ("#12GG34", (0, 0, 0x12)), ("#0x1234", (0, 0x12, 0x34)),
+    ("#    -1", (255, 255, 255)), ("#GGGGGG", (0, 0, 0)), ("#1020", (0, 0, 0)),
+    ("102030", (0, 0, 0)), (None, (0, 0, 0)),
+])
+def test_colors(text: object, color: tuple[int, int, int]) -> None:
+    assert m5stack_remote._color(text) == color
+
+
+def test_a_call_can_follow_the_end_of_another_at_once(client, sim) -> None:
+    async def scenario() -> None:
+        client.handle(encode(DataType.REQUEST_CALL, b"Ann"))
+        client.handle(bytes([DataType.END_CALL]))  # needs no header
+        client.handle(encode(DataType.REQUEST_CALL, b"Bob"))
+        assert sim.caller == "Bob"
+        await asyncio.sleep(0.01)
+        assert sim.caller == "Bob"
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("payload", [
-    b"", b"{", b"\xff", b"null", b"[1]", b'"x"', b'{"yawServo": 3, "leftEye": []}',
+    b"", b"{", b'{"yawServo": {"angle": NaN}}', b"\xff", b"null", b"[1]", b'"x"', b'{"yawServo": 3, "leftEye": []}',
     b'{"yawServo": {"angle": 99999999999999}}', b"[" * 100_000,
 ])
 def test_bad_content_is_ignored(client, sim, payload: bytes) -> None:

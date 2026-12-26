@@ -733,12 +733,17 @@ def curve(start, legs, dur):
     """公式のばねの式を 0.1 ms 刻みで積分した角度 (度、20 ms ごと)。
 
     ``legs`` は (始まる時刻, 目標, stiffness, damping) の並び。途中の命令では速度を保つ。
+    実機は目標が変わるとき、動き始めからの時間をもう一度足してから切り替える
+    (animate_value.cpp の move が value() を呼び、更新を固定の刻みで進めた分と二重になる)。
     """
     x, v, dt, out, legs = start, 0.0, 1e-4, [], list(legs)
-    _, goal, k, c = legs.pop(0)
+    begin, goal, k, c = legs.pop(0)
     for i in range(int(dur / dt)):
         if legs and i * dt >= legs[0][0]:
-            _, goal, k, c = legs.pop(0)
+            for _ in range(int((i * dt - begin) / dt)):
+                v += (-k * (x - goal) - c * v) * dt
+                x += v * dt
+            begin, goal, k, c = legs.pop(0)
         if i % 200 == 0:
             out.append(x)
         v += (-k * (x - goal) - c * v) * dt
@@ -801,7 +806,8 @@ async def scenario(script="scenario_check.py"):
 
 PARTS = {"ai2": ai2, "product": product, "motion": motion_error, "pace": pace, 
          "scenario": scenario, "scenario2": lambda: scenario("scenario_check_2.py"),
-         "scenario3": lambda: scenario("scenario_check_3.py")}
+         "scenario3": lambda: scenario("scenario_check_3.py"),
+         "detail": lambda: scenario("detail_check.py")}
 ALONE = ("scenario", "scenario2", "scenario3")  # 重いので、ほかの部分が終わってから1つずつ動かす
 
 

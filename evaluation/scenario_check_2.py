@@ -1165,7 +1165,7 @@ async def a_led(a: Agent, c: Checks):
     try:
         await a.send(type="mcp", payload={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": "self.robot.set_led_color", "arguments": {"red": 100}}})
-        await asyncio.sleep(1)
+        await asyncio.sleep(2.5)  # 会話中は更新が 0.12 秒おきなので、0.3 秒の変化に約 1.9 秒かかる
         leds_are("ツールの後", (100, 0, 0))
         await a.speak("赤くしました")
         leds_are("話す間", (0, 0, 50))

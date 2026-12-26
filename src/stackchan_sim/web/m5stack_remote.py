@@ -67,6 +67,7 @@ _TOAST_S = 12.0
 _SPEAKING_S = 2.0
 _HAPPY_S = 2.0
 _HAPPY_WORDS = {"hello", "hi", "love"}
+_HEX_NUMBER = re.compile(r"[ \t\n\v\f\r]*([+-]?)(?:0[xX](?=[0-9a-fA-F]))?([0-9a-fA-F]*)")
 _MAX_SPRING = 10_000.0  # only guards against overflow; far above any useful value
 
 
@@ -130,10 +131,30 @@ def _spring_value(values: dict, name: str, default: float) -> float:
 
 
 def _color(value: Any) -> tuple[int, int, int]:
-    """``"#RRGGBB"`` -> rgb; anything else is off."""
-    if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+    """``"#RRGGBB"`` -> rgb; off unless the length and the ``#`` are right.
+
+    As with C's ``strtoul``, the digits before the first other character count.
+    """
+    if not isinstance(value, str) or not value.startswith("#"):
         return (0, 0, 0)
-    return tuple(bytes.fromhex(value[1:]))
+    if len(value.encode(errors="replace")) != 7:
+        return (0, 0, 0)
+    sign, digits = _HEX_NUMBER.match(value, 1).groups()
+    number = int(digits or "0", 16) * (-1 if sign == "-" else 1)
+    return (number >> 16) & 0xFF, (number >> 8) & 0xFF, number & 0xFF
+
+
+def _reject_constant(name: str) -> None:
+    raise ValueError(f"{name} is not JSON")
+
+
+_JSON_DECODER = json.JSONDecoder(strict=False, parse_constant=_reject_constant)
+
+
+def _read_json(payload: bytes) -> Any:
+    """The first JSON value; like the device, ignore what follows it."""
+    text = payload.partition(b"\0")[0].decode(errors="replace")
+    return _JSON_DECODER.raw_decode(text.lstrip(" \t\r\n"))[0]
 
 
 class Effects:
@@ -262,8 +283,10 @@ class RemoteClient:
                 _log.warning("サーバーから 10 秒間、何も届いていません")
                 self._start(self._show_toast("Heartbeat Timeout"))
                 continue
+            if not 0 < len(data) <= _MAX_MESSAGE:
+                continue
             self._last_heard = time.monotonic()
-            if isinstance(data, str) or not 0 < len(data) <= _MAX_MESSAGE:
+            if isinstance(data, str):
                 continue
             reply = self._carry_out(data, over_lan=False)
             if reply is not None:
@@ -349,6 +372,9 @@ class RemoteClient:
         if kind in (DataType.VIDEO_MODE_ON, DataType.VIDEO_MODE_OFF):
             self._start(self._sim.show_video(kind == DataType.VIDEO_MODE_ON))
             return None
+        if kind == DataType.END_CALL:
+            self._close_call()
+            return None
         if len(message) < HEADER_SIZE:
             return None
         if kind == DataType.SET_DEVICE_NAME:
@@ -358,8 +384,6 @@ class RemoteClient:
                 self._sim.caller = payload.decode(errors="replace")
                 self._sim.speech_text = ""
                 self._start(self._sim.broadcast_state())
-        elif kind == DataType.END_CALL:
-            self._start(self._close_call())
         elif kind == DataType.JPEG:
             if payload.startswith(_JPEG_START):
                 self._start(self._sim.set_video_frame(payload))
@@ -367,8 +391,12 @@ class RemoteClient:
             if endpoint := parse_endpoint(payload):
                 self._lan.set_endpoint(endpoint)
         elif kind in _JSON_COMMANDS:
+            if kind == DataType.CONTROL_MOTION:  # counts even if it can't be read
+                now = time.monotonic()
+                self._sync_angle = now - self._last_motion > _ANGLE_SYNC_S
+                self._last_motion = now
             try:
-                content = json.loads(payload)
+                content = _read_json(payload)
             except (ValueError, RecursionError):
                 _log.warning("遠隔操作の JSON を読めませんでした (種類 0x%02x)", kind)
                 return None
@@ -381,7 +409,7 @@ class RemoteClient:
         sim = self._sim
         ringing = sim.caller is not None and sim.call_accepted_at is None
         if area == contract.AREA_FACE:
-            if self._dance is not None and not ringing:
+            if self._dance is not None and sim.caller is None:
                 self._effects.remove(self._dance)
                 self._dance = None
         elif area == contract.AREA_ACCEPT and ringing:
@@ -390,18 +418,18 @@ class RemoteClient:
             await sim.broadcast_state()
             await self._answer(DataType.ACCEPT_CALL)
         elif area == contract.AREA_DECLINE and ringing:
-            await self._close_call()
+            self._close_call()
             await self._answer(DataType.DECLINE_CALL)
         elif area == contract.AREA_END_CALL and sim.call_accepted_at is not None:
-            await self._close_call()
+            self._close_call()
             await self._answer(DataType.END_CALL)
 
-    async def _close_call(self) -> None:
+    def _close_call(self) -> None:
         if self._sim.caller is None:
             return
         self._sim.caller = self._sim.call_accepted_at = None
         self._sim.speech_text = ""
-        await self._sim.broadcast_state()
+        self._start(self._sim.broadcast_state())
 
     async def _answer(self, kind: DataType) -> None:
         if self._call_over_lan:
@@ -441,9 +469,6 @@ class RemoteClient:
             feature.set(**_ints(values, "rotation", "weight", "size"))
 
     def _control_motion(self, content: Any) -> None:
-        now = time.monotonic()
-        self._sync_angle = now - self._last_motion > _ANGLE_SYNC_S
-        self._last_motion = now
         if not isinstance(content, dict):
             return
         for axis, name in (("yaw", "yawServo"), ("pitch", "pitchServo")):
@@ -482,7 +507,7 @@ class RemoteClient:
         bubble = f"{name} says: {text}".encode(errors="replace").decode()
         self._effects.add(self._show_bubble(bubble))
         self._effects.add(self._speak())
-        if _HAPPY_WORDS & set(text.lower().split()):
+        if _HAPPY_WORDS & set(re.split(r"[ \t\n\v\f\r]+", text.lower())):
             self._effects.add(self._look_happy())
 
     async def _show_bubble(self, text: str) -> None:
@@ -513,7 +538,7 @@ class RemoteClient:
         if self._sim.head_is_moving:
             return
         yaw, pitch = read_head(*self._sim.head_pose())
-        if random.random() < 0.5:
+        if random.randint(0, 10) < 5:
             pitch += random.randint(-20, 50)
         else:
             yaw += random.randint(-40, 40)

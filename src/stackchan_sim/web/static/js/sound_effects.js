@@ -4,16 +4,20 @@
 // 音を鳴らさせないので、それまでの音は捨てる。
 let context = null;
 
+// [高さ (Hz), 始まり (秒), 長さ (秒)] の並び
+const tones = (notes) => (out, t) => notes.forEach(([frequency, delay, duration]) => {
+  const tone = context.createOscillator();
+  tone.frequency.value = frequency;
+  tone.connect(envelope(out, t + delay, duration, 0.45));
+  tone.start(t + delay);
+  tone.stop(t + delay + duration);
+});
+
 const SOUNDS = {
-  notification(out, t) {
-    [[880, 0], [1318.5, 0.16]].forEach(([frequency, delay]) => {
-      const tone = context.createOscillator();
-      tone.frequency.value = frequency;
-      tone.connect(envelope(out, t + delay, 0.5, 0.45));
-      tone.start(t + delay);
-      tone.stop(t + delay + 0.5);
-    });
-  },
+  notification: tones([[880, 0, 0.5], [1318.5, 0.16, 0.5]]),
+  alert: tones([[660, 0, 0.15], [660, 0.2, 0.15]]),
+  error: tones([[440, 0, 0.25], [330, 0.2, 0.4]]),
+  upgrade: tones([[523.3, 0, 0.2], [659.3, 0.15, 0.2], [784, 0.3, 0.4]]),
   shutter(out, t) {
     const noise = context.createBuffer(1, context.sampleRate * 0.05, context.sampleRate);
     const samples = noise.getChannelData(0);

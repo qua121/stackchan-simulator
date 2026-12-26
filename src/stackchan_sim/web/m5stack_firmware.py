@@ -1,8 +1,7 @@
-"""The firmware upgrade tool of the official M5Stack StackChan.
+"""The firmware upgrade and the restart of the official M5Stack StackChan.
 
 Follows ``78/xiaozhi-esp32`` v2.5.2 (``application.cc`` ``UpgradeFirmware``, ``ota.cc``):
-the file is downloaded and checked, the screen shows the progress, and the device
-restarts. Nothing is installed: the simulator stays the same after the restart.
+the file is downloaded and checked, and the device restarts. Nothing is installed: the simulator stays the same after the restart.
 """
 
 from __future__ import annotations
@@ -16,6 +15,7 @@ import time
 
 import httpx
 
+from . import contract
 from .simloop import SimLoop
 
 _log = logging.getLogger("uvicorn.error")
@@ -28,6 +28,9 @@ FAILED_TEXT = "Upgrade failed"
 _NOTICE_S = 3.0
 _BEFORE_DOWNLOAD_S = 1.0
 _BEFORE_RESTART_S = 1.0
+_AFTER_FAILURE_S = 3.0
+_BEFORE_REBOOT_S = 1.0  # after the request of an app
+_RESTART_S = 1.0
 _PROGRESS_PERIOD_S = 1.0
 _TIMEOUT_S = 15.0
 _FLASH_BYTES = 16 * 1024 * 1024  # of the CoreS3
@@ -39,8 +42,6 @@ _HEADER_BYTES = 24
 _SEGMENT_HEADER_BYTES = 8
 _CHECKSUM_SEED = 0xEF
 _APP_MAGIC = (0xABCD5432).to_bytes(4, "little")
-
-_running: dict[SimLoop, asyncio.Task] = {}
 
 
 def is_firmware(image: bytes) -> bool:
@@ -69,7 +70,20 @@ def is_firmware(image: bytes) -> bool:
 
 
 async def _download(sim: SimLoop, url: str) -> bytes | None:
-    """The file at ``url``, or None on errors; shows the progress every second."""
+    """The file at ``url``, or None on errors.
+
+    The progress of each second is a job for the main task. As that one is busy here, it
+    only shows if the upgrade fails, and then replaces the error.
+    """
+
+    def report() -> None:
+        text = f"{len(data) * 100 // total}% {recent // 1024}KB/s"
+
+        async def show() -> None:
+            sim.speech_text = text
+
+        sim.main_task.schedule(show)
+
     data = bytearray()
     shown = time.monotonic()
     recent = 0
@@ -85,53 +99,56 @@ async def _download(sim: SimLoop, url: str) -> bytes | None:
                 data += chunk
                 recent += len(chunk)
                 if time.monotonic() - shown >= _PROGRESS_PERIOD_S:
-                    sim.speech_text = _progress(len(data), total, recent)
+                    report()
                     shown, recent = time.monotonic(), 0
     except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         return None
-    sim.speech_text = _progress(len(data), total, recent)
+    report()
     return bytes(data)
-
-
-def _progress(done: int, total: int, recent: int) -> str:
-    return f"{done * 100 // total}% {recent // 1024}KB/s"
 
 
 async def _upgrade(sim: SimLoop, url: str) -> None:
     sim.upgrading = True
-    await sim.hang_up()
+    sim.hang_up()  # noticed only when this is over
     sim.wake_up()
-    sim.idle_paused = True
-    sim.show_face("neutral", UPGRADING_TEXT)
+    sim.show_face("neutral")
+    sim.alert(UPGRADING_TEXT, contract.SOUND_UPGRADE)
     await asyncio.sleep(_NOTICE_S)
     sim.speech_text = VERSION_TEXT
     await asyncio.sleep(_BEFORE_DOWNLOAD_S)
     image = await _download(sim, url)
     if image is None or not await asyncio.to_thread(is_firmware, image):
         _log.warning("ファームウェアを更新できませんでした: %s", url)
-        sim.show_face("neutral", FAILED_TEXT)
+        sim.show_face("neutral")
+        sim.alert(FAILED_TEXT, contract.SOUND_ERROR)
+        await asyncio.sleep(_AFTER_FAILURE_S)
         return
     sim.speech_text = SUCCESS_TEXT
     await asyncio.sleep(_BEFORE_RESTART_S)
-    del _running[sim]  # so that the restart does not cancel this
-    sim.reset()
-    await sim.broadcast_state()
+    await restart(sim)
 
 
 def upgrade_firmware(sim: SimLoop, url: str) -> bool:
     """Start the upgrade; like on the device, the result only shows on the screen."""
-    if sim not in _running:
-        task = _running[sim] = asyncio.create_task(_upgrade(sim, url))
+    sim.main_task.schedule(functools.partial(_upgrade, sim, url))
+    return True
 
-        def forget(_task: asyncio.Task) -> None:
-            if _running.get(sim) is task:
-                del _running[sim]
-            sim.on_reset.remove(cancel)
 
-        def cancel() -> None:
-            if _running.get(sim) is task:
-                task.cancel()
+async def restart(sim: SimLoop) -> None:
+    """Restart the device; to be called in its main task."""
+    sim.hang_up()
+    await asyncio.sleep(_RESTART_S)
+    sim.reset()
+    await sim.stop_audio()
+    await sim.broadcast_state()
 
-        sim.on_reset.append(cancel)
-        task.add_done_callback(forget)
+
+def reboot(sim: SimLoop) -> bool:
+    """Restart the device a moment later."""
+
+    async def later() -> None:
+        await asyncio.sleep(_BEFORE_REBOOT_S)
+        await restart(sim)
+
+    sim.main_task.schedule(later)
     return True

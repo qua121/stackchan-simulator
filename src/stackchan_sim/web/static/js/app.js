@@ -139,6 +139,7 @@ function handleMessage(msg) {
     case 'state': onState(msg); break;
     case 'traffic': onTraffic(msg); break;
     case 'audio': state.voice.play(msg); break;
+    case 'stop_audio': state.voice.stopPlaying(); break;
     case 'sound': playSound(msg.name, msg.volume); break;
     case 'preview_image': state.face?.setPreviewImage(msg.image); break;
     case 'take_snapshot':
@@ -265,7 +266,6 @@ function onState(m) {
       state.face.toast = m.toast;
       state.face.setCall(m.call);
     }
-    if (m.conversation === 'idle' && state.conversation !== 'idle') state.voice.stopPlaying();
     state.conversation = m.conversation;
     dom.talkCard.hidden = !m.conversation;
     dom.talkState.textContent = CONVERSATION_LABELS[m.conversation] ?? '';

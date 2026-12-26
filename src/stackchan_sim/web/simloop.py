@@ -41,6 +41,7 @@ from ..m5stack_reactions import Reactions
 from ..robot import StackchanRobot
 from . import contract
 from .device_memory import DeviceMemory
+from .m5stack_main import MainTask
 from .reminders import Reminders
 from .traffic import TrafficLog
 
@@ -133,11 +134,15 @@ class SimLoop:
         # Its conversation server; see web/m5stack_agent.py. None without one.
         self.conversation: str | None = None
         self.idle_paused = False  # stops the small idle changes of face and head
+        self.main_task = MainTask()
+        # Whether its AI screen shows something else than standby.
+        self.busy_status = False
+        self.was_sleepy = False  # until a reset; each change of state then hides text
         self.upgrading = False  # its firmware; after a failure too, until a reset
         self._idle_since = 0.0  # sim time; it falls asleep some time later
         self._asleep = False
         self.on_reset: list[Callable[[], None]] = []
-        self.on_hang_up: Callable[[], Awaitable[None]] | None = None
+        self.on_hang_up: Callable[[], None] | None = None
         self.role = self.memory["role"]
         # Conversation so far, and the messages of the latest request (reported
         # by /role_get). See web/conversation.py.
@@ -237,6 +242,7 @@ class SimLoop:
         self._t += substeps * self._robot.dt
         if self.reminders.update(self._t):
             self.play_sound(contract.SOUND_NOTIFICATION)
+            self._idle_since = self._t  # not idle while the sound plays
         self._lights.update(self._t, self._update_period())
         self._update_reactions()
         self._update_sleep()
@@ -465,8 +471,8 @@ class SimLoop:
 
     @property
     def busy(self) -> bool:
-        """Whether the product's AI screen shows something else than standby."""
-        return self.agent_screen and self.idle_paused and not self._asleep
+        """Whether the product updates its head and LEDs only slowly."""
+        return self.agent_screen and self.busy_status
 
     def turn_head(
         self, yaw: int | None, pitch: int | None, spring: tuple[float, float]
@@ -593,10 +599,22 @@ class SimLoop:
             self._asleep = self.idle_paused = True
             self.show_sleepy()
 
-    async def hang_up(self) -> None:
-        """End the conversation with the server, if there is one."""
+    def hang_up(self) -> None:
+        """Close the connection of the conversation, if there is one."""
         if self.on_hang_up is not None:
-            await self.on_hang_up()
+            self.on_hang_up()
+
+    def show_status(self) -> None:
+        """What the product does whenever its AI screen leaves standby."""
+        self.idle_paused = self.busy_status = True
+        if self.was_sleepy:
+            self.speech_text = ""
+
+    def alert(self, message: str, sound: str) -> None:
+        """Show an alert of the product; the caller sets the face."""
+        self.show_status()
+        self.speech_text = message
+        self.play_sound(sound)
 
     def wake_up(self) -> None:
         """End the sleep; it moves by itself again only after a conversation."""
@@ -606,6 +624,7 @@ class SimLoop:
             self.show_face("neutral")
 
     def show_sleepy(self) -> None:
+        self.was_sleepy = True
         self.show_face("sleepy")
         self.speech_text = "Zzz…"
         self._lower_head(_SLEEPY_SPEED)
@@ -624,6 +643,10 @@ class SimLoop:
         await self._broadcast(
             contract.audio_message(opus, sample_rate, self.output_volume)
         )
+
+    async def stop_audio(self) -> None:
+        """Let the pages drop the speech that they have not played yet."""
+        await self._broadcast({"type": contract.MSG_STOP_AUDIO})
 
     def play_sound(self, name: str) -> None:
         """Let the pages play a sound effect with the next frame."""
@@ -819,6 +842,8 @@ class SimLoop:
         self.caller = self.call_accepted_at = None
         self.toast = ""
         self.idle_paused = self._asleep = self.upgrading = False
+        self.busy_status = self.was_sleepy = False
+        self.main_task.restart()
         self._idle_since = 0.0
         for notify in self.on_reset:
             notify()

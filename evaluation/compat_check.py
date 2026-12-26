@@ -639,7 +639,7 @@ async def product():
         await item(M, "利用者向けツール self.assets.set_download_url", user, url())
         async def reboot():
             await call("self.robot.create_reminder", duration_seconds=600); g = txt(await call("self.reboot"))
-            before = json.loads(txt(await call("self.robot.get_reminders"))); await asyncio.sleep(1.4)
+            before = json.loads(txt(await call("self.robot.get_reminders"))); await asyncio.sleep(2.4)  # 頼まれて1秒後に切断し、その1秒後に再起動
             after = json.loads(txt(await call("self.robot.get_reminders"))); s = await status()
             return defined("self.reboot", {}, True) and g == "true" and len(before) == 1 and after == [] and s["audio_speaker"]["volume"] == 35, (g, before, after, s)
         await item(M, "利用者向けツール self.reboot", user, reboot())
@@ -663,10 +663,10 @@ async def product():
                     if not said or said[-1][1] != sim.speech_text: said.append((round(time.monotonic() - t0, 1), sim.speech_text))
                     await asyncio.sleep(.01)
                 return g, said
-            await call("self.robot.create_reminder", duration_seconds=600); g, bad = await watch("broken", 4.6); kept = len(sim.reminders.active); g2, good = await watch("firmware", 5.6)
+            await call("self.robot.create_reminder", duration_seconds=600); g, bad = await watch("broken", 7.6); kept = len(sim.reminders.active); g2, good = await watch("firmware", 6.6)
             start = ["System is upgrading...", "New version (Manual upgrade)"]; words = lambda s: [x for _, x in s if x and not x.endswith("KB/s")]
             return (tool not in tools and "url" not in p.get("required", []) and g == g2 == "true" and words(bad)[-3:] == [*start, "Upgrade failed"] and words(good)[-3:] == [*start, "Upgrade successful, rebooting..."]
-                    and good[-1][1] == "" and 4.8 <= good[-1][0] <= 5.4 and kept == 1 and sim.reminders.active == []), (bad, good, kept)
+                    and good[-1][1] == "" and 5.8 <= good[-1][0] <= 6.4 and kept == 1 and sim.reminders.active == []), (bad, good, kept)
         await item(M, "利用者向けツール self.upgrade_firmware", user + ", application.cc:1208, ota.cc:280", upgrade())
         pt.cancel(); ws.should_exit = True; await wt
     s.should_exit = True; await t; srv.close()

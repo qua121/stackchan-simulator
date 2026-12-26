@@ -14,6 +14,7 @@ import httpx
 from PIL import Image
 
 from ..m5stack_motion import read_head
+from . import contract
 from .m5stack_camera import draw_picture
 from .simloop import SimLoop
 
@@ -66,6 +67,7 @@ async def _read(response: httpx.Response, limit: int) -> bytes | None:
 
 async def take_photo(sim: SimLoop, question: str) -> str:
     """Show a photo, and return what the vision service says about it."""
+    sim.play_sound(contract.SOUND_SHUTTER)
     yaw, pitch = (angle / 10 for angle in read_head(*sim.head_pose()))
     jpeg = draw_picture(sim.t, yaw, pitch, _PHOTO_QUALITY)
     await sim.show_preview(jpeg, "image/jpeg")

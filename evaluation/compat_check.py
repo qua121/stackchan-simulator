@@ -544,7 +544,17 @@ async def product():
         async def name():
             g = (await rpc("initialize"))["result"]["serverInfo"]; return g["name"] == "m5stack-stack-chan", g
         await item(M, "initialize の serverInfo.name が機種名", "mcp_server.cc:424, main/CMakeLists.txt の BOARD_NAME", name())
-        rec(M, "リマインダーの通知音", "hal.cpp:196", None, "該当する実装なし")
+        async def chime():
+            got = []
+            async def listen():
+                async with connect(f"ws://127.0.0.1:{PORT + 2}/ws", max_size=None) as w:
+                    async for x in w:
+                        x = json.loads(x)
+                        if x["type"] == "sound": got.append((round(time.monotonic() - t0, 1), x["name"], x["volume"]))
+            t0 = time.monotonic(); lt = asyncio.create_task(listen()); await asyncio.sleep(.3); t0 = time.monotonic()
+            await call("self.robot.create_reminder", duration_seconds=1); await asyncio.sleep(2); lt.cancel()
+            return len(got) == 1 and .9 <= got[0][0] <= 1.3 and got[0][1:] == ("notification", 70), got
+        await item(M, "リマインダーの通知音", "hal.cpp:196", chime())
         common = "xiaozhi v2.5.2 mcp_server.cc:40-94"
         users = {x["name"]: x for x in (await rpc("tools/list", {"withUserTools": True}))["result"]["tools"]}
         def defined(n, props, user=False):

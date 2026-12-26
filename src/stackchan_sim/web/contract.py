@@ -74,6 +74,8 @@ Server -> client messages:
                       # "snapshot" of the screen as JPEG
     {"type": "audio", "opus": <base64>, "sample_rate": <Hz>, "volume": 0-100}
                       # official product: a packet of speech to play now, in order
+    {"type": "sound", "name": "notification" | "shutter", "volume": 0-100}
+                      # official product: a short sound effect to play now
     {"type": "error", "message": <str>}
     {"type": "traffic", "all": <bool>, "entries": [...]}        # messages of external
                       # apps, oldest first; "all": the whole log (on connect and when
@@ -129,6 +131,11 @@ MSG_VIDEO_FRAME = "video_frame"
 MSG_PREVIEW_IMAGE = "preview_image"
 MSG_TAKE_SNAPSHOT = "take_snapshot"
 MSG_AUDIO = "audio"
+MSG_SOUND = "sound"
+
+# --- sound effects ---------------------------------------------------------- #
+SOUND_NOTIFICATION = "notification"  # a reminder is due
+SOUND_SHUTTER = "shutter"
 
 # --- modes & recording states ---------------------------------------------- #
 MODE_MANUAL = "manual"
@@ -339,6 +346,11 @@ def audio_message(opus: bytes, sample_rate: int, volume: int) -> dict:
         "sample_rate": sample_rate,
         "volume": volume,
     }
+
+
+def sound_message(name: str, volume: int) -> dict:
+    """Build a server->client message with a sound effect."""
+    return {"type": MSG_SOUND, "name": name, "volume": volume}
 
 
 def model_metadata() -> dict:

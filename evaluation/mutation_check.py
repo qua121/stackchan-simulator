@@ -19,6 +19,8 @@ SRC = "src/stackchan_sim"
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/reminders.py", "return len(self.notices) > before", "return False",
+     "product", "リマインダーの通知音"),
     (f"{SRC}/web/simloop.py", "_SLEEP_AFTER_S = 300.0", "_SLEEP_AFTER_S = 280.0",
      "product", "300秒触らないと眠る"),
     (f"{SRC}/web/compat.py", '  <meta charset="UTF-8">\n', '<meta charset="UTF-8">\n',

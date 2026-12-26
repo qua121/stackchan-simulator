@@ -3,6 +3,7 @@ import { RobotScene } from './scene.js';
 import { CircularGauge, TorqueGraph } from './telemetry.js';
 import { FaceRenderer } from './face_renderer.js';
 import { SpeechIO } from './audio.js';
+import { playSound } from './sound_effects.js';
 import { OpusVoice } from './voice.js';
 
 const RAD2DEG = 180 / Math.PI;
@@ -138,6 +139,7 @@ function handleMessage(msg) {
     case 'state': onState(msg); break;
     case 'traffic': onTraffic(msg); break;
     case 'audio': state.voice.play(msg); break;
+    case 'sound': playSound(msg.name, msg.volume); break;
     case 'preview_image': state.face?.setPreviewImage(msg.image); break;
     case 'take_snapshot':
       state.face?.snapshot(msg.quality).then((jpeg) => wsSend({ type: 'snapshot', id: msg.id, jpeg }));

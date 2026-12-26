@@ -289,3 +289,25 @@ def test_only_png_images_are_shown() -> None:
     shown = _with_page(scenario, bodies)
     images = [m["image"] for m in shown if m["type"] == contract.MSG_PREVIEW_IMAGE]
     assert images == ["data:image/png;base64," + base64.b64encode(png.getvalue()).decode()]
+
+
+def test_pages_play_sound_effects() -> None:
+    messages: list[dict] = []
+
+    async def main() -> None:
+        async def page(message: dict) -> None:
+            messages.append(message)
+
+        sim = SimLoop(page, profile="m5stack")
+        sim.create_reminder(0, "お茶", False)
+        await _use(sim, "self.camera.take_photo", question="?")
+        running = asyncio.create_task(sim.run())
+        await asyncio.sleep(0.2)
+        running.cancel()
+
+    asyncio.run(main())
+    sounds = [m for m in messages if m["type"] == contract.MSG_SOUND]
+    assert sounds == [
+        {"type": "sound", "name": "shutter", "volume": 70},
+        {"type": "sound", "name": "notification", "volume": 70},
+    ]

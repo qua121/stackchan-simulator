@@ -36,13 +36,16 @@ class Reminders:
     def stop(self, reminder_id: int) -> None:
         self.active = [r for r in self.active if r.id != reminder_id]
 
-    def update(self, t: float) -> None:
+    def update(self, t: float) -> bool:
+        """Show the reminders that are due; return whether there are any."""
+        before = len(self.notices)
         for reminder in [r for r in self.active if t >= r.due]:
             self.notices.append(reminder.message)
             if reminder.repeat:
                 reminder.due = t + reminder.duration_ms / 1000
             else:
                 self.active.remove(reminder)
+        return len(self.notices) > before
 
     def dismiss(self) -> None:
         """Press OK on the top notice."""

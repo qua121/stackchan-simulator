@@ -75,6 +75,10 @@ class AxisMotion:
         return int(int(angle) * _STEPS_PER_UNIT) / _STEPS_PER_UNIT
 
     @property
+    def limits(self) -> tuple[int, int]:
+        return self._min, self._max
+
+    @property
     def done(self) -> bool:
         return self._value == self._goal and self._velocity == 0.0
 

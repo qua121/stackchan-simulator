@@ -47,6 +47,30 @@ def test_mouth_moves_only_while_speaking() -> None:
     assert avatar.frame(2.0, False)["mouth"]["weight"] == 0
 
 
+def test_idle_face_changes_a_little_every_few_seconds() -> None:
+    avatar = Avatar(random.Random(1))
+    changes, before = [], None
+    for i in range(60 * 60):
+        frame = avatar.frame(i / 60, False)
+        eyes, mouth = (frame["left_eye"], frame["right_eye"]), frame["mouth"]
+        assert eyes[0]["x"] == eyes[1]["x"] and abs(eyes[0]["x"]) <= 20
+        assert abs(mouth["rotation"]) <= 30
+        now = (eyes[0]["x"], mouth["rotation"])
+        if before is not None and now != before:
+            changes.append(i / 60)
+        before = now
+    assert len(changes) >= 8
+    assert min(b - a for a, b in zip(changes, changes[1:])) >= 2.0
+
+
+def test_face_does_not_wander_while_speaking_dizzy_or_remote_controlled() -> None:
+    for speaking, dizzy, idle in ((True, False, True), (False, True, True), (False, False, False)):
+        avatar = Avatar(random.Random(1))
+        avatar.dizzy = dizzy
+        frames = [avatar.frame(i / 60, speaking, idle) for i in range(1200)]
+        assert {f["left_eye"]["x"] for f in frames} == {0}
+
+
 def test_only_the_product_sends_its_face() -> None:
     assert SimLoop(_noop)._tick(8)["avatar"] is None
     sim = SimLoop(_noop, profile="m5stack")

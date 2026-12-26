@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable
 
@@ -80,6 +81,7 @@ def test_stroking_moves_the_head(sim) -> None:
 
 
 def test_shaking_makes_it_dizzy_and_face_forward(sim) -> None:
+    sim.avatar._next_idle_change = math.inf  # it could twist the mouth right afterwards
     sim.set_target(0.5, 0.8)
     _run(sim, 1.5)
     _dispatch(sim, {"type": contract.MSG_SHAKE})

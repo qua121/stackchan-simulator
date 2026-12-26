@@ -6,8 +6,7 @@ Independent implementation of the state behind the default face in
 (0.1 deg), a weight (0..100: how far the eyelid or the mouth is open) and a size
 (-100..100). The browser only draws them (``web/static/js/face_renderer.js``).
 
-Not modelled: the small random face changes while idle, and the decorations of the
-angry and sad faces.
+Not modelled: the decorations of the angry and sad faces.
 """
 
 from __future__ import annotations
@@ -34,6 +33,8 @@ _BREATH_STEP_S = 0.6
 _BREATH_AMPLITUDE = 16
 _MOUTH_INTERVAL_S = 0.18
 _HEART_INTERVAL_S = 0.5
+_FIRST_IDLE_CHANGE_S = 0.5
+_IDLE_INTERVAL_MS = (2000, 6000)
 _DIZZY_INTERVAL_S = 0.3
 
 
@@ -71,6 +72,7 @@ class Avatar:
         self._next_blink: float | None = None
         self._next_mouth: float | None = None  # None while silent
         self._mouth_is_open = False
+        self._next_idle_change: float | None = None  # None while not idle
 
     def set_emotion(self, name: str) -> None:
         weight, rotation = _EMOTIONS[name]
@@ -106,13 +108,15 @@ class Avatar:
     ) -> dict[str, dict[str, int | bool | None]]:
         """The features and decorations to draw at time ``t`` (s).
 
-        ``idle`` adds blinking and breathing.
+        ``idle`` adds blinking, breathing and, in silence, small random changes.
         """
         features = self._features(t, speaking, idle)
         return {**features, "decorations": self._decorations(t)}
 
     def _features(self, t: float, speaking: bool, idle: bool) -> dict[str, dict]:
-        self._move_mouth(t, speaking or self.talkers > 0)
+        speaking = speaking or self.talkers > 0
+        self._move_mouth(t, speaking)
+        self._change_idle_face(t, idle and not speaking)
         if not idle:
             return {
                 name: dict(vars(getattr(self, name)))
@@ -131,6 +135,30 @@ class Avatar:
                 feature.weight = _BLINK_WEIGHT
             result[name] = vars(feature)
         return result
+
+    def _change_idle_face(self, t: float, idle: bool) -> None:
+        """Now and then look aside or twist the mouth a little, or undo it."""
+        if not idle:
+            self._next_idle_change = None
+            return
+        if self._next_idle_change is None:
+            self._next_idle_change = t + _FIRST_IDLE_CHANGE_S
+        if self.dizzy or t < self._next_idle_change:
+            return
+        randint = self._rng.randint
+        self._next_idle_change = t + randint(*_IDLE_INTERVAL_MS) / 1000
+        action = randint(0, 100)
+        if action < 70:
+            x, y = randint(-20, 20), randint(-15, 15)
+            self.left_eye.set(x=x, y=y)
+            self.right_eye.set(x=x, y=y)
+            self.mouth.set(x=0, y=randint(0, 10))
+        elif action < 80:
+            self.mouth.set(rotation=randint(-30, 30))
+        else:
+            self.left_eye.set(x=0, y=0, size=0)
+            self.right_eye.set(x=0, y=0, size=0)
+            self.mouth.set(x=0, y=0, rotation=0, weight=0)
 
     def _blinking(self, t: float) -> bool:
         if self._next_blink is None or t >= self._next_blink + _BLINK_CLOSED_S:

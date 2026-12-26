@@ -31,6 +31,10 @@ MUTATIONS = [
      "product", "瞬き (5.2〜5.7 秒おき)"),
     (f"{SRC}/web/simloop.py", "_LED_FADE_S = 0.3", "_LED_FADE_S = 0.03",
      "product", "LED の色が 0.3 秒かけて変わる"),
+    (f"{SRC}/m5stack_idle.py", "_INTERVAL_MS = (4000, 8000)", "_INTERVAL_MS = (2000, 4000)",
+     "product", "待機中の首の動き"),
+    (f"{SRC}/m5stack_avatar.py", "_IDLE_INTERVAL_MS = (2000, 6000)", "_IDLE_INTERVAL_MS = (1000, 3000)",
+     "product", "待機中の表情の変化"),
 ]
 
 

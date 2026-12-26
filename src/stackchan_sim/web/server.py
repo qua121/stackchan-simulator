@@ -252,7 +252,11 @@ def create_app(
                 if msg.get("type") == contract.MSG_USER_UTTERANCE:
                     action = screen.hear(str(msg.get("text", "")))
                 elif msg.get("type") == contract.MSG_PRESS:
-                    action = screen.press(msg.get("area"))
+                    area = msg.get("area")
+                    if remote is not None and area in contract.REMOTE_AREAS:
+                        action = remote.press(area)
+                    else:
+                        action = screen.press(area)
                 if action is not None:
                     task = asyncio.create_task(use_screen(ws, action))
                     screen_tasks.add(task)

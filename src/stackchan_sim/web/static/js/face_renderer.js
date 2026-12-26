@@ -40,6 +40,14 @@ const PRODUCT = {
   eyeMin: 8, eyeMax: 32,         // size の -100 と 100 に対応する直径
 };
 
+// M5Stack 製品版の通話の画面（左上からの座標と色は公式ファームウェアの値）。
+// 受話器の絵は写さず、× と ✓ で表す。
+const CALL = {
+  left: 87, right: 233, y: 150,
+  textX: 13, endX: 276, endY: 214,
+  red: '#eb5545', green: '#67ce67',
+};
+
 export class FaceRenderer {
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -52,6 +60,9 @@ export class FaceRenderer {
     this.gazeMode = 'follow';       // follow | saccade | both
     this.videoShown = false;        // 遠隔操作アプリの映像を顔の上に出すか
     this._video = null;             // 届いた最新の映像 (Image)
+    this.toast = '';                // 画面の上に出すエラーの文
+    this._call = null;              // 通話の相手と状態
+    this._callStart = 0;            // 出た時刻 (performance.now)
     this.avatar = null;             // 製品版の顔の部品（null なら本家風の顔）
     this._followX = 0;              // pan/tilt 由来 (-1..1)
     this._followY = 0;
@@ -90,8 +101,62 @@ export class FaceRenderer {
     }
   }
 
-  // 遠隔操作アプリから届いた映像 (base64 の JPEG)。読めない映像は無視する
+  // 通話の状態。null で通話なし
+  setCall(call) {
+    this._call = call;
+    if (call) this._callStart = performance.now() - call.elapsed_s * 1000;
+  }
+
+  // 着信中は顔を隠して、断るボタンと出るボタンを出す。通話中は顔の下に相手と時間を出す
+  _drawCall(now) {
+    const { caller, accepted } = this._call;
+    const text = (value, x, y, size, color, align = 'center') => {
+      this.ctx.font = `${size}px sans-serif`;
+      this.ctx.textAlign = align;
+      this.ctx.textBaseline = 'middle';
+      this.ctx.fillStyle = color;
+      this.ctx.fillText(value, x, y);
+    };
+    const button = (x, y, w, h, r, color) => {
+      this.ctx.fillStyle = color;
+      this.ctx.beginPath();
+      this.ctx.roundRect(x - w / 2, y - h / 2, w, h, r);
+      this.ctx.fill();
+    };
+    const { left, right, y, red, green } = CALL;
+    if (accepted) {
+      const s = Math.floor((now - this._callStart) / 1000);
+      const time = [Math.floor(s / 60), s % 60].map((n) => String(n).padStart(2, '0')).join(':');
+      text(caller, CALL.textX, 205, 16, FG, 'left');
+      text(time, CALL.textX, 224, 14, green, 'left');
+      button(CALL.endX, CALL.endY, 72, 36, 10, red);
+      text('End', CALL.endX, CALL.endY, 14, FG);
+      return;
+    }
+    this.ctx.fillStyle = BG;
+    this.ctx.fillRect(0, 0, W, H);
+    text(caller, W / 2, 57, 24, FG);
+    for (const [x, color, label, mark] of [[left, red, 'Decline', '×'], [right, green, 'Accept', '✓']]) {
+      button(x, y, 64, 64, 32, color);
+      text(mark, x, y, 30, FG);
+      text(label, x, 197, 14, FG);
+    }
+  }
+
+  _drawToast() {
+    const ctx = this.ctx;
+    ctx.fillStyle = CALL.red;
+    ctx.fillRect(0, 0, W, 32);
+    ctx.font = '16px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = FG;
+    ctx.fillText(this.toast, W / 2, 16);
+  }
+
+  // 遠隔操作アプリから届いた映像 (base64 の JPEG、空なら映像なし)。読めない映像は無視する
   setVideoFrame(jpeg) {
+    if (!jpeg) { this._video = null; return; }
     const image = new Image();
     image.onload = () => { this._video = image; };
     image.src = `data:image/jpeg;base64,${jpeg}`;
@@ -136,11 +201,13 @@ export class FaceRenderer {
 
     if (this.avatar) this._drawProduct(this.avatar);
     else this._draw(breath);
+    if (this.avatar && this._call) this._drawCall(now);
     if (this.videoShown && this._video) {
       // 実機と同じく、拡大縮小せずに画面の中央へ置く
       const { width, height } = this._video;
       this.ctx.drawImage(this._video, Math.round((W - width) / 2), Math.round((H - height) / 2));
     }
+    if (this.toast) this._drawToast();
     if (this._onChange) this._onChange();
   }
 

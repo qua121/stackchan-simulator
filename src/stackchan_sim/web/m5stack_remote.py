@@ -10,8 +10,8 @@ Written for this project from the behaviour of ``m5stack/StackChan`` (0ba4c6b,
 A binary message is ``[type: 1 byte][payload length: 4 bytes, big endian][payload]``;
 like the device, the client takes everything after the header as the payload.
 
-The camera sends a test picture (:mod:`.m5stack_camera`). Not simulated: audio, calls,
-the direct LAN connection and continuous rotation of the yaw servo.
+The camera sends a test picture (:mod:`.m5stack_camera`). Not simulated: audio,
+including that of calls, the direct LAN connection and continuous rotation of the yaw servo.
 """
 
 from __future__ import annotations
@@ -61,6 +61,7 @@ _CAMERA_PERIOD_VIDEO_S = 0.7  # while showing received pictures
 _JPEG_START = b"\xff\xd8"
 _ANGLE_SYNC_S = 2.0  # commands closer together than this keep the head's momentum
 _BUBBLE_S = 6.0
+_TOAST_S = 12.0
 _SPEAKING_S = 2.0
 _HAPPY_S = 2.0
 _HAPPY_WORDS = {"hello", "hi", "love"}
@@ -150,7 +151,8 @@ class RemoteClient:
         self._last_motion = -math.inf
         self._sync_angle = True
         self._camera_on = False  # stays on over a reconnection
-        self._video_mode = False
+        self._ws: ClientConnection | None = None  # while connected
+        self._toasts = 0  # shown so far
         self._dance: asyncio.Task | None = None
         self._tasks: set[asyncio.Task] = set()
 
@@ -199,9 +201,11 @@ class RemoteClient:
                 CHANNEL_REMOTE, "サーバーに接続しました", response=hello
             )
             camera = self._start(self._stream_camera(ws))
+            self._ws = ws
             try:
                 await self._receive(ws)
             finally:
+                self._ws = None
                 camera.cancel()
 
     async def _receive(self, ws: ClientConnection) -> None:
@@ -210,6 +214,7 @@ class RemoteClient:
                 data = await asyncio.wait_for(ws.recv(), _HEARTBEAT_TIMEOUT_S)
             except TimeoutError:
                 _log.warning("サーバーから 10 秒間、何も届いていません")
+                self._start(self._show_toast("Heartbeat Timeout"))
                 continue
             if isinstance(data, str) or not 0 < len(data) <= _MAX_MESSAGE:
                 continue
@@ -229,7 +234,7 @@ class RemoteClient:
         with contextlib.suppress(WebSocketException):  # _session() reports it
             while True:
                 await asyncio.sleep(_TICK_S)
-                period = _CAMERA_PERIOD_VIDEO_S if self._video_mode else _CAMERA_PERIOD_S
+                period = _CAMERA_PERIOD_VIDEO_S if self._sim.video_shown else _CAMERA_PERIOD_S
                 if not self._camera_on or time.monotonic() - last < period:
                     continue
                 yaw, pitch = (angle / 10 for angle in read_head(*self._sim.head_pose()))
@@ -276,13 +281,19 @@ class RemoteClient:
             self._camera_on = False
             return "camera stream stopped"
         if kind in (DataType.VIDEO_MODE_ON, DataType.VIDEO_MODE_OFF):
-            self._video_mode = kind == DataType.VIDEO_MODE_ON
-            self._start(self._sim.show_video(self._video_mode))
+            self._start(self._sim.show_video(kind == DataType.VIDEO_MODE_ON))
             return None
         if len(message) < HEADER_SIZE:
             return None
         if kind == DataType.SET_DEVICE_NAME:
             self._sim.memory.store(device_name=payload.decode(errors="replace"))
+        elif kind == DataType.REQUEST_CALL:
+            if self._sim.caller is None:
+                self._sim.caller = payload.decode(errors="replace")
+                self._sim.speech_text = ""
+                self._start(self._sim.broadcast_state())
+        elif kind == DataType.END_CALL:
+            self._start(self._close_call())
         elif kind == DataType.JPEG:
             if payload.startswith(_JPEG_START):
                 self._start(self._sim.set_video_frame(payload))
@@ -294,6 +305,52 @@ class RemoteClient:
                 return None
             _JSON_COMMANDS[kind](self, content)
         return None
+
+    # -- the touch screen, calls and errors --------------------------------- #
+    async def press(self, area: str) -> None:
+        """Press one of ``contract.REMOTE_AREAS``; ignored if it is not on screen."""
+        sim = self._sim
+        ringing = sim.caller is not None and sim.call_accepted_at is None
+        if area == contract.AREA_FACE:
+            if self._dance is not None and not ringing:
+                self._dance.cancel()
+        elif area == contract.AREA_ACCEPT and ringing:
+            sim.call_accepted_at = sim.t
+            sim.speech_text = ""
+            await sim.broadcast_state()
+            await self._answer(DataType.ACCEPT_CALL)
+        elif area == contract.AREA_DECLINE and ringing:
+            await self._close_call()
+            await self._answer(DataType.DECLINE_CALL)
+        elif area == contract.AREA_END_CALL and sim.call_accepted_at is not None:
+            await self._close_call()
+            await self._answer(DataType.END_CALL)
+
+    async def _close_call(self) -> None:
+        if self._sim.caller is None:
+            return
+        self._sim.caller = self._sim.call_accepted_at = None
+        self._sim.speech_text = ""
+        await self._sim.broadcast_state()
+
+    async def _answer(self, kind: DataType) -> None:
+        if self._ws is None:
+            return
+        with contextlib.suppress(WebSocketException):  # _session() reports it
+            await self._ws.send(encode(kind))
+            self._sim.traffic.add(
+                CHANNEL_REMOTE, f"0x{kind:02x} {kind.name}", response="本体から送信"
+            )
+
+    async def _show_toast(self, text: str) -> None:
+        self._toasts += 1
+        number = self._toasts
+        self._sim.toast = text
+        await self._sim.broadcast_state()
+        await asyncio.sleep(_TOAST_S)
+        if number == self._toasts:  # no newer one
+            self._sim.toast = ""
+            await self._sim.broadcast_state()
 
     def _features(self, content: Any) -> list[tuple[Feature, Any]]:
         if not isinstance(content, dict):

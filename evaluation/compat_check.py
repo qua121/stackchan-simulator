@@ -282,8 +282,22 @@ async def product():
     got = lambda kind: shown.pop(kind, None)
     sim = SimLoop(broadcast, profile="m5stack")
     srv = await serve(server, "127.0.0.1", PORT + 3)
+    async def silence():
+        """何も送ってこないサーバーにつないだ、別の本体。"""
+        log = []; start_ = time.monotonic()
+        async def note(x):
+            if x["type"] == "state" and (not log or log[-1][1] != x["toast"]): log.append((time.monotonic() - start_, x["toast"]))
+        async def mute(ws):
+            async for _ in ws:
+                await asyncio.sleep(2); await ws.send(frame(0x10)); break  # 最後に届いてから数える
+            await ws.wait_closed()
+        async with serve(mute, "127.0.0.1", PORT + 6):
+            other = asyncio.create_task(RemoteClient(SimLoop(note, profile="m5stack"), f"http://127.0.0.1:{PORT + 6}").run())
+            await asyncio.sleep(13); other.cancel()
+        return len(log) == 1 and 11.9 < log[0][0] < 12.5 and log[0][1] == "Heartbeat Timeout", log
     remote = RemoteClient(sim, f"http://127.0.0.1:{PORT + 3}")
     s, t = await start(create_app(sim, m, remote), PORT + 2)
+    quiet = asyncio.create_task(silence())  # 時間がかかるので、ほかの照合と並行に進める
     W = "遠隔操作 (M5Stack 製品版)"
     await until(lambda: len(inbox) > 0)
     async def path(): return conns[0][3] == "/stackChan/ws?deviceType=StackChan", conns[0][3]
@@ -375,10 +389,29 @@ async def product():
         sim.set_leds((0, 0, 0), (0, 0, 0)); k = {"leftRgbColor": "#C80000", "rightRgbColor": "#C80000", "durationMs": 1000}
         inbox.clear(); await conns[-1][1].send(frame(0x14, J([k]))); await asyncio.sleep(.1); v = sim.leds[0][0]; return 0 < v < 200, v
     await item(W, "ダンスの LED が 0.3 秒かけて変わる", "dance.h / neon_light", fade())
-    for n, src in [("着信の表示", "RequestCall (0x09)"), ("通話に出る、断る", "AcceptCall / DeclineCall"),
-                   ("通話を切る", "EndCall (0x0C)"), ("アプリの LAN の住所を受けて直接つなぐ", "AppLanAddress (0x1B)"),
-                   ("10秒何も届かないと画面に知らせる", "hal_ws_avatar.cpp:172"),
-                   ("画面を押すとダンスが止まる", "app_avatar.cpp:249-256")]:
+    async def tap(area):  # ダッシュボードから本体の画面を押す
+        inbox.clear()
+        async with connect(f"ws://127.0.0.1:{PORT + 2}/ws") as page: await page.send(json.dumps({"type": "press", "area": area})); await asyncio.sleep(.3)
+        return list(inbox)
+    call = lambda: (lambda c: c and (c["caller"], c["accepted"]))(sim.state_message()["call"])
+    async def ring():
+        sim.speech_text = "前の文"; await send(frame(9, "くあ".encode())); a = (got("state")["call"]["caller"], call(), sim.speech_text)
+        await send(frame(9, b"Other")); return a == ("くあ", ("くあ", False), "") and call() == ("くあ", False), (a, call())
+    async def answer():
+        no = await tap("decline"); a = call(); idle = await tap("accept"); await send(frame(9, b"Kua")); yes = await tap("accept")
+        return (no, a, idle, yes, call()) == ([frame(0x0A)], None, [], [frame(0x0B)], ("Kua", True)), (no, a, idle, yes, call())
+    async def hangup():
+        a = await tap("end_call"), call(); await send(frame(9, b"Kua")); await send(frame(0x0C)); b = call()
+        return (a, b) == (([frame(0x0C)], None), None), (a, b)
+    await item(W, "着信の表示", "RequestCall (0x09)", ring())
+    await item(W, "通話に出る、断る", "AcceptCall / DeclineCall", answer())
+    await item(W, "通話を切る", "EndCall (0x0C)", hangup())
+    async def stopdance():
+        kf = lambda w: {"leftEye": {"weight": w}, "durationMs": 700}
+        await send(frame(0x14, J([kf(10), kf(90)])), .3); await tap("face"); await asyncio.sleep(.8); return sim.avatar.left_eye.weight == 10, sim.avatar.left_eye.weight
+    await item(W, "画面を押すとダンスが止まる", "app_avatar.cpp:249-256", stopdance())
+    await item(W, "10秒何も届かないと画面に知らせる", "hal_ws_avatar.cpp:172", quiet)
+    for n, src in [("アプリの LAN の住所を受けて直接つなぐ", "AppLanAddress (0x1B)")]:
         rec(W, n, src, None, "コードを読んで判断。該当する実装なし")
     async def bad(): await send(frame(4, b"{bad")); return await reply(frame(0x10), frame(0x11))
     await item(W, "壊れた JSON のあとも動く", "json_helper.cpp:131-135", bad())

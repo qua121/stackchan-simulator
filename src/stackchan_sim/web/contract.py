@@ -31,6 +31,9 @@ Client -> server messages (JSON objects), discriminated by ``type``:
     {"type": "seek",        "index": <int>}                     # timeline scrub
     {"type": "press", "area": "listen" | "monologue" | "battery" | "head"}
                                   # AI_StackChan2: areas of the touch screen
+    {"type": "press", "area": "accept" | "decline" | "end_call" | "face"}
+                                  # official product under remote control: the buttons
+                                  # of a call, or the face (stops a dance)
     {"type": "user_utterance", "text": <str>}                   # mic->STT result; ""
                                   # after "listen" if nothing was understood
     {"type": "set_battery", "level": 0-100, "charging": <bool>} # what "battery" says
@@ -48,9 +51,13 @@ Server -> client messages:
                       "rec_len": <int>, "listening": <bool>,
                       "monologue": <bool>, "head_fixed": <bool>,
                       "brightness": 0-100 (screen), "video_shown": <bool>,
+                      "call": null | {"caller": <str>, "accepted": <bool>,
+                                      "elapsed_s": <s since accepted, or 0>},
+                                      # hides the face until accepted
+                      "toast": <str> (error on the screen, "" = none),
                       "battery_level": <int>, "battery_charging": <bool>}
                                                                 # on change / on connect
-    {"type": "video_frame", "jpeg": <base64>}                   # official product: the
+    {"type": "video_frame", "jpeg": <base64>}  # "" = none; official product: the
                       # latest picture from the remote control app, over the face while
                       # "video_shown" (also on connect, if there is one)
     {"type": "error", "message": <str>}
@@ -121,6 +128,13 @@ AREA_MONOLOGUE = "monologue"  # left: talk to itself every 40-69 s, or stop
 AREA_BATTERY = "battery"  # right: say the battery level
 AREA_HEAD = "head"  # middle: keep the idle head facing forward, or stop
 SCREEN_AREAS = (AREA_LISTEN, AREA_MONOLOGUE, AREA_BATTERY, AREA_HEAD)
+
+# --- touch screen of the official product under remote control --------------- #
+AREA_ACCEPT = "accept"  # answer the call
+AREA_DECLINE = "decline"
+AREA_END_CALL = "end_call"
+AREA_FACE = "face"  # stops a dance
+REMOTE_AREAS = (AREA_ACCEPT, AREA_DECLINE, AREA_END_CALL, AREA_FACE)
 
 # --- avatar expressions ---------------------------------------------------- #
 # Index -> expression name mapping matching the AI_StackChan2 ``GET /face``
@@ -244,6 +258,7 @@ def state_frame(
     *, mode: str, servo: str, profile: str, kp: float, kv: float,
     rec_state: str, rec_len: int, listening: bool, monologue: bool,
     head_fixed: bool, brightness: int, video_shown: bool,
+    call: dict | None, toast: str,
     battery_level: int, battery_charging: bool,
 ) -> dict:
     """Build a server->client state message (sent on connect and on change)."""
@@ -261,6 +276,8 @@ def state_frame(
         "head_fixed": head_fixed,
         "brightness": brightness,
         "video_shown": video_shown,
+        "call": call,
+        "toast": toast,
         "battery_level": battery_level,
         "battery_charging": battery_charging,
     }

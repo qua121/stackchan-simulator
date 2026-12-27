@@ -209,3 +209,32 @@ def test_telemetry_tells_the_targets_whoever_set_them() -> None:
     frame = sim._tick(8)
     assert [round(math.degrees(a)) for a in frame["manual"]] == [60, 20]
     assert frame["gaze"] == [0.1, 0.4, 0.2]
+
+
+def test_a_head_used_during_playback_is_shown_after_it() -> None:
+    sim = SimLoop(_noop)
+    sim.rec_start()
+    for _ in range(20):
+        sim._tick(8)
+    uses = (
+        lambda: sim.set_target(0.5, None),
+        lambda: sim.fix_head(True),
+        lambda: sim.set_servo("SG90"),
+    )
+    sim.rec_stop()
+    for use in uses:
+        sim.play()
+        use()
+        states = [sim._tick(8)["rec_state"] for _ in range(21)]
+        assert states[18:] == ["playing", "playing", "idle"]
+    sim.play()
+    assert [sim._tick(8)["rec_state"] for _ in range(21)][-1] == "paused"
+
+
+def test_telemetry_tells_where_a_hand_holds_the_head() -> None:
+    sim = SimLoop(_noop, profile="m5stack")
+    assert sim._tick(8)["hand"] is None
+    sim.hold_head(0.5, None)
+    assert sim._tick(8)["hand"] == [0.5, sim.manual_tilt]
+    sim.reset()
+    assert sim._tick(8)["hand"] is None

@@ -360,6 +360,17 @@ def test_like_device_shows_no_bubble_with_speech(monkeypatch) -> None:
     client, sim = _new_like_device(monkeypatch)
     client.get("/speech", params={"say": "こんにちは"})
     assert (sim.speech_text, sim.last_speech, sim.speaking) == ("", "こんにちは", True)
+    # Without an LLM too, what was shown before the answer goes away.
+    sim.speaking = False
+    client.post("/role_set", content=b"")
+    sim.show_face("happy", "わかりました")
+    client.get("/chat", params={"text": "a"})
+    assert (sim.speech_text, sim.speaking) == ("", True)
+
+    product = SimLoop(_noop, profile="m5stack")
+    product.like_device = True
+    product.speak("こんにちは")
+    assert product.speech_text == "こんにちは"
 
 
 def test_like_device_uses_the_key_it_was_given(monkeypatch) -> None:

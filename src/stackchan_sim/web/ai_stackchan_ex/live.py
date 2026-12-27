@@ -806,7 +806,7 @@ class LiveScreen(ExScreen):
                 with robot.session.other_sound():
                     await self._beep()
             if area == contract.AREA_HEAD:
-                sim.head_fixed = not sim.head_fixed
+                sim.fix_head(not sim.head_fixed)
                 await sim.broadcast_state()
             else:
                 robot.session.toggle()

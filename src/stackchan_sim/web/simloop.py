@@ -99,7 +99,7 @@ class SimLoop:
         # Manual targets (rad) and gaze target (world m).
         self.manual_pan = 0.0
         self.manual_tilt = params.TILT_NEUTRAL
-        self.gaze_target = np.array([1.0, 0.0, 0.0], dtype=float)
+        self.gaze_target = np.array([0.3, 0.0, 0.1], dtype=float)
 
         # Avatar / speech state, driven by the AI_StackChan2-compatible HTTP
         # layer (see web/compat.py). ``expression`` indexes
@@ -201,6 +201,7 @@ class SimLoop:
         self.rec_state = contract.REC_IDLE
         self._frames: list[tuple[float, ...]] = []
         self._play_idx = 0
+        self._head_used = False  # since the recording began to play
 
         self._robot, self._controller = self._build(kp, kv)
         self._t = 0.0
@@ -298,12 +299,12 @@ class SimLoop:
             leds=self.leds,
             avatar=self._avatar_frame(self.speaking),
             reminder=self._reminder_notice(),
-            manual=(self.manual_pan, self.manual_tilt),
-            gaze=self.gaze_target.tolist(),
+            **self._targets(),
         )
         if self.rec_state == contract.REC_PAUSED:
             return self._recorded_frame(self._play_idx, **present)
 
+        looks_around = self.mode == contract.MODE_IDLE and not self.is_product
         pan_vel, tilt_vel = self._robot.qvel
         pan_torque, tilt_torque = self._robot.joint_torque
         frame = contract.telemetry_frame(
@@ -319,6 +320,7 @@ class SimLoop:
             rec_state=self.rec_state,
             frame_idx=len(self._frames),
             rec_len=len(self._frames),
+            eyes=self._idle.gaze if looks_around else None,
             **present,
         )
         if self.rec_state == contract.REC_RECORDING:
@@ -431,13 +433,22 @@ class SimLoop:
             self._play_idx,
             avatar=self._avatar_frame(speaking=False),
             reminder=self._reminder_notice(),
-            manual=(self.manual_pan, self.manual_tilt),
-            gaze=self.gaze_target.tolist(),
+            **self._targets(),
         )
         self._play_idx = frame["frame_idx"] + 1
         if self._play_idx >= len(self._frames):
-            self.rec_state = contract.REC_PAUSED  # play() starts again from the top
+            # play() starts again from the top
+            self.rec_state = (
+                contract.REC_IDLE if self._head_used else contract.REC_PAUSED
+            )
         return frame
+
+    def _targets(self) -> dict[str, Sequence[float] | None]:
+        manual = (self.manual_pan, self.manual_tilt)
+        hand = None
+        if self._hand != (None, None):
+            hand = [m if h is None else h for h, m in zip(self._hand, manual)]
+        return dict(manual=manual, gaze=self.gaze_target.tolist(), hand=hand)
 
     def _recorded_frame(self, index: int, **present) -> dict:
         """The recorded head, the last one if ``index`` is behind it, with the present rest."""
@@ -452,7 +463,8 @@ class SimLoop:
         )
 
     def _leave_recording(self) -> None:
-        """Show the present head again if a paused recording is shown."""
+        """Show the present head again, after the end of a recording that plays."""
+        self._head_used = True
         if self.rec_state == contract.REC_PAUSED:
             self.rec_state = contract.REC_IDLE
 
@@ -756,6 +768,7 @@ class SimLoop:
 
     def _lower_head(self, speed: int) -> None:
         """Tilt the product's head to 0 deg, also in idle mode."""
+        self._leave_recording()
         spring = spring_for_speed(speed)
         if self.mode == contract.MODE_IDLE and self._motion is not None:
             _yaw, pitch = to_device(*self.head_pose())
@@ -829,6 +842,11 @@ class SimLoop:
     def create_reminder(self, seconds: int, message: str, repeat: bool) -> int:
         return self.reminders.create(self._t, seconds, message, repeat)
 
+    def fix_head(self, fixed: bool) -> None:
+        """Keep the idle head at the home pose, or let it look around again."""
+        self._leave_recording()
+        self.head_fixed = fixed
+
     def set_gaze(self, x: float, y: float, z: float) -> None:
         self.gaze_target = np.array([float(x), float(y), float(z)], dtype=float)
         self._leave_recording()
@@ -862,14 +880,15 @@ class SimLoop:
     ) -> float:
         """Begin a (silent) utterance: happy face, text + lip-sync until its end.
 
-        If ``bubble`` is false the bubble stays as it is, by default if ``like_device``.
+        If ``bubble`` is false the bubble stays as it is, by default if ``like_device``
+        (which the official product ignores).
 
         Returns the chosen utterance duration in seconds. Audio is not produced;
         this emulates the interface so external apps behave as with a real device.
         """
         text = str(text)
         if bubble is None:
-            bubble = not self.like_device
+            bubble = self.is_product or not self.like_device
         self.show_face("happy", text if bubble else self.speech_text)
         self.speaking = True
         self.utterances += 1
@@ -982,6 +1001,7 @@ class SimLoop:
 
     def _rebuild(self) -> None:
         """Swap in a fresh robot/controller, preserving targets and gains."""
+        self._leave_recording()
         self._robot, self._controller = self._build(self.kp, self.kv)
         if self.mode == contract.MODE_MANUAL:
             self._robot.set_target(self.manual_pan, self.manual_tilt)
@@ -1042,6 +1062,7 @@ class SimLoop:
         self._reactions.stop()
         if self._play_idx >= len(self._frames):
             self._play_idx = 0
+        self._head_used = False
         self.rec_state = contract.REC_PLAYING
 
     def pause(self) -> None:

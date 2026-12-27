@@ -47,7 +47,10 @@ def test_api_keys_are_not_logged(sim) -> None:
     client.get("/apikey_set&openai=sk-secret")
     client.get("/setting", params={"openai": "sk-secret"})
     client.post("/api_set", files={"openai": (None, "sk-secret")})
-    assert len(sim.traffic.entries) == 5
+    client.post("/apikey_set", data={"openai": "sk-secret"})
+    client.post("/role_sett")  # 404 lists the arguments of the request before
+    client.post("/setkeys", json={"openai": "sk-secret"})
+    assert len(sim.traffic.entries) == 8
     assert "sk-secret" not in repr(sim.traffic.entries)
 
 

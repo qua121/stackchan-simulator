@@ -393,7 +393,7 @@ class LiveSession:
         """Take one frame of sound from a page's microphone; others are ignored."""
         if self._audio_since is None or len(sound) != _FRAME_BYTES:
             return
-        self._last_sound = time.monotonic()
+        self._last_sound = time.perf_counter()
         if len(self._heard) < _MAX_WAITING_FRAMES:
             self._heard.append(sound)
 
@@ -764,7 +764,7 @@ class LiveSession:
             self._audio_since = sim.t
         frames = int((sim.t - self._audio_since) / _FRAME_S) - self._frames
         self._frames += frames
-        if time.monotonic() - self._last_sound > _MIC_GAP_S:
+        if time.perf_counter() - self._last_sound > _MIC_GAP_S:
             self._heard.extend([_SILENCE] * min(frames, _MAX_WAITING_FRAMES - len(self._heard)))
         while self._heard and not self._failed:
             audio = base64.b64encode(self._heard.popleft()).decode()

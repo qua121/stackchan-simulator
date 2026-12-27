@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import math
 
@@ -10,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from stackchan_sim.web import contract, m5stack_mcp
+from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.server import _dispatch, create_app
 from stackchan_sim.web.simloop import SimLoop
@@ -34,7 +34,7 @@ def test_dashboard_takes_only_finite_numbers(message: dict, value: float) -> Non
             _dispatch(sim, {**message, name: value})
 
 
-@pytest.mark.parametrize("message_id", [r'"\ud800"', "NaN", "[" * 100_000])
+@pytest.mark.parametrize("message_id", [r'"\ud800"', "NaN", "[" * 100_000], ids=["surrogate", "nan", "deep"])
 def test_mcp_refuses_what_is_no_json(message_id: str) -> None:
     client = TestClient(create_app())
     body = f'{{"jsonrpc":"2.0","id":{message_id},"method":"tools/list"}}'
@@ -48,4 +48,4 @@ def test_hello_of_the_conversation_server_with_a_huge_rate() -> None:
         await agent._on_hello({"transport": "websocket", "audio_params": audio})
         assert agent._hello
 
-    asyncio.run(main())
+    run_precisely(main())

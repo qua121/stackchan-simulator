@@ -187,6 +187,7 @@ class SimLoop:
 
         # Messages of external apps; kept over reset().
         self.traffic = TrafficLog()
+        self.watchers: list[Callable[[], None]] = []  # called after each frame, in fast motion too
 
         # Recording / playback state.
         self.rec_state = contract.REC_IDLE
@@ -216,14 +217,14 @@ class SimLoop:
         """
         self._running = True
         period = 1.0 / contract.TELEMETRY_HZ
-        last = time.monotonic()
+        last = time.perf_counter()
         next_frame = last + period
         longest = max(period, _MAX_CATCH_UP_S / self._speed)
         owed = 0.0  # real time not simulated yet, less than one physics step
         try:
             while self._running:
-                await asyncio.sleep(max(0.0, next_frame - time.monotonic()))
-                now = time.monotonic()
+                await asyncio.sleep(max(0.0, next_frame - time.perf_counter()))
+                now = time.perf_counter()
                 next_frame = max(next_frame + period, now)
                 self._frame_s = min(now - last, longest)
                 last = now
@@ -236,6 +237,8 @@ class SimLoop:
                     for _ in range(self._speed):
                         playing = self.rec_state == contract.REC_PLAYING
                         frame = self._tick(substeps)
+                        for watch in tuple(self.watchers):
+                            watch()
                         if playing and self.rec_state != contract.REC_PLAYING:
                             break  # show the last frame of the recording
                     await self._broadcast(frame)

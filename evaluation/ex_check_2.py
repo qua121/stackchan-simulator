@@ -63,8 +63,8 @@ def restart(d):
     """再起動して、また要求に答えるまで待つ。"""
     answer = post(d, "/config/restart")
     time.sleep(1.5)
-    end = time.monotonic() + 20
-    while time.monotonic() < end:
+    end = time.perf_counter() + 20
+    while time.perf_counter() < end:
         try:
             if get(d, "/memory_get", 5)[0]:
                 time.sleep(.5)
@@ -120,8 +120,8 @@ def listen(d, dash):
 
 def quiet(d, dash, seconds=2):
     """この間、「御用でしょうか？」が出なかったか。"""
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
         if d.status().speech_text.startswith(("御用", "ウェイクワード#")):
             return False
         time.sleep(.02)
@@ -681,11 +681,11 @@ def frozen():
         background(get, d, "/speech?say=" + LONG, 50)
         d.wait_until(lambda s: s.speaking, 8)
         time.sleep(.3)
-        start, seen = time.monotonic(), set()
-        while (s := d.status()).speaking and time.monotonic() - start < 30:
+        start, seen = time.perf_counter(), set()
+        while (s := d.status()).speaking and time.perf_counter() - start < 30:
             seen.add(s.speech_text)
             time.sleep(.05)
-        lasted = time.monotonic() - start
+        lasted = time.perf_counter() - start
         time.sleep(.7)
         after = remaining(d.status().speech_text)
         got = (seen, lasted, after)
@@ -1027,9 +1027,9 @@ def timer_other_page():
     with screen(llm, speed=1) as (d, dash):
         turn(dash, "previous_page", "volume")
         chat(d, "1")
-        seen, end = set(), time.monotonic() + 11
+        seen, end = set(), time.perf_counter() + 11
         time.sleep(.5)
-        while time.monotonic() < end:
+        while time.perf_counter() < end:
             seen.add(d.status().speech_text)
             time.sleep(.05)
         chat(d, "2")

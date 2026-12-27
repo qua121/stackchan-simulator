@@ -46,6 +46,9 @@ uv run python scripts/run_gaze_demo.py --headless  # 数値サマリのみ
 uv run pytest
 ```
 
+macOS では、ビューアを開く2つ（`run_gui_manual.py` と、`--headless` のない `run_gaze_demo.py`）を、
+`uv run python` の代わりに `uv run mjpython` で起動します（MuJoCo の決まりです）。
+
 上記の CLI スクリプトの出力は、サーバーの動作の記録を除いて日本語です。`run_pd_demo.py` はグラフの
 ラベルも日本語で描画します（パソコンに入っている日本語フォントを使用）。
 
@@ -416,7 +419,7 @@ curl "http://127.0.0.1/speech?say=こんにちは"
 curl "http://127.0.0.1/face?expression=1"   # 1=happy
 ```
 
-Linux などで、80 番のポートを開く権限がないときは、`--port 8080` のように変え、`http://127.0.0.1:8080/…` に送ります。
+80 番のポートを開けないとき（権限がない Linux や、ほかのサーバーが使っている Windows など）は、`--port 8080` のように変え、`http://127.0.0.1:8080/…` に送ります。
 
 | エンドポイント | メソッド | 役割 |
 |---|---|---|

@@ -34,9 +34,9 @@ def _run(sim: SimLoop, seconds: float) -> dict:
 
 
 def _wait_for(condition: Callable[[], bool]) -> None:
-    end = time.monotonic() + 5.0
+    end = time.perf_counter() + 5.0
     while not condition():
-        assert time.monotonic() < end, "timed out"
+        assert time.perf_counter() < end, "timed out"
         time.sleep(0.01)
 
 

@@ -68,9 +68,9 @@ class Page:
 
 
 def until(ready, timeout=5.0):
-    end = time.monotonic() + timeout
+    end = time.perf_counter() + timeout
     while not ready():
-        if time.monotonic() > end:
+        if time.perf_counter() > end:
             raise TimeoutError
         time.sleep(.01)
 
@@ -267,8 +267,8 @@ def sender():
         time.sleep(1.5)
         with air(d) as ws:
             ws.recv(timeout=1)
-            start, got = time.monotonic(), []
-            while time.monotonic() - start < 2:
+            start, got = time.perf_counter(), []
+            while time.perf_counter() - start < 2:
                 got.append(ws.recv(timeout=1))
         last = got[-1]
         pose = [int.from_bytes(last[i:i + 2], "little", signed=True) for i in (1, 3, 5)]
@@ -289,8 +289,8 @@ def pair():
         page.ws.send(json.dumps({"type": "set_mode", "mode": "manual"}))
         page.ws.send(json.dumps({"type": "set_target", "pan": -0.5236, "tilt": 0.5236}))
         with air(a) as source, air(b) as sink:
-            end = time.monotonic() + 2.5
-            while time.monotonic() < end:
+            end = time.perf_counter() + 2.5
+            while time.perf_counter() < end:
                 sink.send(source.recv(timeout=1))
         return near(head(b), (300, 300), 15), head(b)
 

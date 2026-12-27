@@ -100,11 +100,11 @@ class _Client:
 
     mac: str
     connection: _Connection | None = None
-    last_time: float = field(default_factory=time.monotonic)
+    last_time: float = field(default_factory=time.perf_counter)
 
     @property
     def expired(self) -> bool:
-        return time.monotonic() - self.last_time > _EXPIRE_AFTER_S
+        return time.perf_counter() - self.last_time > _EXPIRE_AFTER_S
 
     def send(self, message: Message) -> None:
         if self.connection is not None:
@@ -193,11 +193,11 @@ class Relay:
             _log.warning("同じ番号の新しい接続に切り替えます: %s", client.mac)
             previous.close()
         client.connection = connection
-        client.last_time = time.monotonic()
+        client.last_time = time.perf_counter()
         on_open()
 
         def receive(message: Message) -> None:
-            client.last_time = time.monotonic()
+            client.last_time = time.perf_counter()
             on_message(message)
 
         try:
@@ -210,13 +210,13 @@ class Relay:
 
     async def run_timers(self) -> None:
         """Send heartbeats and drop silent clients, until cancelled."""
-        next_expiry = time.monotonic() + _EXPIRY_PERIOD_S
+        next_expiry = time.perf_counter() + _EXPIRY_PERIOD_S
         while True:
             await asyncio.sleep(_PING_PERIOD_S)
             for client in [*self._devices.values(), *self._apps]:
                 client.send(encode(DataType.PING))
-            if time.monotonic() >= next_expiry:
-                next_expiry = time.monotonic() + _EXPIRY_PERIOD_S
+            if time.perf_counter() >= next_expiry:
+                next_expiry = time.perf_counter() + _EXPIRY_PERIOD_S
                 self.drop_expired()
 
     def drop_expired(self) -> None:

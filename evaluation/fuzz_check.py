@@ -138,13 +138,13 @@ class Health:
         for error in ERRORS.take():
             report(self.part, error, sent)
         before = self.page.received
-        end = time.monotonic() + 5
+        end = time.perf_counter() + 5
         try:
             status = self._status()
             if not finite(status):
                 report(self.part, "状態が数でなくなった", sent)
                 return False
-            while time.monotonic() < end:
+            while time.perf_counter() < end:
                 if self._status()["t"] != status["t"] and self.page.received > before:
                     return True
                 time.sleep(0.002)
@@ -427,9 +427,9 @@ def main():
         logging.getLogger(name).addHandler(ERRORS)
     for name in args.part or PARTS:
         known = len(PROBLEMS)
-        start = time.monotonic()
+        start = time.perf_counter()
         PARTS[name](random.Random(f"{args.seed}-{name}"), args.count)
-        print(f"{name}: {time.monotonic() - start:.0f} 秒、問題 {len(PROBLEMS) - known} 種類", flush=True)
+        print(f"{name}: {time.perf_counter() - start:.0f} 秒、問題 {len(PROBLEMS) - known} 種類", flush=True)
     for (part, problem), (times, sent) in PROBLEMS.items():
         print(f"問題 [{part}] {problem} ({times} 回)\n    {sent}")
     print(f"見つけた問題: {len(PROBLEMS)} 種類")

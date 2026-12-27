@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 import pytest
 
 from stackchan_sim.web import contract, m5stack_activation, m5stack_agent, m5stack_firmware
+from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.simloop import SimLoop
 
@@ -62,7 +63,7 @@ def _boot(answers: list, scenario: Callable[[Device], Awaitable[None]], **option
             await asyncio.gather(running, return_exceptions=True)
             server.close()
 
-    asyncio.run(main())
+    run_precisely(main())
 
 
 def test_settings_of_the_server_are_kept_and_its_token_is_not_shown() -> None:

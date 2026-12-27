@@ -11,6 +11,7 @@ from websockets.asyncio.server import serve
 
 from stackchan_sim.web import contract
 from stackchan_sim.web.compat import create_compat_app
+from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.m5stack_remote import DataType, RemoteClient, encode
 from stackchan_sim.web.server import create_app
 from stackchan_sim.web.simloop import SimLoop
@@ -125,7 +126,7 @@ def test_remote_control_messages_are_logged(sim) -> None:
             await asyncio.wait_for(done.wait(), 5)
             task.cancel()
 
-    asyncio.run(scenario())
+    run_precisely(scenario())
     connected, motion, picture, name = sim.traffic.entries[:4]
     assert connected["title"] == "サーバーに接続しました"
     assert motion["title"] == "0x04 CONTROL_MOTION"

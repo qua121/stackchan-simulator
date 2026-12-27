@@ -11,6 +11,7 @@ import httpx
 import pytest
 from websockets.sync.client import connect
 
+from stackchan_sim import emulator
 from stackchan_sim.emulator import Emulator
 from stackchan_sim.web.simloop import SimLoop
 
@@ -125,9 +126,9 @@ def test_others_wait_for_a_connection_until_it_is_closed(stackchan) -> None:
     host, port = stackchan.api_url.removeprefix("http://").split(":")
 
     def answer_time() -> float:
-        started = time.monotonic()
+        started = time.perf_counter()
         assert httpx.get(f"{stackchan.api_url}/inline", timeout=9).status_code == 200
-        return time.monotonic() - started
+        return time.perf_counter() - started
 
     assert answer_time() < 0.5
     with socket.create_connection((host, int(port)), timeout=5) as silent:
@@ -152,3 +153,15 @@ def test_a_request_is_handled_although_its_sender_gave_up(stackchan) -> None:
     with pytest.raises(httpx.ReadTimeout):
         httpx.get(f"{stackchan.api_url}/speech?say=next", timeout=0.05)
     stackchan.wait_until(lambda status: status.last_speech == "next")
+
+
+def test_wait_until_sees_what_is_over_before_the_next_look(monkeypatch):
+    monkeypatch.setattr(emulator, "_POLL_S", 0.3)  # a busy computer
+    with Emulator(speed=100) as stackchan:
+        httpx.get(f"{stackchan.api_url}/speech", params={"say": "はい"})  # 2.4 ms long
+        stackchan.wait_until(lambda status: not status.speaking)
+        talk = threading.Timer(0.1, httpx.get, [f"{stackchan.api_url}/speech?say=あ"])
+        talk.start()
+        assert stackchan.wait_until(lambda status: status.speaking, 2).last_speech == "あ"
+        talk.join()
+    assert not stackchan._sim.watchers

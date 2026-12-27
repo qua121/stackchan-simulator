@@ -9,6 +9,7 @@ import pytest
 from websockets.asyncio.server import serve
 
 from stackchan_sim.web import contract, m5stack_lan
+from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.m5stack_lan import decode, encode, parse_endpoint
 from stackchan_sim.web.m5stack_remote import DataType, RemoteClient
 from stackchan_sim.web.m5stack_remote import encode as encode_for_server
@@ -95,7 +96,7 @@ def test_calls_are_answered_where_they_came_from(monkeypatch) -> None:
             await asyncio.gather(running, return_exceptions=True)
         assert at_server == ['{"type":"hello", "msg":"Hello from StackChan!"}']
 
-    asyncio.run(scenario())
+    run_precisely(scenario())
 
 
 def test_an_app_that_stops_reading_is_given_up() -> None:
@@ -123,4 +124,4 @@ def test_an_app_that_stops_reading_is_given_up() -> None:
             await asyncio.gather(running, return_exceptions=True)
             done.set()
 
-    asyncio.run(scenario())
+    run_precisely(scenario())

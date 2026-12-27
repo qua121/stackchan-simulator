@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 
 import httpx
@@ -12,6 +11,7 @@ from stackchan_sim.web import ai, llm
 from stackchan_sim.web.ai import llm_openai
 from stackchan_sim.web.ai.base import UnreadableReply
 from stackchan_sim.web.ai.llm_openai import OpenAICompatChat, chat_from_env
+from stackchan_sim.web.listening import run_precisely
 
 
 def test_chat_from_env_none_when_unconfigured(monkeypatch) -> None:
@@ -62,7 +62,7 @@ def _ask(monkeypatch: pytest.MonkeyPatch, status: int, body: str) -> str | None:
     monkeypatch.setattr(
         llm_openai.httpx, "AsyncClient", lambda **_: _CLIENT(transport=transport)
     )
-    return asyncio.run(OpenAICompatChat("http://host", "k", "m")([]))
+    return run_precisely(OpenAICompatChat("http://host", "k", "m")([]))
 
 
 def test_answers_are_read_like_the_device_does(monkeypatch) -> None:

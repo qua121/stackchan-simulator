@@ -134,9 +134,9 @@ def speech():
 @item(HTTP, "/chat は何もせず、すぐに空のページを返す", "GPTLive.h chat, WebAPI.cpp handle_chat")
 def chat():
     with live(speed=1) as (d, _, server):
-        start = time.monotonic()
+        start = time.perf_counter()
         code, kind, body = parts(d.get("/chat?text=a"))
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         time.sleep(.5)
         return (code, kind) == (200, HTML) and body.endswith("<body></body>") and took < .5 and not d.said and not server.messages, (code, body, took)
 
@@ -154,9 +154,9 @@ def answers_while_speaking():
     with live(talking=True, speed=1) as (d, _, server):
         server.send(type="session.output_audio.delta", delta=base64.b64encode(b"\0\x20" * 48000).decode())
         d.wait_until(lambda s: s.speaking, 2)
-        start = time.monotonic()
+        start = time.perf_counter()
         d.get("/face?expression=1")
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         return took < .5 and d.status().speaking, took
 
 
@@ -168,9 +168,9 @@ def quick_restart():
             send_config(d, config(mcpServers=servers))
             d.post("/config/restart", "text/plain", "")
             time.sleep(.4)
-            start = time.monotonic()
+            start = time.perf_counter()
             d.get("/inline")
-            took.append(time.monotonic() - start)
+            took.append(time.perf_counter() - start)
     return .3 < took[0] < 2 and 3 < took[1] < 5, took
 
 
@@ -354,9 +354,9 @@ def audio_out():
         second = b"\x00\x20\x00\xe0" * 12000
         server.send(type="session.output_audio.delta", delta=base64.b64encode(second).decode())
         d.wait_until(lambda s: s.speaking, 2)
-        started = time.monotonic()
+        started = time.perf_counter()
         d.wait_until(lambda s: not s.speaking, 4)
-        took = time.monotonic() - started
+        took = time.perf_counter() - started
         return .7 < took < 1.5 and d.status().speech_text == TALKING, took
 
 
@@ -617,9 +617,9 @@ def alarm():
         bubble(d, READY)
         wait(lambda: dash.panel == "Alarm countdown: 0")
         wait(lambda: not dash.panel)
-        start = time.monotonic()
+        start = time.perf_counter()
         d.get("/inline")
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         return first in ("Alarm countdown: 8", "Alarm countdown: 7", "Alarm countdown: 6") and 5 < took < 6.5, (first, took)
 
 
@@ -688,9 +688,9 @@ def alarm_in_talk():
         dash.press("listen")
         d.wait_until(lambda s: s.speech_text != TALKING, 2)
         time.sleep(.7)
-        start = time.monotonic()
+        start = time.perf_counter()
         d.get("/inline")
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         return took < .5 and not page.effects, (took, page.effects)
 
 
@@ -725,9 +725,9 @@ def areas():
     with live() as (d, dash, _server):
         dash.press("wakeword")
         time.sleep(.2)
-        start = time.monotonic()
+        start = time.perf_counter()
         d.get("/inline")  # 操作を受けたなら、音の間は待たされる
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         dash.press("qr")
         wait(lambda: "http://" in dash.panel)
         dash.press("qr")
@@ -772,9 +772,9 @@ def mcp_closes():
         send_config(d, config(mcpServers=[{"name": "m", "disabled": False, "url": "127.0.0.1", "port": mcp.server_port}]))
         d.post("/config/restart", "text/plain", "")
         time.sleep(.3)
-        start = time.monotonic()
+        start = time.perf_counter()
         code = parts(d.get("/inline"))[0]
-        took = (time.monotonic() - start + .3) * 10
+        took = (time.perf_counter() - start + .3) * 10
         mcp.shutdown()
         return code == 200 and 32 < took < 42, (code, took)
 

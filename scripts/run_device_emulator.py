@@ -24,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from stackchan_sim import params
+from stackchan_sim.console import print_safely
 from stackchan_sim.emulator import FIRMWARES, Emulator
 from stackchan_sim.web import ai_stackchan_ex, llm
 
@@ -33,6 +34,7 @@ MEMORY_FILE = Path(__file__).resolve().parents[1] / "artifacts" / "device_memory
 
 
 def main() -> None:
+    print_safely()
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

@@ -27,6 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from stackchan_sim import params
+from stackchan_sim.console import print_safely
 from stackchan_sim.web import contract, listening, m5stack_apps, m5stack_mcp, m5stack_radio, m5stack_wifi
 from stackchan_sim.web.device_memory import DeviceMemory
 from stackchan_sim.web.m5stack_agent import AgentClient
@@ -51,6 +52,7 @@ def _wifi_network(
 
 
 def main() -> None:
+    print_safely()
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

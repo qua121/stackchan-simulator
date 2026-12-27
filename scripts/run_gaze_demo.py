@@ -21,6 +21,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from stackchan_sim import controller, ik, params, sim
+from stackchan_sim.console import print_safely
 from stackchan_sim.robot import StackchanRobot
 
 
@@ -36,6 +37,7 @@ def target_at(t: float, pivot: np.ndarray) -> np.ndarray:
 
 
 def main() -> None:
+    print_safely()
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

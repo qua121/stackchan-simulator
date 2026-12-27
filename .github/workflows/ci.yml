@@ -23,3 +23,26 @@ jobs:
 
       - name: Run tests
         run: uv run pytest -q
+
+  # The same tests where people run it; "test" above stays the one that decides a merge.
+  other-systems:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Sync dependencies (locked)
+        run: uv sync --frozen
+
+      - name: Run tests
+        run: uv run pytest -q

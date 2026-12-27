@@ -8,6 +8,7 @@ import pytest
 
 from stackchan_sim.web import m5stack_pictures
 from stackchan_sim.web.ai_stackchan_ex.mcp_client import McpClient
+from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.m5stack_remote import RemoteClient
 from stackchan_sim.web.simloop import SimLoop
 
@@ -34,7 +35,7 @@ def test_pictures(url: str) -> None:
             with pytest.raises(m5stack_pictures.PictureError):
                 await attempt
 
-    asyncio.run(main())
+    run_precisely(main())
 
 
 @pytest.mark.parametrize("url", ["http://127.0.0.1:99999", "http://[::1"])
@@ -48,7 +49,7 @@ def test_remote_control_goes_on_trying(url: str) -> None:
         running.cancel()
         await asyncio.gather(running, return_exceptions=True)
 
-    asyncio.run(main())
+    run_precisely(main())
 
 
 def test_mcp_server_of_the_ex_firmware() -> None:
@@ -57,4 +58,4 @@ def test_mcp_server_of_the_ex_firmware() -> None:
         await server.connect()
         assert not server.connected
 
-    asyncio.run(main())
+    run_precisely(main())

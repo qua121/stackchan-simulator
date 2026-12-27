@@ -43,7 +43,8 @@ def _write(ws, characteristic: str, data: bytes) -> dict:
 
 # -- ESP-NOW ---------------------------------------------------------------- #
 @pytest.mark.parametrize("options", [
-    {"role": "both"}, {"channel": 0}, {"channel": 14}, {"robot_id": 0}, {"robot_id": 256},
+    {"role": "both"}, {"channel": 0}, {"channel": 14}, {"robot_id": 0}, {"robot_id": 255},
+    {"role": "sender", "robot_id": 255},
 ])
 def test_wrong_options_are_refused(sim, options) -> None:
     with pytest.raises(ValueError):

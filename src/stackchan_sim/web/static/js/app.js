@@ -225,7 +225,7 @@ function onTelemetry(m) {
   dom.reminder.hidden = m.reminder == null;
   dom.reminderText.textContent = m.reminder ?? '';
   updateLeds(m.leds);
-  if (state.audio) state.audio.syncSpeech(m.speaking ? m.speech_text : '');
+  if (state.audio) state.audio.syncSpeech(m.spoken_text);
 
   // 数値表示
   dom.roPan.textContent = `${(m.pan * RAD2DEG).toFixed(1)}°`;

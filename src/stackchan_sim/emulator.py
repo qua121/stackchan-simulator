@@ -23,12 +23,16 @@ import uvicorn
 from . import params
 from .web import contract, m5stack_mcp
 from .web.ai import ChatBackend
+from .web.ai_stackchan_ex import Robot, create_ex_app
 from .web.compat import create_compat_app
 from .web.esp32_http import DeviceHttpProtocol
 from .web.contract import Status
 from .web.device_memory import DeviceMemory
 from .web.server import ConnectionManager, create_app
 from .web.simloop import SimLoop
+
+#: Whose HTTP API it serves: AI_StackChan2 or its successor AI_StackChan_Ex.
+FIRMWARES = ("ai-stackchan2", "ai-stackchan-ex")
 
 _START_TIMEOUT_S = 30.0
 _POLL_S = 0.01
@@ -41,7 +45,7 @@ async def _echo(messages: list[dict[str, str]]) -> str:
 
 
 class Emulator:
-    """A simulated robot serving the AI_StackChan2 API, the MCP tools and the dashboard.
+    """A simulated robot serving its firmware's API, the MCP tools and the dashboard.
 
     A port of 0 takes a free one. ``speed`` is how many times faster than real time
     to simulate at most, so that speech and motion take less long. ``chat_backend``
@@ -49,12 +53,14 @@ class Emulator:
     environment variables say, the input is echoed, so that tests are repeatable and
     call no outside service. ``memory_file`` keeps the volume, voice, role and name of
     the robot for the next start; without it every start is that of a new robot.
+    ``firmware`` is one of :data:`FIRMWARES`.
     """
 
     def __init__(
         self,
         *,
         profile: str = params.DEFAULT_PROFILE,
+        firmware: str = FIRMWARES[0],
         idle_motion: bool = False,
         speed: int = 1,
         host: str = "127.0.0.1",
@@ -63,6 +69,8 @@ class Emulator:
         chat_backend: ChatBackend | None = None,
         memory_file: Path | None = None,
     ) -> None:
+        if firmware not in FIRMWARES:
+            raise ValueError(f"unknown firmware: {firmware!r}")
         manager = ConnectionManager()
         self._sim = SimLoop(
             manager.broadcast,
@@ -76,10 +84,11 @@ class Emulator:
         self._ports = (dashboard_port, port)
         # The dashboard app runs the simulation, which the other app shares.
         chat = chat_backend or _echo
-        self._apps = (
-            create_app(sim=self._sim, manager=manager, chat=chat),
-            create_compat_app(self._sim, chat),
-        )
+        if firmware == "ai-stackchan-ex":
+            device = create_ex_app(Robot(self._sim, chat))
+        else:
+            device = create_compat_app(self._sim, chat)
+        self._apps = (create_app(sim=self._sim, manager=manager, chat=chat), device)
         self._servers: list[uvicorn.Server] = []
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -159,7 +168,7 @@ class Emulator:
 
     @property
     def api_url(self) -> str:
-        """Base URL of the AI_StackChan2-compatible API, without a final slash."""
+        """Base URL of the firmware's HTTP API, without a final slash."""
         return self._url(self._ports[1])
 
     @property

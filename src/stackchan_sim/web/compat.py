@@ -44,46 +44,34 @@ request is handled even if its sender has given up by then.
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import json
-import re
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
-from . import contract, llm
+from . import llm
 from .conversation import converse, request_messages
-from .esp32_http import CLOSE, KNOWN_METHODS, Args, Unreadable, read_args
+from .device_http import (
+    ANY_METHOD,
+    HEAD,
+    NO_SCRIPTS,
+    create_device_app,
+    get_arg,
+    html_page,
+    plain_text,
+    request_args,
+    to_int,
+)
 from .llm import ChatBackend
 from .simloop import SimLoop
-from .traffic import CHANNEL_HTTP, LogHttp
-
-
-# Methods accepted by routes the firmware registers without naming a method.
-_ANY_METHOD = list(KNOWN_METHODS)
 
 # Volume the device falls back to when /setting is called without ``volume``.
 _DEFAULT_VOLUME = 180
 _MAX_VOLUME = 255
 _MAX_SPEAKER = 60
 
-_BODY_WAIT_S = 1.0
-
 # Model name the device reports in its chat JSON (/role_set, /role_get).
 _DEVICE_CHAT_MODEL = "gpt-4o-mini"
-
-# The start of the device's pages, to the letter.
-_HEAD = """
-<!DOCTYPE html>
-<html lang="ja">
-<head>
-  <meta charset="UTF-8">
-  <title>AIｽﾀｯｸﾁｬﾝ</title>
-</head>"""
-# Like the device, some pages contain text from the request as it is. This keeps a
-# browser from running scripts in it.
-_NO_SCRIPTS = {"content-security-policy": "sandbox"}
 
 
 def _page(title: str, content: str, script: str) -> str:
@@ -152,126 +140,10 @@ document.querySelector("form").onsubmit = async (event) => {
 )
 
 
-def _text(body: str, status_code: int = 200) -> Response:
-    return Response(body, status_code, headers={"content-type": "text/plain"})
-
-
-def _html(body: str, status_code: int = 200, headers: dict | None = None) -> Response:
-    headers = {"content-type": "text/html", **(headers or {})}
-    return Response(body, status_code, headers=headers)
-
-
-def _to_int(value: str) -> int:
-    """Parse like the device: leading integer, 0 when there is none."""
-    match = re.match(r"\s*([+-]?[0-9]+)", value)
-    return int(match.group(1)) if match else 0
-
-
 def _to_capped(value: str, maximum: int) -> int:
     """Parse as the device's unsigned size: negatives wrap, so they hit the cap."""
-    number = _to_int(value)
+    number = to_int(value)
     return maximum if number < 0 else min(number, maximum)
-
-
-def _args(request: Request) -> Args:
-    return request.scope["device.args"]
-
-
-def _arg(args: list[tuple[str, str]], name: str) -> str:
-    """First value of ``name``, or an empty string (as on the device)."""
-    return next((value for key, value in args if key == name), "")
-
-
-class _Body:
-    """Reads the body of a request; the device gives up when nothing comes for a second."""
-
-    def __init__(self, receive):
-        self._receive = receive
-        self.data = b""
-        self.complete = False
-        self._left = False
-
-    async def read(self) -> None:
-        while not (self.complete or self._left):
-            try:
-                message = await asyncio.wait_for(self._receive(), _BODY_WAIT_S)
-            except TimeoutError:
-                return
-            if message["type"] != "http.request":
-                self._left = True
-                return
-            self.data += message.get("body", b"")
-            self.complete = not message.get("more_body")
-
-
-class _DeviceServer:
-    """ASGI middleware serving requests like the web server in the device's main loop."""
-
-    def __init__(self, app, sim: SimLoop):
-        self._app = app
-        self._sim = sim
-        self._lock = asyncio.Lock()
-        self._args: Args = []  # of the latest request
-
-    async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] != "http":
-            await self._app(scope, receive, send)
-            return
-        body = _Body(receive)
-        await body.read()  # before the wait, as its sender may leave meanwhile
-        async with self._lock:
-            await self._sim.wait_until_free()
-            await body.read()
-            if not body.complete:
-                await self._drop(scope, "the body is incomplete", receive, send)
-                return
-            leaving = asyncio.create_task(receive())  # lets the log notice it
-            try:
-                await self._serve(scope, body.data, receive, send)
-            finally:
-                leaving.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await leaving
-
-    async def _serve(self, scope, body: bytes, receive, send) -> None:
-        method = scope["method"] if scope["method"] in KNOWN_METHODS else "GET"
-        try:
-            self._args = read_args(
-                method, scope["query_string"], scope["headers"], body, self._args
-            )
-        except Unreadable as exc:
-            await self._drop(scope, str(exc), receive, send)
-            return
-
-        async def closing_send(message) -> None:
-            if message["type"] == "http.response.start":
-                headers = [*message.get("headers", ()), (b"connection", b"close")]
-                message = {**message, "headers": headers}
-            await send(message)
-
-        # The device does not decode the path.
-        path = scope.get("raw_path", scope["path"].encode()).partition(b"?")[0]
-        await self._app(
-            {
-                **scope,
-                "method": method,
-                "path": path.decode("utf-8", "replace"),
-                "device.args": self._args,
-            },
-            receive,
-            closing_send,
-        )
-
-    async def _drop(self, scope, reason: str, receive, send) -> None:
-        """Close the connection without an answer, or say why where that is impossible."""
-        close = scope.get("extensions", {}).get(CLOSE)
-        if close is None:
-            await _text(f"unreadable request: {reason}", 400)(scope, receive, send)
-            return
-        scope["device.dropped"] = True
-        close()
-        while (await receive())["type"] != "http.disconnect":
-            pass
 
 
 def _chat_json(sim: SimLoop) -> str:
@@ -292,17 +164,13 @@ def create_compat_app(
     :func:`llm.from_env`; if that is also unconfigured, ``/chat`` echoes its
     input (the device-compatible interface still works without any LLM).
     """
-    app = FastAPI(title="AI_StackChan2 compatible API", redirect_slashes=False)
-    app.state.sim = sim
-    app.add_middleware(_DeviceServer, sim=sim)
-    # Outside of the above, so that the logged time includes the wait.
-    app.add_middleware(LogHttp, log=sim.traffic, channel=CHANNEL_HTTP)
+    app = create_device_app(sim, "AI_StackChan2 compatible API")
     if chat_backend is None:
         chat_backend = llm.from_env()
 
-    @app.api_route("/", methods=_ANY_METHOD)
+    @app.api_route("/", methods=ANY_METHOD)
     async def root() -> Response:
-        return _html(
+        return html_page(
             '<html><head><meta charset="UTF-8"/></head><body><pre>'
             "hello from stackchan simulator!\n"
             "AI_StackChan2-compatible endpoints: "
@@ -310,85 +178,60 @@ def create_compat_app(
             "</pre></body></html>"
         )
 
-    @app.api_route("/inline", methods=_ANY_METHOD)
-    async def inline() -> Response:
-        return _text("this works as well")
-
-    @app.api_route("/speech", methods=_ANY_METHOD)
+    @app.api_route("/speech", methods=ANY_METHOD)
     async def speech(request: Request) -> Response:
-        args = _args(request)
-        sim.speak(_arg(args, "say"), _arg(args, "voice") or None)
-        return _text("OK")
+        args = request_args(request)
+        sim.speak(get_arg(args, "say"), get_arg(args, "voice") or None)
+        return plain_text("OK")
 
-    @app.api_route("/face", methods=_ANY_METHOD)
-    async def face(request: Request) -> Response:
-        idx = _to_int(_arg(_args(request), "expression"))
-        if 0 <= idx < len(contract.EXPRESSION_BY_INDEX):
-            sim.set_expression(idx)
-        return _text("OK")
-
-    @app.api_route("/chat", methods=_ANY_METHOD)
+    @app.api_route("/chat", methods=ANY_METHOD)
     async def chat(request: Request) -> Response:
-        args = _args(request)
-        if voice := _arg(args, "voice"):
+        args = request_args(request)
+        if voice := get_arg(args, "voice"):
             sim.set_voice(voice)
-        reply = await converse(sim, chat_backend, _arg(args, "text"))
-        return _html(f"{_HEAD}<body>{reply}</body>", headers=_NO_SCRIPTS)
+        reply = await converse(sim, chat_backend, get_arg(args, "text"))
+        return html_page(f"{HEAD}<body>{reply}</body>", headers=NO_SCRIPTS)
 
-    @app.api_route("/setting", methods=_ANY_METHOD)
+    @app.api_route("/setting", methods=ANY_METHOD)
     async def setting(request: Request) -> Response:
-        args = _args(request)
-        volume, speaker, led = (_arg(args, k) for k in ("volume", "speaker", "led"))
+        args = request_args(request)
+        volume, speaker, led = (get_arg(args, k) for k in ("volume", "speaker", "led"))
         sim.set_setting(
             volume=_to_capped(volume, _MAX_VOLUME) if volume else _DEFAULT_VOLUME,
             speaker=_to_capped(speaker, _MAX_SPEAKER) if speaker else None,
             led=(led == "on") if led else None,
         )
-        return _text("OK")
+        return plain_text("OK")
 
-    @app.api_route("/role", methods=_ANY_METHOD)
+    @app.api_route("/role", methods=ANY_METHOD)
     async def role_form() -> Response:
-        return _html(_ROLE_PAGE)
+        return html_page(_ROLE_PAGE)
 
     @app.post("/role_set")
     async def role_set(request: Request) -> Response:
-        sim.set_role(_arg(_args(request), "plain"))
-        return _html(
+        sim.set_role(get_arg(request_args(request), "plain"))
+        return html_page(
             f"<html><body><pre>{_chat_json(sim)}</pre></body></html>",
-            headers=_NO_SCRIPTS,
+            headers=NO_SCRIPTS,
         )
 
-    @app.api_route("/role_get", methods=_ANY_METHOD)
+    @app.api_route("/role_get", methods=ANY_METHOD)
     async def role_get() -> Response:
-        return _html(
-            f"{_HEAD}<html><body><pre>{_chat_json(sim)}</pre></body></html>",
-            headers=_NO_SCRIPTS,
+        return html_page(
+            f"{HEAD}<html><body><pre>{_chat_json(sim)}</pre></body></html>",
+            headers=NO_SCRIPTS,
         )
 
-    @app.api_route("/apikey", methods=_ANY_METHOD)
+    @app.api_route("/apikey", methods=ANY_METHOD)
     async def apikey_form() -> Response:
-        return _html(_APIKEY_PAGE)
+        return html_page(_APIKEY_PAGE)
 
     @app.post("/apikey_set")
     async def apikey_set(request: Request) -> Response:
-        args = _args(request)
+        args = request_args(request)
         sim.set_api_keys(
-            **{name: _arg(args, name) for name in ("openai", "voicevox", "sttapikey")}
+            **{name: get_arg(args, name) for name in ("openai", "voicevox", "sttapikey")}
         )
-        return _text("OK")
-
-    @app.exception_handler(404)
-    @app.exception_handler(405)  # the device has no 405: unmatched means not found
-    async def not_found(request: Request, _exc: Exception) -> Response:
-        args = _args(request)
-        lines = [
-            "File Not Found\n",
-            f"URI: {request.scope['path']}",
-            f"Method: {'GET' if request.method == 'GET' else 'POST'}",
-            f"Arguments: {len(args)}",
-            *(f" {key}: {value}" for key, value in args),
-        ]
-        body = "\n".join(lines) + "\n"
-        return _html(f"{_HEAD}<body>{body}</body>", 404, _NO_SCRIPTS)
+        return plain_text("OK")
 
     return app

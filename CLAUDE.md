@@ -38,7 +38,8 @@ section-level citations to it.
 - Web (`web/`): **Python owns all physics/IK/control; the browser only renders.**
   `web/contract.py` is the **single source of truth** for the API/WS interface —
   change it (not ad-hoc strings) when touching the protocol. `web/compat.py` is a
-  independent AI_StackChan2-compatible HTTP API; `web/m5stack_mcp.py` serves the official
+  independent AI_StackChan2-compatible HTTP API and `web/ai_stackchan_ex/` one like its
+  successor's, both on `web/device_http.py`; `web/m5stack_mcp.py` serves the official
   product's MCP tools at `/mcp`; `web/m5stack_remote.py` connects to a remote
   control server as that product (`web/m5stack_relay.py` is a local one) and
   `web/m5stack_agent.py` to a conversation server; `web/ai/` holds swappable LLM/TTS/STT

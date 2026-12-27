@@ -357,6 +357,33 @@ $env:STACKCHAN_LLM_API_KEY  = "..."
 $env:STACKCHAN_LLM_MODEL    = "gpt-4o-mini"
 ```
 
+### AI_StackChan_Ex の API を使う
+
+`--firmware ai-stackchan-ex` を付けると、AI_StackChan2 の後継の
+[ronron-gh/AI_StackChan_Ex](https://github.com/ronron-gh/AI_StackChan_Ex) の HTTP API になります。
+
+```sh
+uv run python scripts/run_device_emulator.py --firmware ai-stackchan-ex
+```
+
+| エンドポイント | メソッド | 役割 |
+|---|---|---|
+| `/` `/config.html` `/personalize.html` | GET | 設定のページ |
+| `/speech?say=` `/face?expression=0-5` `/inline` | GET | 発話、表情、簡易応答 |
+| `/chat?text=` | GET | 会話。答えの文は応答に含まれません |
+| `/role_set` `/role_get` | POST/GET | 役割（文字だけで返します） |
+| `/memory_get` `/memory_clear` | GET | 長期記憶 |
+| `/config` `/config/restart` | GET・POST/POST | 設定の読み書きと再起動 |
+
+AI_StackChan2 と違い、`/speech` と `/chat` は**話し終わってから**応答し、吹き出しに文を出しません。
+役割、記憶、設定を変えても、会話に使われるのは再起動の後です。`/setting` と `/apikey` はありません。
+再現しているのは、音声認識、LLM、音声合成を順に使う CoreS3 用のビルド（`m5stack-cores3`）です。
+公式の既定であるリアルタイム会話のビルドは、`/speech` に 503 を返すなど動作が違います。会話中の
+ツール、MCP サーバーへの接続、本体の画面の操作は、まだ AI_StackChan_Ex に合わせていません。
+`/config` の Wi-Fi のパスワードと API キーは、終了すると消えます。
+
+LLM は同じ環境変数で設定します。`STACKCHAN_LLM_MODEL` を省くと、実機と同じ `gpt-4o` になります。
+
 ### 自作アプリの自動テストで使う
 
 画面のない環境（CI など）では `--no-browser` を付けて起動します。`--speed 10` を付けると、
@@ -462,6 +489,8 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 | `src/stackchan_sim/web/simloop.py` | 非同期シミュレーションループ、録画・再生 |
 | `src/stackchan_sim/web/contract.py` | API／WS の共通契約（唯一の真実の源） |
 | `src/stackchan_sim/web/compat.py` | AI_StackChan2 互換 HTTP API |
+| `src/stackchan_sim/web/ai_stackchan_ex/` | AI_StackChan_Ex 互換 HTTP API |
+| `src/stackchan_sim/web/device_http.py` | 上の2つに共通の、実機の Web サーバー |
 | `src/stackchan_sim/web/conversation.py` | 会話の流れ（履歴・考え中・失敗時の応答） |
 | `src/stackchan_sim/web/ai/` | 差し替え可能な AI コンポーネント（LLM/TTS/STT 抽象） |
 | `src/stackchan_sim/web/llm.py` | `web/ai` への薄いファサード（後方互換） |
@@ -506,6 +535,7 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
   （`feet_SCS0009.stl`、`bracket_SCS0009_marged.stl`、`stackchan_shell.stl`）:
   Ar-Ray-code 氏による [**rostack-chan**](https://github.com/Ar-Ray-code/rostack-chan)
   （Apache-2.0）。
+- AI_StackChan_Ex（[ronron-gh](https://github.com/ronron-gh/AI_StackChan_Ex)） — 互換 API の参考
 - AI_StackChan2（[robo8080](https://github.com/robo8080/AI_StackChan2)） — 互換
   API の挙動参考。
 - m5stack-avatar（[meganetaaan](https://github.com/meganetaaan/m5stack-avatar)） —

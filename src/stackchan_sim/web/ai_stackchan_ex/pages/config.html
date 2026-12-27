@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<title>設定</title>
+<script src="/config.js" defer></script>
+<style>
+body { max-width: 40rem; margin: 1rem auto; padding: 0 1rem; font-family: sans-serif; }
+fieldset { margin: 0 0 1rem; }
+label { display: flex; justify-content: space-between; gap: 1rem; margin: .4rem 0; }
+</style>
+</head>
+<body>
+<p><a href="/">戻る</a></p>
+<h1>設定</h1>
+<p>保存した設定は、再起動の後に使われます。Wi-Fi とサーボの値は、シミュレータの動きには影響しません。
+パスワードと API キーは、シミュレータを終了すると消えます。</p>
+<form id="config">
+<fieldset><legend>Wi-Fi</legend>
+<label>SSID <input name="sec.wifi.ssid"></label>
+<label>パスワード <input name="sec.wifi.password" type="password" autocomplete="off"></label>
+</fieldset>
+<fieldset><legend>AI</legend>
+<label>サービス <select name="ex.llm.type"><option value="0">OpenAI</option><option value="3">Google Gemini Live</option></select></label>
+<label>API キー <input name="sec.apikey.aiservice" type="password" autocomplete="off"></label>
+<label>記憶を使う <input name="ex.llm.enableMemory" type="checkbox"></label>
+</fieldset>
+<fieldset id="servers"><legend>MCP サーバー</legend></fieldset>
+<fieldset id="servo"><legend>サーボ</legend>
+<label>種類 <select name="basic.servo_type"><option>PWM</option><option>SCS</option><option>DYN_XL330</option><option>RT_DYN_XL330</option><option>M5_SCS</option></select></label>
+<label>Takao Base から給電する <input name="basic.takao_base" type="checkbox"></label>
+</fieldset>
+<button>保存</button>
+<button id="restart" type="button">再起動</button>
+</form>
+<p id="status" role="status"></p>
+</body>
+</html>

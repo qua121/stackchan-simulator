@@ -243,6 +243,7 @@ def telemetry_frame(
     mouth_open: float = 0.0,
     speech_text: str = "",
     speaking: bool = False,
+    spoken_text: str = "",
     leds: Sequence[Sequence[int]] = (),
     reminder: str | None = None,
     avatar: dict | None = None,
@@ -256,7 +257,8 @@ def telemetry_frame(
     ``expression`` is the avatar expression index (see :data:`EXPRESSION_BY_INDEX`),
     ``mouth_open`` is the lip-sync mouth aperture (0..1), and ``speech_text`` is
     the speech-bubble text (empty when hidden). ``speaking`` is True only while
-    that text is being spoken aloud, as opposed to a "thinking" bubble. These drive the
+    something is being spoken aloud, as opposed to a "thinking" bubble, and
+    ``spoken_text`` is what is said then, also without a bubble. These drive the
     M5Avatar-style face rendering and are set via the AI_StackChan2-compatible
     HTTP layer (``/face``, ``/speech``).
 
@@ -289,6 +291,7 @@ def telemetry_frame(
         "mouth_open": mouth_open,
         "speech_text": speech_text,
         "speaking": speaking,
+        "spoken_text": spoken_text,
         "leds": [list(rgb) for rgb in leds],
         "reminder": reminder,
         "avatar": avatar,

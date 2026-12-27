@@ -154,6 +154,14 @@ copied.
 
 - Reference: https://github.com/robo8080/AI_StackChan2
 
+### AI_StackChan_Ex
+The AI_StackChan_Ex-compatible HTTP API (`web/ai_stackchan_ex/`) is an independent
+implementation written with reference to the published source code, for
+interoperability. It answers with the same short messages, such as the default role.
+No AI_StackChan_Ex source code, page or tool description is copied.
+
+- Reference: https://github.com/ronron-gh/AI_StackChan_Ex
+
 ### xiaozhi-esp32
 The JSON-RPC behaviour and the general tools (all but `self.robot`) of
 `src/stackchan_sim/web/m5stack_mcp.py` are an independent implementation written to

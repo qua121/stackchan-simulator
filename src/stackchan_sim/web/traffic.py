@@ -23,6 +23,8 @@ _API_KEY = re.compile(
     r"api[_-]?key|(openai|voicevox|sttapikey)\s*=|name=\"?(openai|voicevox|sttapikey)\b",
     re.IGNORECASE,
 )
+# Settings of AI_StackChan_Ex; the answer to a GET holds the keys too.
+_SETTINGS_PATH = "/config"
 
 CHANNEL_HTTP = "http"
 CHANNEL_MCP = "mcp"
@@ -155,7 +157,11 @@ class LogHttp:
             sent, returned = str(request), str(response)
             status = status or 500  # sent by the server when the app fails
             ok = status < 400 and not left
-            if _API_KEY.search(url) or _API_KEY.search(request.text):
+            if (
+                scope["path"] == _SETTINGS_PATH
+                or _API_KEY.search(url)
+                or _API_KEY.search(request.text)
+            ):
                 url = re.split(r"[?&=]", url)[0]
                 sent = returned = "（API キーを含むことがあるため記録しません）"
             elif self._channel == CHANNEL_MCP:

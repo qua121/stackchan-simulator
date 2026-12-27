@@ -99,6 +99,7 @@ class SimLoop:
         self.speech_text = ""
         self.speaking = False
         self._speech_until = 0.0
+        self._spoken_text = ""  # said without showing it in the bubble
         self.last_speech = ""
         # Device-compatible settings (mirror AI_StackChan2 NVS-stored values).
         self.memory = memory or DeviceMemory()
@@ -269,6 +270,7 @@ class SimLoop:
             mouth_open=mouth_open,
             speech_text=self.speech_text,
             speaking=self.speaking,
+            spoken_text=self.spoken_text,
             leds=self.leds,
             avatar=self._avatar_frame(self.speaking),
             reminder=self._reminder_notice(),
@@ -720,18 +722,21 @@ class SimLoop:
         self._rebuild()
 
     # -- avatar / speech / device settings (HTTP-compat layer) ------------- #
-    def speak(self, text: str, voice: int | str | None = None) -> float:
+    def speak(
+        self, text: str, voice: int | str | None = None, *, bubble: bool = True
+    ) -> float:
         """Begin a (silent) utterance: happy face, text + lip-sync for a duration.
 
         Returns the chosen utterance duration in seconds. Audio is not produced;
         this emulates the interface so external apps behave as with a real device.
         """
-        self.show_face("happy", str(text))
+        text = str(text)
+        self.show_face("happy", text if bubble else "")
         self.speaking = True
-        self.last_speech = self.speech_text
+        self.last_speech = self._spoken_text = text
         if voice is not None:
             self.set_voice(voice)
-        duration = max(0.6, min(8.0, 0.12 * len(self.speech_text)))
+        duration = max(0.6, min(8.0, 0.12 * len(text)))
         self._speech_until = self._t + duration
         return duration
 
@@ -745,8 +750,14 @@ class SimLoop:
     def show_face(self, expression: str, bubble: str = "") -> None:
         """Set the expression by name and the bubble text, ending any utterance."""
         self.speaking = False
+        self._spoken_text = ""
         self.set_expression(contract.EXPRESSION_BY_INDEX.index(expression))
         self.speech_text = bubble
+
+    @property
+    def spoken_text(self) -> str:
+        """What it is saying aloud, for the pages to read out."""
+        return (self.speech_text or self._spoken_text) if self.speaking else ""
 
     @property
     def occupied(self) -> bool:
@@ -766,6 +777,11 @@ class SimLoop:
             raise ValueError(f"battery level out of range: {level!r}")
         self.battery_level = level
         self.battery_charging = bool(charging)
+
+    async def wait_until_silent(self) -> None:
+        """Wait for the end of the utterance (or until the loop is stopped)."""
+        while self.speaking and self._running:
+            await asyncio.sleep(1.0 / contract.TELEMETRY_HZ)
 
     async def wait_until_free(self) -> None:
         """Wait until it is silent and not occupied (or the loop is stopped)."""
@@ -827,7 +843,7 @@ class SimLoop:
         self.speech_text = ""
         self.speaking = False
         self._speech_until = 0.0
-        self.last_speech = ""
+        self.last_speech = self._spoken_text = ""
         self.monologue_at = None
         self.head_fixed = False
         self.avatar = Avatar()

@@ -80,6 +80,25 @@ FUNCTIONS = [
 ]
 
 
+# The build that talks in real time has one more. It lacks those that need the microphone
+# themselves; "ask" belongs to another build.
+_WAKE_WORD_TOOLS = ("register_wakeword", "wakeword_enable", "delete_wakeword")
+NOT_LIVE = ("ask", *_WAKE_WORD_TOOLS)
+LIVE_FUNCTIONS = [f for f in FUNCTIONS if f["name"] not in NOT_LIVE]
+LIVE_FUNCTIONS.insert(
+    1,
+    _function(
+        "set_avatar_expression",
+        "Change the look on the robot's face.",
+        expression={
+            "type": "string",
+            "description": "The feeling to show.",
+            "enum": ["neutral", "happy", "angry", "sad", "doubt", "sleepy"],
+        },
+    ),
+)
+
+
 def _int(value: Any) -> int:
     """A value as a 32-bit integer; 0 if it is none."""
     if isinstance(value, str):
@@ -98,6 +117,14 @@ def _update_memory(robot: Robot, args: dict) -> str:
     memory = args.get("memory")
     robot.set_user_info(memory if isinstance(memory, str) else "")
     return "Memory update successful."
+
+
+def _set_expression(robot: Robot, args: dict) -> str:
+    name = str(args.get("expression")).lower()
+    if name not in contract.EXPRESSION_BY_INDEX:
+        return f"Unknown avatar expression: {name}"
+    robot.sim.set_expression(contract.EXPRESSION_BY_INDEX.index(name))
+    return f"Avatar expression set to {name}."
 
 
 def _timer(robot: Robot, args: dict) -> str:
@@ -163,6 +190,7 @@ def _delete_wake_word(robot: Robot, args: dict) -> str:
 
 _CALLS: dict[str, Callable[[Robot, dict], str]] = {
     "update_memory": _update_memory,
+    "set_avatar_expression": _set_expression,
     "timer": _timer,
     "timer_change": _timer_change,
     "register_wakeword": _register_wake_word,
@@ -184,7 +212,6 @@ _CALLS: dict[str, Callable[[Robot, dict], str]] = {
 
 def call(robot: Robot, name: str, args: Any) -> str:
     """Do what the LLM asks for; an unknown function answers nothing."""
-    function = _CALLS.get(name)
-    if function is None:
+    if all(name != function["name"] for function in robot.functions):
         return ""
-    return function(robot, args if isinstance(args, dict) else {})
+    return _CALLS[name](robot, args if isinstance(args, dict) else {})

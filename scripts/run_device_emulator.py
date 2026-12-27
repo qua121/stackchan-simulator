@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import webbrowser
 from pathlib import Path
@@ -57,6 +58,10 @@ def main() -> None:
     args = ap.parse_args()
 
     is_ex = args.firmware == "ai-stackchan-ex"
+    live_url = os.environ.get("STACKCHAN_LIVE_URL") or None
+    if args.firmware == "ai-stackchan-ex-realtime" and live_url is None:
+        print("会話サーバーの指定がないので、本体は「Connecting...」のままになります。"
+              "環境変数 STACKCHAN_LIVE_URL で指定できます。")
     emulator = Emulator(
         firmware=args.firmware,
         profile=args.profile,
@@ -66,6 +71,7 @@ def main() -> None:
         port=args.port,
         dashboard_port=args.dashboard_port,
         chat_backend=llm.from_env(ai_stackchan_ex.DEFAULT_MODEL) if is_ex else llm.from_env(),
+        live_url=live_url,
         memory_file=None if args.no_memory else args.memory_file,
     )
     try:

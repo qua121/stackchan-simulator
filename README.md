@@ -378,7 +378,7 @@ uv run python scripts/run_device_emulator.py --firmware ai-stackchan-ex
 AI_StackChan2 と違い、`/speech` と `/chat` は**話し終わってから**応答し、吹き出しに文を出しません。
 役割、記憶、設定を変えても、会話に使われるのは再起動の後です。`/setting` と `/apikey` はありません。
 再現しているのは、音声認識、LLM、音声合成を順に使う CoreS3 用のビルド（`m5stack-cores3`）です。
-公式の既定であるリアルタイム会話のビルドは、`/speech` に 503 を返すなど動作が違います。
+公式の既定であるリアルタイム会話のビルドは、次の節を見てください。
 `/config` の Wi-Fi のパスワードと API キーは、終了すると消えます。
 実機は、設定ファイルのそろった SD カードを挿したままだと、`/config` で保存しても SD カードの設定で起動します。
 シミュレータは、SD カードを抜いた実機と同じく、保存した設定で起動します。`/config/restart` の後は、実機の
@@ -398,6 +398,25 @@ AI_StackChan2 と違い、`/speech` と `/chat` は**話し終わってから**�
 対応するのは HTTP+SSE の形式だけです。
 
 LLM は同じ環境変数で設定します。`STACKCHAN_LLM_MODEL` を省くと、実機と同じ `gpt-4o` になります。
+
+### AI_StackChan_Ex のリアルタイム会話を使う
+
+`--firmware ai-stackchan-ex-realtime` を付けると、公式の既定のビルド（`m5stack-cores3-realtime`）になります。
+OpenAI の Live API と同じ形式の会話サーバーを、環境変数で指定します。
+
+```powershell
+$env:STACKCHAN_LIVE_URL = "ws://localhost:9000"   # /v1/live/sessions につなぎます
+uv run python scripts/run_device_emulator.py --firmware ai-stackchan-ex-realtime
+```
+
+指定しなければどこにもつながず、吹き出しは「Connecting...」のままです。OpenAI のサーバーは有料なので、
+シミュレータが自分からつなぐことはありません。`/config` で保存した API キーを、`Authorization` に付けて送ります。
+
+- 「会話を始める・終える」で会話を始めます。60秒話さないと終わります。
+- `/speech` は 503 を返し、`/chat` は何もしません（実機と同じ）。
+- LLM が呼べるツールは、日時、音量、明るさ、表情、タイマー、長期記憶と、登録した MCP サーバーのものです。
+- 首は、「首を動かす・止める」を押すまで正面のままです。
+- 今は、マイクの代わりに無音を送ります。届いた声は鳴らず、大きさに合わせて口が動きます。
 
 ### 自作アプリの自動テストで使う
 

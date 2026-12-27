@@ -267,6 +267,11 @@ function onState(m) {
     for (const row of dom.exControls.querySelectorAll('[data-ex-page]')) {
       row.hidden = row.dataset.exPage !== m.page;
     }
+    for (const el of dom.exControls.querySelectorAll('[data-ex-firmware]')) {
+      el.hidden = el.dataset.exFirmware !== m.firmware;
+    }
+    // リアルタイム会話のビルドは、音声認識の結果を受け取らない
+    dom.listenBtn.hidden = m.firmware === 'ai-stackchan-ex-realtime' && m.profile !== 'm5stack';
     state.scene.setBrightness(m.brightness / 100);
     if (state.face) {
       state.face.videoShown = m.video_shown;

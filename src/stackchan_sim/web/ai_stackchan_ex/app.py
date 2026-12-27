@@ -84,6 +84,8 @@ def create_ex_app(robot: Robot) -> FastAPI:
 
     @app.api_route("/speech", methods=ANY_METHOD)
     async def speech(request: Request) -> Response:
+        if not robot.can_speak:
+            return plain_text("Speech API is disabled in the full-duplex experiment", 503)
         with sim.occupy():
             try:
                 await robot.until_off(robot.speech(get_arg(request_args(request), "say")))

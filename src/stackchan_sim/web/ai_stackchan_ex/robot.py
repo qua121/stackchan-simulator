@@ -26,13 +26,13 @@ from .mcp_client import McpClient
 
 DEFAULT_MODEL = "gpt-4o"
 DEFAULT_ROLE = "You are an AI robot named Stack-chan. Please speak in Japanese."
-_WITH_MEMORY = (
+WITH_MEMORY = (
     "When the user tells you about themselves (likes, hobbies and so on) or something "
     "worth remembering happens, use the update_memory tool to put a summary into the "
     "User Info of this prompt. Keep what the old User Info says as far as you can."
 )
-_WITHOUT_MEMORY = "Memory function disabled. Do not use update_memory tool."
-_USER_INFO = "User Info: "
+WITHOUT_MEMORY = "Memory function disabled. Do not use update_memory tool."
+USER_INFO = "User Info: "
 _MAX_HISTORY = 20
 _NO_MODEL_TEXT = "モデル未設定"
 _NO_MODEL_S = 1.5
@@ -40,10 +40,10 @@ _MAX_REQUESTS = 10  # for one question
 START_TEXT = "AI Stack-chan"  # until something else is shown
 _VOLUME = 120
 _BRIGHTNESS = 127
-_ALARM_S = 6.0
+ALARM_S = 6.0
 _GOOD_NIGHT_TEXT = "おやすみなさい。"
 _GOOD_NIGHT_S = 2.0
-_POLL_S = 1 / 60
+POLL_S = 1 / 60
 # Its waits: 1 s with Wi-Fi and 3 s for the list of MCP servers, even an empty one. The
 # time to connect to Wi-Fi is unknown and not included.
 _BOOT_S = 4.0
@@ -66,7 +66,10 @@ class Robot:
     :meth:`run` has to run meanwhile.
     """
 
-    def __init__(self, sim: SimLoop, backend: ChatBackend):
+    functions = tools.FUNCTIONS  # what the LLM can call
+    can_speak = True  # what others want it to say
+
+    def __init__(self, sim: SimLoop, backend: ChatBackend | None):
         self.sim = sim
         self.config = Config(sim.memory)
         self._backend = backend
@@ -86,8 +89,8 @@ class Robot:
             {"role": "system", "content": text}
             for text in (
                 self.role,
-                _WITH_MEMORY if with_memory else _WITHOUT_MEMORY,
-                self.user_info if with_memory else _USER_INFO,
+                WITH_MEMORY if with_memory else WITHOUT_MEMORY,
+                self.user_info if with_memory else USER_INFO,
             )
         ]
         self._history: list[dict[str, str]] = []
@@ -112,6 +115,11 @@ class Robot:
             self._starting = self.sim.occupy()
             self._starting.__enter__()
 
+    @property
+    def started(self) -> bool:
+        """Whether it has finished starting."""
+        return self._starting is None
+
     def set_brightness(self, brightness: int) -> None:
         """Set the screen's brightness (0-255); the pages show it as at the start at most."""
         self.brightness = brightness
@@ -129,14 +137,14 @@ class Robot:
             if self._starting is not None:
                 await self._finish_start()
             await self._watch_timer()
-            await asyncio.sleep(_POLL_S)
+            await asyncio.sleep(POLL_S)
 
     async def until_off(self, work: Coroutine[Any, Any, _T]) -> _T:
         """The result of ``work``; raises :class:`PoweredOff` if the power goes first."""
         task = asyncio.ensure_future(work)
         try:
             while not task.done():
-                await asyncio.wait([task], timeout=_POLL_S)
+                await asyncio.wait([task], timeout=POLL_S)
                 if self.off:
                     raise PoweredOff
             return task.result()
@@ -146,7 +154,7 @@ class Robot:
     async def _finish_start(self) -> None:
         start = self._start_count
         while self.sim.t < self._booted_at:
-            await asyncio.sleep(_POLL_S)
+            await asyncio.sleep(POLL_S)
             if start != self._start_count:
                 return
         for server in self._servers:
@@ -166,14 +174,12 @@ class Robot:
         if self._alarm_due and notices:  # also while the next timer runs
             self._alarm_due = False
             with sim.occupy():
-                sim.speech_text = ""
-                sim.play_sound(contract.SOUND_NOTIFICATION)
-                await asyncio.sleep(_ALARM_S)
+                await self._ring()
         elif timer is None:
             return
         elif (left := timer.end - sim.t) > 0:
             if notices:
-                sim.speech_text = f"残り{math.floor(left)}秒"
+                self._show_countdown(left)
         elif timer.action == tools.SHUTDOWN:  # does not wait for the end of a speech
             self.timer = None
             sim.speech_text = _GOOD_NIGHT_TEXT
@@ -186,6 +192,14 @@ class Robot:
             self.timer = None
             self._alarm_due = True
 
+    def _show_countdown(self, left: float) -> None:
+        self.sim.speech_text = f"残り{math.floor(left)}秒"
+
+    async def _ring(self) -> None:
+        self.sim.speech_text = ""
+        self.sim.play_sound(contract.SOUND_NOTIFICATION)
+        await asyncio.sleep(ALARM_S)
+
     # -- memory ------------------------------------------------------------ #
     @property
     def role(self) -> str:
@@ -196,7 +210,7 @@ class Robot:
 
     @property
     def user_info(self) -> str:
-        return _USER_INFO + str(self.sim.memory["ex_user_info"])
+        return USER_INFO + str(self.sim.memory["ex_user_info"])
 
     def set_user_info(self, text: str) -> None:
         self.sim.memory.store(ex_user_info=text)
@@ -300,7 +314,7 @@ class Robot:
             document = {
                 "model": backend.model,
                 "messages": messages,
-                "functions": [*functions, *tools.FUNCTIONS],
+                "functions": [*functions, *self.functions],
             }
             try:
                 response = await backend.post(document)

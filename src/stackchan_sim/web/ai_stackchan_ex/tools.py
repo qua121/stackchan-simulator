@@ -10,6 +10,8 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
+from .. import contract
+
 if TYPE_CHECKING:
     from .robot import Robot
 
@@ -143,18 +145,29 @@ def _now() -> datetime:
     return datetime.now(_JAPAN)
 
 
+def _register_wake_word(robot: Robot, args: dict) -> str:
+    robot.wake_word_tools.add(contract.AREA_WAKEWORD_NEW)
+    return "ウェイクワードを登録します。合図の後にウェイクワードを発声してください。"
+
+
+def _enable_wake_word(robot: Robot, args: dict) -> str:
+    robot.wake_word_tools.add(contract.AREA_WAKEWORD)
+    return "ウェイクワードを有効化しました。"
+
+
+def _delete_wake_word(robot: Robot, args: dict) -> str:
+    number = _int(args.get("idx"))
+    robot.set_wake_words(set(robot.wake_words) - {number})
+    return f"ウェイクワード#{number}を削除しました。"
+
+
 _CALLS: dict[str, Callable[[Robot, dict], str]] = {
     "update_memory": _update_memory,
     "timer": _timer,
     "timer_change": _timer_change,
-    # Only the answers; there is no wake word here.
-    "register_wakeword": lambda robot, args: (
-        "ウェイクワードを登録します。合図の後にウェイクワードを発声してください。"
-    ),
-    "wakeword_enable": lambda robot, args: "ウェイクワードを有効化しました。",
-    "delete_wakeword": lambda robot, args: (
-        f"ウェイクワード#{_int(args.get('idx'))}を削除しました。"
-    ),
+    "register_wakeword": _register_wake_word,
+    "wakeword_enable": _enable_wake_word,
+    "delete_wakeword": _delete_wake_word,
     "get_date": lambda robot, args: "{0.year}年{0.month}月{0.day}日".format(_now()),
     "get_time": lambda robot, args: "{0.hour}時{0.minute}分".format(_now()),
     "get_week": lambda robot, args: _WEEKDAYS[_now().weekday()] + "曜日",

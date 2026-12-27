@@ -4,7 +4,8 @@ import httpx
 import pytest
 
 from stackchan_sim.emulator import Emulator
-from stackchan_sim.web.ai_stackchan_ex import Robot, tools
+from stackchan_sim.web import contract
+from stackchan_sim.web.ai_stackchan_ex import ExScreen, Robot, tools
 from stackchan_sim.web.simloop import SimLoop
 
 
@@ -34,7 +35,7 @@ def test_speech_answers_when_it_is_over(stackchan) -> None:
     answer = httpx.get(f"{stackchan.api_url}/speech", params={"say": "こんにちは"})
     status = stackchan.status()
     assert (answer.text, status.speaking, status.last_speech) == ("OK", False, "こんにちは")
-    assert status.speech_text == ""
+    assert status.speech_text == "AI Stack-chan"  # as at the start
 
 
 def test_chat_hides_the_answer(stackchan) -> None:
@@ -114,3 +115,27 @@ def test_requests_wait_for_the_mcp_servers(robot) -> None:
         task.cancel()
 
     asyncio.run(start())
+
+
+def test_a_page_ignores_the_areas_of_others(robot) -> None:
+    screen = ExScreen(robot)
+    asyncio.run(screen.press(contract.AREA_VOLUME_UP))
+    asyncio.run(screen.press(contract.AREA_BATTERY))  # only on AI_StackChan2
+    assert (robot.volume, robot.sim.occupied) == (120, False)
+    with pytest.raises(ValueError, match="unknown screen area"):
+        asyncio.run(screen.press("x"))
+
+
+def test_deleting_a_wake_word_frees_its_number(robot) -> None:
+    robot.set_wake_words([0, 1, 2])
+    tools.call(robot, "delete_wakeword", {"idx": 1})
+    tools.call(robot, "delete_wakeword", {"idx": 7})  # there is none
+    assert robot.wake_words == [0, 2]
+
+
+def test_reset_returns_to_the_first_page(robot) -> None:
+    screen = ExScreen(robot)
+    asyncio.run(screen.press(contract.AREA_NEXT_PAGE))
+    assert robot.sim.state_message()["page"] == contract.PAGE_STATUS
+    robot.sim.reset()
+    assert robot.sim.state_message()["page"] == contract.PAGE_TALK

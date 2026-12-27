@@ -49,6 +49,7 @@ const dom = {
   talkHint: $('talk-hint'),
   remoteScreenCard: $('remote-screen-card'), callButtons: $('call-buttons'),
   endCallButtons: $('end-call-buttons'),
+  ai2Buttons: $('ai2-buttons'), ai2Hint: $('ai2-hint'), exControls: $('ex-controls'), exPanel: $('ex-panel'),
   screenCard: $('screen-card'), monologueBtn: $('monologue-btn'), headBtn: $('head-btn'),
   batteryBtn: $('battery-btn'), batterySlider: $('battery-slider'), batteryValue: $('battery-value'),
   chargingToggle: $('charging-toggle'),
@@ -259,11 +260,19 @@ function onState(m) {
     if (m.rec_state) updateRecState(m.rec_state, null, m.rec_len);
     dom.monologueBtn.setAttribute('aria-pressed', m.monologue);
     dom.headBtn.setAttribute('aria-pressed', m.head_fixed);
+    dom.ai2Buttons.hidden = dom.ai2Hint.hidden = m.page !== null;
+    dom.exControls.hidden = m.page === null;
+    dom.exPanel.textContent = m.panel;
+    dom.exPanel.hidden = !m.panel;
+    for (const row of dom.exControls.querySelectorAll('[data-ex-page]')) {
+      row.hidden = row.dataset.exPage !== m.page;
+    }
     state.scene.setBrightness(m.brightness / 100);
     if (state.face) {
       state.face.videoShown = m.video_shown;
       state.face.previewShown = m.preview_shown;
       state.face.toast = m.toast;
+      state.face.panel = m.panel;
       state.face.setCall(m.call);
     }
     state.conversation = m.conversation;
@@ -477,6 +486,9 @@ function bindControls() {
   // AI_StackChan2 の画面
   for (const [btn, area] of [[dom.monologueBtn, 'monologue'], [dom.headBtn, 'head'], [dom.batteryBtn, 'battery']]) {
     btn.addEventListener('click', () => wsSend({ type: 'press', area }));
+  }
+  for (const btn of dom.exControls.querySelectorAll('[data-ex-area]')) {
+    btn.addEventListener('click', () => wsSend({ type: 'press', area: btn.dataset.exArea }));
   }
   const sendBattery = () => wsSend({
     type: 'set_battery', level: parseInt(dom.batterySlider.value, 10), charging: dom.chargingToggle.checked,

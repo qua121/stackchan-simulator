@@ -23,7 +23,7 @@ import numpy as np
 
 from .. import ik, params
 from ..controller import ServoController, set_pd_gains
-from ..idle import IdleMotion
+from ..idle import AI_STACKCHAN2, AI_STACKCHAN_EX, IdleMotion
 from ..m5stack_avatar import Avatar
 from ..m5stack_idle import IdleHead
 from ..m5stack_animation import NeonLights
@@ -71,10 +71,13 @@ class SimLoop:
         kv: float = contract.DEFAULT_KV,
         speed: int = 1,
         memory: DeviceMemory | None = None,
+        firmware: str = contract.FIRMWARE_AI2,
     ):
         """``speed`` is how many times faster than real time to simulate.
 
         ``memory`` holds the settings kept from the last run; none by default.
+        ``firmware`` is one of ``contract.FIRMWARES`` and matters unless the profile is
+        that of the official product.
         """
         if speed < 1 or speed != int(speed):
             raise ValueError(f"speed must be a whole number from 1: {speed}")
@@ -82,6 +85,7 @@ class SimLoop:
         self._broadcast = broadcast
         self.profile = profile
         self.servo = servo
+        self.firmware = firmware
         self.kp = kp
         self.kv = kv
 
@@ -99,7 +103,8 @@ class SimLoop:
         self.speech_text = ""
         self.speaking = False
         self._speech_until = 0.0
-        self._spoken_text = ""  # said without showing it in the bubble
+        self._spoken_text = ""
+        self._keeps_bubble = False  # says it without showing it there
         self.last_speech = ""
         # Device-compatible settings (mirror AI_StackChan2 NVS-stored values).
         self.memory = memory or DeviceMemory()
@@ -157,7 +162,11 @@ class SimLoop:
         self.head_fixed = False
         self.battery_level = 100
         self.battery_charging = False
-        self.screen_brightness = 100  # percent; AI_StackChan_Ex can change it
+        # AI_StackChan_Ex can change the brightness (percent) and puts a small window
+        # over the face; see web/ai_stackchan_ex/robot.py.
+        self.screen_brightness = 100
+        self.page: str | None = None
+        self.panel = ""
         self._occupied = 0  # number of activities that keep it from noticing others
 
         # Messages of external apps; kept over reset().
@@ -324,7 +333,7 @@ class SimLoop:
         if not self.speaking:
             return 0.0
         if self._t >= self._speech_until:
-            self.show_face("neutral")
+            self.show_face("neutral", self.speech_text if self._keeps_bubble else "")
             self._reactions.forget_expression(contract.EXPRESSION_NEUTRAL)
             return 0.0
         return 0.5 + 0.5 * math.sin(2.0 * math.pi * 8.0 * self._t)
@@ -410,7 +419,8 @@ class SimLoop:
         self._reacting = False  # whether a reaction moves the head in another mode
         pose = (self._t, self._robot.pan, self._robot.tilt)
         limits = self._robot.limits
-        self._idle = IdleMotion(*pose, limits=limits)
+        timing = AI_STACKCHAN_EX if self.firmware == contract.FIRMWARE_EX else AI_STACKCHAN2
+        self._idle = IdleMotion(*pose, limits=limits, timing=timing)
         profile = params.MASS_PROFILES[self.profile]
         self._motion = HeadMotion(*pose, limits) if profile.m5stack_motion else None
         if self._motion is not None:
@@ -728,12 +738,15 @@ class SimLoop:
     ) -> float:
         """Begin a (silent) utterance: happy face, text + lip-sync for a duration.
 
+        Without ``bubble`` the bubble stays as it is.
+
         Returns the chosen utterance duration in seconds. Audio is not produced;
         this emulates the interface so external apps behave as with a real device.
         """
         text = str(text)
-        self.show_face("happy", text if bubble else "")
+        self.show_face("happy", text if bubble else self.speech_text)
         self.speaking = True
+        self._keeps_bubble = not bubble
         self.last_speech = self._spoken_text = text
         if voice is not None:
             self.set_voice(voice)
@@ -758,7 +771,7 @@ class SimLoop:
     @property
     def spoken_text(self) -> str:
         """What it is saying aloud, for the pages to read out."""
-        return (self.speech_text or self._spoken_text) if self.speaking else ""
+        return (self._spoken_text or self.speech_text) if self.speaking else ""
 
     @property
     def occupied(self) -> bool:
@@ -934,6 +947,9 @@ class SimLoop:
             mode=self.mode,
             servo=self.servo,
             profile=self.profile,
+            firmware=self.firmware,
+            page=self.page,
+            panel=self.panel,
             kp=self.kp,
             kv=self.kv,
             rec_state=self.rec_state,

@@ -141,12 +141,35 @@
         <!-- AI_StackChan2 の画面 -->
         <section class="card" id="screen-card" hidden>
           <h2 class="card__title">本体の画面</h2>
-          <div class="screen-buttons">
+          <div class="screen-buttons" id="ai2-buttons">
             <button class="btn" id="monologue-btn" aria-pressed="false">独り言</button>
             <button class="btn" id="head-btn" aria-pressed="false">首を正面に固定</button>
             <button class="btn" id="battery-btn">電池残量を話す</button>
           </div>
-          <p class="hint">独り言は 40〜69 秒おきに LLM を呼び出します。首の固定は待機モードで効きます。</p>
+          <p class="hint" id="ai2-hint">独り言は 40〜69 秒おきに LLM を呼び出します。首の固定は待機モードで効きます。</p>
+          <div id="ex-controls" hidden>
+            <div class="screen-buttons">
+              <button class="btn" data-ex-area="previous_page">前のページ（右へはじく）</button>
+              <button class="btn" data-ex-area="next_page">次のページ（左へはじく）</button>
+            </div>
+            <div class="screen-buttons" data-ex-page="talk">
+              <button class="btn" data-ex-area="qr">QR コード</button>
+              <button class="btn" data-ex-area="wakeword">ウェイクワードの切り替え</button>
+              <button class="btn" data-ex-area="wakeword_new">ウェイクワードを登録</button>
+              <button class="btn" data-ex-area="wakeword_voice">ウェイクワードを話す</button>
+            </div>
+            <div class="screen-buttons" data-ex-page="status" hidden>
+              <button class="btn" data-ex-area="tab_system">System</button>
+              <button class="btn" data-ex-area="tab_ai">AI Service</button>
+            </div>
+            <div class="screen-buttons" data-ex-page="volume" hidden>
+              <button class="btn" data-ex-area="volume_down">音量を下げる</button>
+              <button class="btn" data-ex-area="volume_test">試しに話す</button>
+              <button class="btn" data-ex-area="volume_up">音量を上げる</button>
+            </div>
+            <pre class="hint" id="ex-panel" aria-label="本体の画面の文字"></pre>
+            <p class="hint">声は聞き分けません。「ウェイクワードを話す」が、登録した言葉を話したことになります。QR コードの代わりに、本体の URL を文字で出します。</p>
+          </div>
         </section>
 
         <!-- 電池 -->

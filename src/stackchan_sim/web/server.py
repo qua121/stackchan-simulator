@@ -128,6 +128,7 @@ def create_app(
     remote: RemoteClient | None = None,
     chat: ai.ChatBackend | None = None,
     agent: AgentClient | None = None,
+    screen: Screen | None = None,
 ) -> FastAPI:
     """Build the dashboard app.
 
@@ -144,10 +145,9 @@ def create_app(
         manager = ConnectionManager()
     if sim is None:
         sim = SimLoop(manager.broadcast)
-    if chat is None:
-        chat = ai.from_env().chat  # swappable LLM; None -> echo
-
-    screen = Screen(sim, chat)
+    if screen is None:
+        # swappable LLM; None -> echo
+        screen = Screen(sim, ai.from_env().chat if chat is None else chat)
     screen_tasks: set[asyncio.Task] = set()
 
     async def use_screen(ws: WebSocket, action: Coroutine) -> None:

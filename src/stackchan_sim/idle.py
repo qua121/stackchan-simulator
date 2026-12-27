@@ -1,15 +1,17 @@
-"""Idle head motion modelled on the AI_StackChan2 firmware.
+"""Idle head motion modelled on the AI_StackChan2 and AI_StackChan_Ex firmware.
 
 The device picks a random gaze every 0.5-2.4 s (m5stack-avatar) and its servo task
 follows it: up to 15 deg of pan and 10 deg of tilt around the home pose, eased in
 and out over a time given by a speed of 30 deg/s, with a 50 ms pause between
-moves. These are firmware behaviour constants, not physical parameters.
+moves; AI_StackChan_Ex takes 1 s for each move and then pauses for 5 s. These are
+firmware behaviour constants, not physical parameters.
 """
 
 from __future__ import annotations
 
 import math
 import random
+from typing import NamedTuple
 
 from . import params
 
@@ -18,6 +20,15 @@ TILT_RANGE_DEG = 10
 SPEED_DEG_S = 30.0  # average over a move; the longer axis sets the duration
 PAUSE_S = 0.05
 FIRST_GAZE_S = 1.0
+
+
+class Timing(NamedTuple):
+    move_s: float | None  # duration of a move; None if SPEED_DEG_S sets it
+    pause_s: float
+
+
+AI_STACKCHAN2 = Timing(None, PAUSE_S)
+AI_STACKCHAN_EX = Timing(1.0, 5.0)
 
 
 def _ease_in_out(x: float) -> float:
@@ -35,7 +46,9 @@ class IdleMotion:
         tilt: float,
         rng: random.Random | None = None,
         limits: params.JointLimits = params.LIMITS,
+        timing: Timing = AI_STACKCHAN2,
     ):
+        self._timing = timing
         self._limits = limits
         self._rng = rng or random.Random()
         self._offset = (0, 0)  # whole degrees, truncated as on the device
@@ -58,7 +71,7 @@ class IdleMotion:
                 int(TILT_RANGE_DEG * tilt_gaze),
             )
             self._next_gaze = t + 0.5 + 0.1 * self._rng.randrange(20)
-        if t >= self._t0 + self._duration + PAUSE_S:
+        if t >= self._t0 + self._duration + self._timing.pause_s:
             self._begin_move(t, home, (0, 0) if fixed else self._offset)
         if t >= self._t0 + self._duration:
             return self._goal
@@ -79,4 +92,5 @@ class IdleMotion:
         )
         distance = max(abs(b - a) for a, b in zip(self._start, self._goal))
         self._t0 = t
-        self._duration = math.degrees(distance) / SPEED_DEG_S
+        by_speed = math.degrees(distance) / SPEED_DEG_S
+        self._duration = self._timing.move_s or by_speed

@@ -7,5 +7,6 @@ to the published source code (3e52c1b). No firmware source code or page is copie
 
 from .app import create_ex_app
 from .robot import DEFAULT_MODEL, Robot
+from .screen import ExScreen
 
-__all__ = ["DEFAULT_MODEL", "Robot", "create_ex_app"]
+__all__ = ["DEFAULT_MODEL", "ExScreen", "Robot", "create_ex_app"]

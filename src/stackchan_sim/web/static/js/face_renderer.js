@@ -63,6 +63,7 @@ export class FaceRenderer {
     this.previewShown = false;      // MCP ツールの画像を顔の上に出すか
     this._preview = null;           // その画像 (Image)
     this.toast = '';                // 画面の上に出すエラーの文
+    this.panel = '';                // AI_StackChan_Ex が顔に重ねる小さな画面の文
     this._call = null;              // 通話の相手と状態
     this._callStart = 0;            // 出た時刻 (performance.now)
     this.avatar = null;             // 製品版の顔の部品（null なら本家風の顔）
@@ -143,6 +144,20 @@ export class FaceRenderer {
       text(mark, x, y, 30, FG);
       text(label, x, 197, 14, FG);
     }
+  }
+
+  // 1行なら左上の小さな枠に、それより長ければ画面いっぱいに出す
+  _drawPanel() {
+    const ctx = this.ctx;
+    const lines = this.panel.trimEnd().split('\n');
+    ctx.font = '16px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const [w, h] = lines.length > 1 ? [W, H] : [ctx.measureText(lines[0]).width + 20, 40];
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#000';
+    lines.forEach((line, i) => ctx.fillText(line, 10, 20 + i * 20));
   }
 
   _drawToast() {
@@ -234,6 +249,7 @@ export class FaceRenderer {
       this.ctx.drawImage(this._preview, 0, (H - h) / 2, W, h);
     }
     if (this.toast) this._drawToast();
+    if (this.panel) this._drawPanel();
     if (this._onChange) this._onChange();
   }
 

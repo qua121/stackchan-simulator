@@ -23,16 +23,14 @@ import uvicorn
 from . import params
 from .web import contract, m5stack_mcp
 from .web.ai import ChatBackend
-from .web.ai_stackchan_ex import Robot, create_ex_app
+from .web.ai_stackchan_ex import ExScreen, Robot, create_ex_app
+from .web.ai_stackchan_screen import Screen
 from .web.compat import create_compat_app
 from .web.esp32_http import DeviceHttpProtocol
-from .web.contract import Status
+from .web.contract import FIRMWARES, Status
 from .web.device_memory import DeviceMemory
 from .web.server import ConnectionManager, create_app
 from .web.simloop import SimLoop
-
-#: Whose HTTP API it serves: AI_StackChan2 or its successor AI_StackChan_Ex.
-FIRMWARES = ("ai-stackchan2", "ai-stackchan-ex")
 
 _START_TIMEOUT_S = 30.0
 _POLL_S = 0.01
@@ -53,7 +51,8 @@ class Emulator:
     environment variables say, the input is echoed, so that tests are repeatable and
     call no outside service. ``memory_file`` keeps the volume, voice, role and name of
     the robot for the next start; without it every start is that of a new robot.
-    ``firmware`` is one of :data:`FIRMWARES`.
+    ``firmware`` is one of ``contract.FIRMWARES``: whose HTTP API it
+    serves, AI_StackChan2 or its successor AI_StackChan_Ex.
     """
 
     def __init__(
@@ -77,6 +76,7 @@ class Emulator:
             profile=profile,
             speed=speed,
             memory=DeviceMemory(memory_file),
+            firmware=firmware,
         )
         if idle_motion:
             self._sim.set_mode(contract.MODE_IDLE)
@@ -84,11 +84,16 @@ class Emulator:
         self._ports = (dashboard_port, port)
         # The dashboard app runs the simulation, which the other app shares.
         chat = chat_backend or _echo
-        if firmware == "ai-stackchan-ex":
-            device = create_ex_app(Robot(self._sim, chat))
+        self._robot: Robot | None = None
+        if firmware == contract.FIRMWARE_EX:
+            self._robot = Robot(self._sim, chat)
+            screen = ExScreen(self._robot)
+            device = create_ex_app(self._robot)
         else:
+            screen = Screen(self._sim, chat)
             device = create_compat_app(self._sim, chat)
-        self._apps = (create_app(sim=self._sim, manager=manager, chat=chat), device)
+        dashboard = create_app(sim=self._sim, manager=manager, screen=screen)
+        self._apps = (dashboard, device)
         self._servers: list[uvicorn.Server] = []
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -107,6 +112,8 @@ class Emulator:
                 sock.close()
             raise
         self._ports = tuple(sock.getsockname()[1] for sock in sockets)
+        if self._robot is not None:
+            self._robot.url = self.api_url
         self._servers = [
             uvicorn.Server(
                 uvicorn.Config(

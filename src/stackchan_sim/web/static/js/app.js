@@ -86,6 +86,7 @@ const state = {
   stall: 0.225,
   // state メッセージ適用中はUI->WS送信を抑止 (フィードバックループ防止)
   applyingState: false,
+  inputUntil: 0,
   reconnectDelay: 500,
 };
 
@@ -156,6 +157,8 @@ function handleMessage(msg) {
 
 // 通信ログ。新しいものを上に足し、サーバーが保持する件数を超えた分は消す。
 const TRAFFIC_MAX = 200;
+const INPUT_MS = 500; // 操作してから、本体の値をスライダーに映すまでの間
+const DRAG_PX = 5; // これより動いたら、クリックではなく視点の操作
 const TRAFFIC_CHANNELS = { http: '互換 API', mcp: 'MCP', remote: '遠隔操作', agent: '会話', radio: '無線' };
 const CONVERSATION_LABELS = {
   activating: '接続先を確認中', idle: '待機中', connecting: '接続中', listening: '聞き取り中', speaking: '話し中',
@@ -225,6 +228,7 @@ function onTelemetry(m) {
       avatar: m.avatar,
     });
   }
+  syncTargets(m);
   updateSpeechBubble(m.speech_text);
   dom.reminder.hidden = m.reminder == null;
   dom.reminderText.textContent = m.reminder ?? '';
@@ -302,6 +306,27 @@ function onState(m) {
     dom.chargingToggle.checked = m.battery_charging;
   } finally {
     state.applyingState = false;
+  }
+}
+
+// 本体の手動の角度と注視の目標を、スライダーに映す（リセットや外のアプリも変えるため）
+function syncTargets({ manual, gaze }) {
+  if (performance.now() < state.inputUntil) return; // 操作中。送った値がまだ届いていない
+  const show = (input, value) => {
+    const before = input.value;
+    input.value = value;
+    return input.value !== before;
+  };
+  if (!dom.handToggle.checked) {
+    const [pan, tilt] = manual.map((rad) => rad * RAD2DEG);
+    if (show(dom.panSlider, pan) | show(dom.tiltSlider, tilt)) syncManualLabels();
+  }
+  if (state.mode === 'gaze') {
+    const [x, y, z] = gaze;
+    if (show(dom.gazeX, x) | show(dom.gazeY, y) | show(dom.gazeZ, z)) {
+      syncGazeLabels();
+      state.scene.setGazeTarget(x, y, z);
+    }
   }
 }
 
@@ -398,7 +423,9 @@ function sendGaze() {
   const y = parseFloat(dom.gazeY.value);
   const z = parseFloat(dom.gazeZ.value);
   state.scene.setGazeTarget(x, y, z);
-  if (!state.applyingState) wsSend({ type: 'set_gaze', x, y, z });
+  if (state.applyingState) return;
+  state.inputUntil = performance.now() + INPUT_MS;
+  wsSend({ type: 'set_gaze', x, y, z });
 }
 
 function syncGazeLabels() {
@@ -427,8 +454,8 @@ function bindControls() {
   }
 
   // 手動: pan/tilt (deg -> rad)
-  dom.panSlider.addEventListener('input', sendManual);
-  dom.tiltSlider.addEventListener('input', sendManual);
+  dom.panSlider.addEventListener('input', () => sendManual('pan'));
+  dom.tiltSlider.addEventListener('input', () => sendManual('tilt'));
   dom.handToggle.addEventListener('change', () => {
     if (dom.handToggle.checked) sendManual();
     else wsSend({ type: 'hold_head', pan: null, tilt: null });
@@ -539,8 +566,14 @@ function bindControls() {
   });
 
   // 3Dビューのクリックで床面ターゲットを指定 (注視モードのみ)
+  let pressedAt = [0, 0];
+  state.scene.renderer.domElement.addEventListener('pointerdown', (ev) => {
+    pressedAt = [ev.clientX, ev.clientY];
+  });
   state.scene.renderer.domElement.addEventListener('click', (ev) => {
     if (state.mode !== 'gaze') return;
+    // 視点を回した後にも click が来る
+    if (Math.hypot(ev.clientX - pressedAt[0], ev.clientY - pressedAt[1]) > DRAG_PX) return;
     const rect = state.scene.renderer.domElement.getBoundingClientRect();
     const ndcX = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
     const ndcY = -(((ev.clientY - rect.top) / rect.height) * 2 - 1);
@@ -559,14 +592,16 @@ function clampInput(input, v) {
   return String(Math.max(min, Math.min(max, v)));
 }
 
-function sendManual() {
+// 動かした軸だけを送る。もう一方は、今の動きを続ける
+function sendManual(axis) {
   const pan = parseFloat(dom.panSlider.value) * DEG2RAD;
   const tilt = parseFloat(dom.tiltSlider.value) * DEG2RAD;
   const speed = dom.speedRow.hidden ? undefined : Number(dom.speedSlider.value);
   syncManualLabels();
   if (state.applyingState) return;
+  state.inputUntil = performance.now() + INPUT_MS;
   if (dom.handToggle.checked) wsSend({ type: 'hold_head', pan, tilt });
-  else wsSend({ type: 'set_target', pan, tilt, speed });
+  else wsSend({ type: 'set_target', pan: axis === 'pan' ? pan : null, tilt: axis === 'tilt' ? tilt : null, speed });
 }
 
 function syncManualLabels() {
@@ -615,7 +650,7 @@ function initManual() {
   const lim = state.model.limits;
   dom.tiltSlider.value = (lim.tilt_neutral * RAD2DEG).toFixed(1);
   dom.panSlider.value = '0';
-  sendManual();
+  syncManualLabels();
 }
 
 async function init() {

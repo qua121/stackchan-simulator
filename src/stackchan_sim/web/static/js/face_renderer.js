@@ -376,15 +376,15 @@ export class FaceRenderer {
     ctx.translate(W / 2, H / 2);
     ctx.rotate((g.x * 5 * Math.PI) / 180);
     ctx.translate(-W / 2, -H / 2);
-    this._eye(LAYOUT.rightEye.x + gx, LAYOUT.rightEye.y + gy + eyeDY, name);
-    this._eye(LAYOUT.leftEye.x + gx, LAYOUT.leftEye.y + gy + eyeDY, name);
+    this._eye(LAYOUT.rightEye.x + gx, LAYOUT.rightEye.y + gy + eyeDY, name, false);
+    this._eye(LAYOUT.leftEye.x + gx, LAYOUT.leftEye.y + gy + eyeDY, name, true);
     this._brow(LAYOUT.rightBrow.x, LAYOUT.rightBrow.y + browDY, name, false);
     this._brow(LAYOUT.leftBrow.x, LAYOUT.leftBrow.y + browDY, name, true);
     this._mouth(LAYOUT.mouth.x, LAYOUT.mouth.y + breath * 2, name);
     ctx.restore();
   }
 
-  _eye(x, y, expr) {
+  _eye(x, y, expr, isLeft) {
     const ctx = this.ctx;
     if (this._blinkOpen === 0) {
       // 閉眼: 細い横線
@@ -407,13 +407,12 @@ export class FaceRenderer {
       // 上半分を欠いて半目
       ctx.fillRect(x - EYE_R, y - EYE_R - 2, EYE_R * 2, EYE_R);
     } else if (expr === 'angry' || expr === 'sad') {
-      // 三角の瞼。angry=内側上がり, sad=外側上がり
-      const inner = expr === 'angry';
+      // 三角の瞼。angry は内側、sad は外側が下がる
+      const lowersFirst = isLeft !== (expr === 'sad');
       ctx.beginPath();
       ctx.moveTo(x - EYE_R, y - EYE_R);
       ctx.lineTo(x + EYE_R, y - EYE_R);
-      // 頂点を内/外側に
-      ctx.lineTo(inner ? x - EYE_R : x + EYE_R, y + 2);
+      ctx.lineTo(lowersFirst ? x - EYE_R : x + EYE_R, y + 2);
       ctx.closePath();
       ctx.fill();
     }

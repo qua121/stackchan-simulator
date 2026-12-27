@@ -167,3 +167,45 @@ def test_only_the_idle_product_sleeps() -> None:
     for sim in (other, remote, talking):
         sim._t += 400.0
         assert sim._tick(8)["speech_text"] == ""
+
+
+def test_a_paused_recording_shows_its_head_until_the_head_is_used() -> None:
+    sim = SimLoop(_noop)
+    sim.rec_start()
+    sim.set_target(0.5, None)
+    recorded = [sim._tick(8)["pan"] for _ in range(60)]
+    sim.rec_stop()
+    sim.set_target(-0.5, None)
+    for _ in range(120):
+        sim._tick(8)
+
+    sim.seek(10)
+    sim.speak("やあ")
+    frames = [sim._tick(8) for _ in range(3)]
+    assert {(f["frame_idx"], f["pan"]) for f in frames} == {(10, recorded[10])}
+    assert frames[-1]["speech_text"] == "やあ"  # what other programs do stays visible
+    sim.play()
+    for _ in range(80):
+        frame = sim._tick(8)
+    assert (frame["rec_state"], frame["frame_idx"], frame["pan"]) == ("paused", 59, recorded[-1])
+
+    uses = (
+        lambda: sim.set_target(None, 0.5),
+        lambda: sim.set_mode("idle"),
+        lambda: sim.set_gaze(0.3, 0, 0.1),
+        sim.reset,
+        sim.rec_stop,
+    )
+    for use in uses:
+        sim.seek(10)
+        use()
+        assert sim._tick(8)["rec_state"] == "idle"
+
+
+def test_telemetry_tells_the_targets_whoever_set_them() -> None:
+    sim = SimLoop(_noop, profile="m5stack")
+    sim.move_head(-600, 200, (170.0, 26.0))
+    sim.set_gaze(0.1, 0.4, 0.2)
+    frame = sim._tick(8)
+    assert [round(math.degrees(a)) for a in frame["manual"]] == [60, 20]
+    assert frame["gaze"] == [0.1, 0.4, 0.2]

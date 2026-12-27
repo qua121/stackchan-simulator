@@ -46,16 +46,3 @@ jobs:
 
       - name: Run tests
         run: uv run pytest -q
-
-  probe:
-    strategy:
-      fail-fast: false
-      matrix: {os: [windows-latest, macos-latest]}
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with: {python-version: "3.12"}
-      - run: uv sync --frozen
-      - shell: bash
-        run: for i in 1 2 3 4 5 6 7 8 9 10; do uv run pytest -q 2>&1 | grep -aE "^FAILED|^E  |passed"; done

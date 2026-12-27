@@ -182,7 +182,7 @@ def test_a_call_can_follow_the_end_of_another_at_once(client, sim) -> None:
 @pytest.mark.parametrize("payload", [
     b"", b"{", b'{"yawServo": {"angle": NaN}}', b"\xff", b"null", b"[1]", b'"x"', b'{"yawServo": 3, "leftEye": []}',
     b'{"yawServo": {"angle": 99999999999999}}', b"[" * 100_000,
-])
+], ids=lambda payload: ascii(payload[:40]))
 def test_bad_content_is_ignored(client, sim, payload: bytes) -> None:
     before = _device_angles(sim)
     for kind in (DataType.CONTROL_AVATAR, DataType.CONTROL_MOTION):

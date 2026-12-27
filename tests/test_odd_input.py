@@ -34,7 +34,7 @@ def test_dashboard_takes_only_finite_numbers(message: dict, value: float) -> Non
             _dispatch(sim, {**message, name: value})
 
 
-@pytest.mark.parametrize("message_id", [r'"\ud800"', "NaN", "[" * 100_000])
+@pytest.mark.parametrize("message_id", [r'"\ud800"', "NaN", "[" * 100_000], ids=["surrogate", "nan", "deep"])
 def test_mcp_refuses_what_is_no_json(message_id: str) -> None:
     client = TestClient(create_app())
     body = f'{{"jsonrpc":"2.0","id":{message_id},"method":"tools/list"}}'

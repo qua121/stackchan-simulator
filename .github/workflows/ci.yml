@@ -46,3 +46,26 @@ jobs:
 
       - name: Run tests
         run: uv run pytest -q
+
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: {python-version: "3.12"}
+      - run: uv sync --frozen
+      - run: uv run python evaluation/zz_probe.py
+      - if: always()
+        shell: bash
+        run: |
+          export LC_ALL=C.UTF-8
+          uv run python scripts/run_pd_demo.py --no-show; echo "rc $?"
+          uv run python scripts/run_web_dashboard.py --help | head -40; echo "rc $?"
+      - if: always()
+        env: {PYTHONUTF8: "1"}
+        run: uv run python evaluation/compat_check.py

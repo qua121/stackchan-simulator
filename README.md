@@ -65,8 +65,8 @@ uv run pytest
 - セッションの録画・再生と CSV エクスポート
 - 通信ログ（外部のアプリが送った内容と、返した応答を確認できる）
 
-通信ログには、AI_StackChan2 互換 API、MCP ツール（`/mcp`）、遠隔操作サーバーとの
-通信が新しい順に並び、項目を押すと内容を表示します。最新の200件を保持し、
+通信ログには、AI_StackChan2 互換 API、MCP ツール（`/mcp`）、遠隔操作サーバー、
+無線の代わりの接続との通信が新しい順に並び、項目を押すと内容を表示します。最新の200件を保持し、
 `/api/traffic.json` から取り出せます。本文は先頭の4,000バイトまでで、API キーの設定
 （`/apikey_set`）の内容と、遠隔操作の接続確認（PING）は記録しません。本体が
 読まずに応答した本文は空欄になります。ログには会話の
@@ -282,6 +282,54 @@ Ping（`0x10`）に `0x11` を返してください。
   12 個）で区別します。既定では、このパソコンの中からだけつなげます。
 - 本体の名前は、中継サーバーを通して最後に設定されたものを返します（終了すると消えます）。
 - 遠隔操作以外の HTTP API（投稿、ダンスの保存など）はありません。
+
+### M5Stack 製品版の無線のアプリ（ESP-NOW と BLE）
+
+製品版の ESPNOW.REMOTE（ESP-NOW の遠隔操作）と DANCE（Bluetooth で動かす）を開いた状態にできます。
+パソコンからは同じ電波を出せないので、WebSocket が電波の代わりをします。中身のバイト列は実機と同じです。
+コントローラーやスマートフォンのアプリの、命令を作る部分を試せます。
+
+```sh
+uv run python scripts/run_web_dashboard.py --app espnow     # 受ける側、チャンネル 1、番号 1
+uv run python scripts/run_web_dashboard.py --app dance
+```
+
+**ESP-NOW:** `ws://127.0.0.1:8000/radio/espnow?channel=1` に、1つの電波を1つのバイナリのメッセージで送ります。
+
+| バイト | 内容（小さい桁が先） |
+|---|---|
+| 0 | 宛先の番号（0 は全員） |
+| 1〜2 | 左右の角度（0.1 度単位、左がプラス、-1280〜1280） |
+| 3〜4 | 上下の角度（0.1 度単位、30〜870） |
+| 5〜6 | 速さ（0〜1000） |
+| 7 | レーザー（0 以外で点灯） |
+
+同じチャンネルにつないだ全員に届きます。`--espnow-role sender` では、首の角度を 50 ミリ秒ごとに
+送ります。番号とチャンネルは `--espnow-id` と `--espnow-channel` で選びます。
+
+**BLE:** `ws://127.0.0.1:8000/radio/ble` につなぐと接続したことになり、はじめに広告の内容が届きます。
+書き込みと読み出しは JSON で、値は base64 です。
+
+```json
+{"op": "write", "characteristic": "e2e5e5e4-1234-5678-1234-56789abcdef0", "value": "eyJsZWZ0UmdiQ29sb3IiOiIjRkYwMDAwIn0="}
+{"op": "read", "characteristic": "e2e5e5e4-1234-5678-1234-56789abcdef0"}
+```
+
+| 特性（先頭の8文字） | 内容 |
+|---|---|
+| `e2e5e5e1` | 首。遠隔操作の ControlMotion と同じ JSON |
+| `e2e5e5e2` | 顔。ControlAvatar と同じ JSON |
+| `e2e5e5e3` | 設定。書けるだけで、このアプリでは何も起きない |
+| `e2e5e5e4` | LED。`leftRgbColor`、`rightRgbColor`（`"#RRGGBB"`）と、変わる秒数 `leftRgbDuration`、`rightRgbDuration` |
+| `00002a19` | 電池の残り。公式コードと同じく、いつも 96 |
+
+答えの `status` は 0 なら成功、ほかは BLE のエラー番号です。1回に書けるのは 512 バイトまでで、
+長い JSON は公式と同じ 10 バイトの見出しで分けて送ります。
+
+自動テストでは `Emulator(profile="m5stack", product_app="dance")` のように指定します。
+
+実機と違う点: 役割やチャンネルを選ぶ画面と、ペアリングはありません。電波の強さや取りこぼしは
+再現しません。レーザーは、つないだときに点くことを画面の文で知らせるだけです。
 
 ## 実機互換モード（AI_StackChan2 HTTP API）
 
@@ -506,6 +554,8 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 | `src/stackchan_sim/web/m5stack_lan.py` | 製品版の遠隔操作で、アプリと直接つなぐ接続 |
 | `src/stackchan_sim/web/m5stack_pictures.py` | 製品版の MCP ツールのうち、画像を送る、表示するもの |
 | `src/stackchan_sim/web/m5stack_camera.py` | カメラの映像の代わりに送るテスト用の画像 |
+| `src/stackchan_sim/web/m5stack_control.py` | 製品版の顔、首、LED を動かす JSON の命令 |
+| `src/stackchan_sim/web/m5stack_radio.py` | 製品版の無線のアプリ（ESP-NOW、BLE） |
 | `src/stackchan_sim/web/m5stack_mcp.py` | M5Stack 製品版の MCP ツール（HTTP で提供） |
 | `src/stackchan_sim/web/m5stack_remote.py` | M5Stack 製品版の遠隔操作（本体側の接続） |
 | `src/stackchan_sim/web/ai_stackchan_screen.py` | AI_StackChan2 の画面の操作（独り言、電池残量など） |

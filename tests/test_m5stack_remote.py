@@ -9,7 +9,7 @@ import time
 import pytest
 from websockets.asyncio.server import serve
 
-from stackchan_sim.web import contract, m5stack_remote
+from stackchan_sim.web import contract, m5stack_control, m5stack_remote
 from stackchan_sim.web.m5stack_remote import DataType, RemoteClient, encode
 from stackchan_sim.web.simloop import SimLoop
 
@@ -59,7 +59,7 @@ def test_avatar_control_changes_only_what_it_names(client, sim) -> None:
         "mouth": None,
     })
     left, right = sim.avatar.left_eye, sim.avatar.right_eye
-    assert (left.x, left.y, left.weight, left.size) == (50, -100, 40, 0)
+    assert (left.x, left.y, left.weight, left.size) == (50, -300, 40, 0)
     # A position needs both x and y; values that are not integers are ignored.
     assert (right.x, right.size, right.rotation, right.weight) == (0, 20, 0, 100)
 
@@ -100,7 +100,7 @@ def test_quick_commands_keep_the_momentum(client, sim) -> None:
         _send(client, DataType.CONTROL_MOTION, {"yawServo": {"angle": 900}})
         for _ in range(6):
             sim._tick(8)
-        client._last_motion -= gap
+        client._control._last_motion -= gap
         _send(client, DataType.CONTROL_MOTION, {"yawServo": {"angle": 901}})
         return sim._motion.yaw._spring._velocity
 
@@ -120,7 +120,7 @@ def test_what_follows_the_json_is_ignored(client, sim, payload: bytes) -> None:
     ("102030", (0, 0, 0)), (None, (0, 0, 0)),
 ])
 def test_colors(text: object, color: tuple[int, int, int]) -> None:
-    assert m5stack_remote._color(text) == color
+    assert m5stack_control.parse_color(text) == color
 
 
 def test_a_call_can_follow_the_end_of_another_at_once(client, sim) -> None:
@@ -168,7 +168,7 @@ def test_text_message(client, sim, monkeypatch) -> None:
         assert sim.speech_text == ""
         _send(client, DataType.TEXT_MESSAGE, {"name": "\ud800", "content": 1})
         await asyncio.sleep(0.01)
-        assert sim.speech_text == "? says: "
+        assert sim.speech_text == " says: "  # half a character is left out
 
     asyncio.run(scenario())
 

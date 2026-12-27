@@ -1,13 +1,16 @@
 """Launch the Stack-chan web dashboard (FastAPI + three.js frontend).
 
     uv run python scripts/run_web_dashboard.py [--host H] [--port P]
-        [--profile {report,m5stack,rt,cad}] [--server-url URL | --chat-url URL]
+        [--profile {report,m5stack,rt,cad}]
+        [--server-url URL | --chat-url URL | --app {espnow,dance}]
+        [--espnow-role {receiver,sender}] [--espnow-channel N] [--espnow-id N]
         [--chat-token TOKEN] [--no-browser]
         [--memory-file FILE | --no-memory]
 
 M5Stack 製品版の MCP ツールも /mcp で使えます。--server-url を付けると、製品版の本体として
 遠隔操作サーバーに接続します。--chat-url を付けると、画面を押したときに会話サーバー
-(xiaozhi の WebSocket) に接続します。
+(xiaozhi の WebSocket) に接続します。--app を付けると、製品版の無線のアプリを開き、電波の代わりの
+WebSocket (/radio/espnow か /radio/ble) で命令を受けます。
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import uvicorn
 
 from stackchan_sim import params
-from stackchan_sim.web import m5stack_mcp
+from stackchan_sim.web import contract, m5stack_mcp, m5stack_radio
 from stackchan_sim.web.device_memory import DeviceMemory
 from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.m5stack_remote import RemoteClient
@@ -41,7 +44,7 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--profile", choices=params.MASS_PROFILES,
                     help="起動時の機体構成 (m5stack は M5Stack 製品版。既定は report、"
-                         "--server-url か --chat-url を付けたときは m5stack)")
+                         "--server-url、--chat-url、--app を付けたときは m5stack)")
     server = ap.add_mutually_exclusive_group()  # the device opens one app at a time
     server.add_argument("--server-url",
                         help="M5Stack 製品版の本体として接続する遠隔操作サーバー "
@@ -49,6 +52,17 @@ def main() -> None:
     server.add_argument("--chat-url",
                         help="M5Stack 製品版の本体として接続する会話サーバー "
                              "(例: ws://127.0.0.1:8000/xiaozhi/v1/)")
+    server.add_argument("--app", choices=contract.PRODUCT_APPS,
+                        help="M5Stack 製品版で開く無線のアプリ "
+                             "(espnow は ESP-NOW の遠隔操作、dance は BLE のダンス)")
+    ap.add_argument("--espnow-role", choices=contract.ESPNOW_ROLES,
+                    default=contract.ESPNOW_RECEIVER,
+                    help="espnow で受ける側か送る側か (既定は %(default)s)")
+    ap.add_argument("--espnow-channel", type=int, default=1, choices=m5stack_radio.CHANNELS,
+                    metavar="N", help="espnow のチャンネル (1〜13。既定は %(default)s)")
+    ap.add_argument("--espnow-id", type=int, default=1, choices=m5stack_radio.TARGET_IDS,
+                    metavar="N", help="espnow の自分の番号。送る側では相手の番号で、0 は全員 "
+                                      "(0〜255。既定は %(default)s)")
     ap.add_argument("--chat-token", default="",
                     help="会話サーバーに送る認証の文字列 (ないときは送らない)")
     ap.add_argument("--no-browser", action="store_true")
@@ -58,6 +72,8 @@ def main() -> None:
     ap.add_argument("--no-memory", action="store_true",
                     help="設定を残さず、初期値で起動する")
     args = ap.parse_args()
+    if args.espnow_role == contract.ESPNOW_RECEIVER and args.espnow_id == 0:
+        ap.error("受ける側の --espnow-id は 1〜255 です")
 
     url = f"http://{args.host}:{args.port}"
     print(f"ダッシュボード: {url}")
@@ -68,13 +84,19 @@ def main() -> None:
 
     manager = ConnectionManager()
     profile = args.profile or (
-        "m5stack" if args.server_url or args.chat_url else "report"
+        "m5stack" if args.server_url or args.chat_url or args.app else "report"
     )
     memory = DeviceMemory(None if args.no_memory else args.memory_file)
     sim = SimLoop(manager.broadcast, profile=profile, memory=memory)
     remote = RemoteClient(sim, args.server_url) if args.server_url else None
     agent = AgentClient(sim, args.chat_url, args.chat_token) if args.chat_url else None
-    app = create_app(sim, manager, remote, agent=agent)
+    radio = None
+    if args.app:
+        radio = m5stack_radio.create_app(sim, args.app, role=args.espnow_role,
+                                         channel=args.espnow_channel, robot_id=args.espnow_id)
+        path = {contract.APP_ESPNOW: contract.ESPNOW_PATH, contract.APP_DANCE: contract.BLE_PATH}
+        print(f"電波の代わり:   ws://{args.host}:{args.port}{path[args.app]}")
+    app = create_app(sim, manager, remote, agent=agent, radio=radio)
     uvicorn.run(app, host=args.host, port=args.port)
 
 

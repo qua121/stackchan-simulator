@@ -218,6 +218,28 @@ AREA_END_CALL = "end_call"
 AREA_FACE = "face"  # stops a dance
 REMOTE_AREAS = (AREA_ACCEPT, AREA_DECLINE, AREA_END_CALL, AREA_FACE)
 
+# --- wireless apps of the official product ------------------------------------ #
+# WebSockets that stand in for its radio while one of these apps is open.
+#
+# ESPNOW_PATH + "?channel=1": binary messages are ESP-NOW packets. Everybody on the
+# same channel hears them, except their sender.
+#
+# BLE_PATH: being connected is a Bluetooth connection; the robot takes one at a time.
+# It starts with ``ble_advertisement``. Then each request
+#     {"op": "read", "characteristic": <uuid>}
+#     {"op": "write", "characteristic": <uuid>, "value": <base64>}
+# gets a ``ble_answer`` whose "status" is 0 or an error of the attribute protocol.
+APP_ESPNOW = "espnow"
+APP_DANCE = "dance"
+PRODUCT_APPS = (APP_ESPNOW, APP_DANCE)
+ESPNOW_RECEIVER = "receiver"
+ESPNOW_SENDER = "sender"
+ESPNOW_ROLES = (ESPNOW_RECEIVER, ESPNOW_SENDER)
+ESPNOW_PATH = "/radio/espnow"
+BLE_PATH = "/radio/ble"
+BLE_READ = "read"
+BLE_WRITE = "write"
+
 # --- conversation of the official product ------------------------------------ #
 CONVERSATION_IDLE = "idle"
 CONVERSATION_CONNECTING = "connecting"
@@ -350,7 +372,7 @@ def state_frame(
     page: str | None, panel: str, kp: float, kv: float,
     rec_state: str, rec_len: int, listening: bool, monologue: bool,
     head_fixed: bool, brightness: int, video_shown: bool, preview_shown: bool,
-    call: dict | None, toast: str, conversation: str | None,
+    call: dict | None, toast: str, laser: bool, conversation: str | None,
     battery_level: int, battery_charging: bool,
 ) -> dict:
     """Build a server->client state message (sent on connect and on change)."""
@@ -374,10 +396,33 @@ def state_frame(
         "preview_shown": preview_shown,
         "call": call,
         "toast": toast,
+        "laser": laser,
         "conversation": conversation,
         "battery_level": battery_level,
         "battery_charging": battery_charging,
     }
+
+
+def ble_advertisement(name: str, services: list[str], maker_data: bytes) -> dict:
+    """Build the first message of ``BLE_PATH``: what the robot advertises."""
+    return {
+        "name": name,
+        "services": services,
+        "manufacturer_data": base64.b64encode(maker_data).decode(),
+    }
+
+
+def ble_answer(op: str, characteristic: str, status: int, value: bytes | None) -> dict:
+    """Build the answer to a read (with ``value`` if successful) or write."""
+    answer = {"op": op, "characteristic": characteristic, "status": status}
+    if value is not None:
+        answer["value"] = base64.b64encode(value).decode()
+    return answer
+
+
+def ble_error(message: str) -> dict:
+    """Build the answer to a request that is not a read or write."""
+    return {"op": "error", "message": message}
 
 
 def traffic_message(entries: list[dict], *, everything: bool) -> dict:

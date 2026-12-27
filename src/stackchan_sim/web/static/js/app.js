@@ -47,7 +47,7 @@ const dom = {
   talkCard: $('talk-card'), talkBtn: $('talk-btn'), talkState: $('talk-state'),
   talkMicToggle: $('talk-mic-toggle'), talkSoundToggle: $('talk-sound-toggle'),
   talkHint: $('talk-hint'),
-  remoteScreenCard: $('remote-screen-card'), callButtons: $('call-buttons'),
+  remoteScreenCard: $('remote-screen-card'), callButtons: $('call-buttons'), laserNote: $('laser-note'),
   endCallButtons: $('end-call-buttons'),
   ai2Buttons: $('ai2-buttons'), ai2Hint: $('ai2-hint'), exControls: $('ex-controls'), exPanel: $('ex-panel'),
   screenCard: $('screen-card'), monologueBtn: $('monologue-btn'), headBtn: $('head-btn'),
@@ -155,7 +155,7 @@ function handleMessage(msg) {
 
 // 通信ログ。新しいものを上に足し、サーバーが保持する件数を超えた分は消す。
 const TRAFFIC_MAX = 200;
-const TRAFFIC_CHANNELS = { http: '互換 API', mcp: 'MCP', remote: '遠隔操作', agent: '会話' };
+const TRAFFIC_CHANNELS = { http: '互換 API', mcp: 'MCP', remote: '遠隔操作', agent: '会話', radio: '無線' };
 const CONVERSATION_LABELS = {
   idle: '待機中', connecting: '接続中', listening: '聞き取り中', speaking: '話し中',
 };
@@ -284,6 +284,7 @@ function onState(m) {
       state.face.videoShown = m.video_shown;
       state.face.previewShown = m.preview_shown;
       state.face.toast = m.toast;
+      dom.laserNote.hidden = !m.laser;
       state.face.panel = m.panel;
       state.face.setCall(m.call);
     }

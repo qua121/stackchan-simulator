@@ -689,6 +689,13 @@ async def product():
         m = max(max(abs(math.degrees(x["pan"]) * 10 + a[0]), abs(math.degrees(x["tilt"]) * 10 - a[1])) for x in run(1.5)); sim.touch([0, 0, 0]); e = run(4)[-1]
         return f["expression"] == 1 and f["avatar"]["decorations"]["heart"] is not None and m > 20 and e["expression"] == 0, (f["expression"], m)
     await item(P, "頭をなでると喜び、首を動かす", "head_pet.h", pet())
+    async def one_eye():
+        got = []
+        for name in ("happy", "angry", "sad"):
+            sim.avatar.set_emotion(name); got.append((sim.avatar.left_eye.rotation, sim.avatar.right_eye.rotation))
+        sim.avatar.set_emotion("neutral")
+        return got == [(1550, 0), (450, 0), (0, 400)], got
+    await item(P, "表情で向きが変わる目は片方だけ (マイナスの向きは 0 になる)", "element.h setRotation, eyes.cpp setEmotion", one_eye())
     async def shake():
         sim.shake(); f = run(.2)[-1]["avatar"]["decorations"]; e = run(4.5)[-1]["avatar"]["decorations"]; return f["dizzy"] is not None and e["dizzy"] is None, f
     await item(P, "本体を振ると目を回し、元に戻る", "imu.h", shake())
@@ -697,7 +704,7 @@ async def product():
         sim.reset(); fs = [f["avatar"] for f in run(240)]
         s = [(f["left_eye"]["x"], f["right_eye"]["x"], f["mouth"]["rotation"]) for f in fs]
         at = [i / 60 for i, (a, b) in enumerate(zip(s, s[1:])) if a != b]; gaps = [b - a for a, b in zip(at, at[1:])]
-        x = [a for a, _, _ in s]; r = [c for _, _, c in s]
+        x = [a for a, _, _ in s]; r = [c - 3600 if c > 1800 else c for _, _, c in s]
         ok = (all(a == b for a, b, _ in s) and -20 <= min(x) < -10 and 10 < max(x) <= 20 and any(r) and max(map(abs, r)) <= 30
               and (0, 0, 0) in s[60:] and min(gaps) > 1.9 and 3 < st.median(gaps) < 6)
         return ok, (min(x), max(x), min(r), max(r), round(min(gaps), 2), round(st.median(gaps), 2))
@@ -812,8 +819,9 @@ PARTS = {"ai2": ai2, "product": product, "motion": motion_error, "pace": pace,
          "scenario5": lambda: scenario("scenario_check_5.py"),
          "detail": lambda: scenario("detail_check.py"), "ex": lambda: scenario("ex_check.py"),
          "ex2": lambda: scenario("ex_check_2.py"), "live": lambda: scenario("ex_live_check.py"),
-         "live2": lambda: scenario("ex_live_check_2.py")}
-ALONE = ("ex", "ex2", "live", "live2", "scenario", "scenario2", "scenario3", "scenario4", "scenario5")  # 重いので、ほかの部分が終わってから1つずつ動かす
+         "live2": lambda: scenario("ex_live_check_2.py"), "apps": lambda: scenario("apps_check.py"),
+         "apps2": lambda: scenario("apps_check_2.py")}
+ALONE = ("apps", "apps2", "ex", "ex2", "live", "live2", "scenario", "scenario2", "scenario3", "scenario4", "scenario5")  # 重いので、ほかの部分が終わってから1つずつ動かす
 
 
 async def run_part(name, port):
@@ -842,6 +850,8 @@ async def run_all(names, port):
 
 def target(area):
     """点数を分けて出す対象。"""
+    if "無線アプリ" in area:
+        return "M5Stack 製品版の無線アプリ"
     if "既定ビルド" in area:
         return "AI_StackChan_Ex 既定ビルド"
     return "AI_StackChan_Ex" if "AI_StackChan_Ex" in area else "AI_StackChan2 と M5Stack 製品版"

@@ -21,7 +21,7 @@ from typing import TypeVar
 import uvicorn
 
 from . import params
-from .web import contract, m5stack_mcp
+from .web import contract, m5stack_mcp, m5stack_radio
 from .web.ai import ChatBackend
 from .web.ai_stackchan_ex import ExScreen, LiveRobot, LiveScreen, Robot, create_ex_app
 from .web.ai_stackchan_screen import Screen
@@ -54,7 +54,10 @@ class Emulator:
     ``firmware`` is one of ``contract.FIRMWARES``: whose HTTP API it
     serves, AI_StackChan2 or its successor AI_StackChan_Ex. The build of the latter that
     talks in real time connects to ``live_url``, a server of the Live API such as
-    ``ws://localhost:9000``; without it, it never gets connected.
+    ``ws://localhost:9000``; without it, it never gets connected. ``product_app`` is one
+    of ``contract.PRODUCT_APPS``: the app of the official product (``profile="m5stack"``)
+    that is open, whose radio is a WebSocket of the dashboard's server. The
+    ``espnow_...`` options are what its ESPNOW.REMOTE app asks for on its screen.
     """
 
     def __init__(
@@ -70,6 +73,10 @@ class Emulator:
         chat_backend: ChatBackend | None = None,
         memory_file: Path | None = None,
         live_url: str | None = None,
+        product_app: str | None = None,
+        espnow_role: str = contract.ESPNOW_RECEIVER,
+        espnow_channel: int = 1,
+        espnow_id: int = 1,
     ) -> None:
         if firmware not in FIRMWARES:
             raise ValueError(f"unknown firmware: {firmware!r}")
@@ -99,7 +106,16 @@ class Emulator:
         else:
             screen = Screen(self._sim, chat)
             device = create_compat_app(self._sim, chat)
-        dashboard = create_app(sim=self._sim, manager=manager, screen=screen)
+        radio = None
+        if product_app is not None:
+            radio = m5stack_radio.create_app(
+                self._sim,
+                product_app,
+                role=espnow_role,
+                channel=espnow_channel,
+                robot_id=espnow_id,
+            )
+        dashboard = create_app(sim=self._sim, manager=manager, screen=screen, radio=radio)
         self._apps = (dashboard, device)
         self._servers: list[uvicorn.Server] = []
         self._thread: threading.Thread | None = None

@@ -612,7 +612,7 @@ async def r_avatar(d: Remote, c: Checks):
     await asyncio.sleep(0.4)
     f = d.tel.last
     c.eq("左目は不変", eye(f), {"x": 40, "y": -30, "rotation": 100, "weight": 60, "size": 20})
-    c.eq("右目", eye(f, "right_eye"), {"x": 10, "y": 100, "rotation": 0, "weight": 100, "size": 100})
+    c.eq("右目", eye(f, "right_eye"), {"x": 10, "y": 500, "rotation": 0, "weight": 100, "size": 100})
     m = eye(f, "mouth")
     c.eq("口", m.get("weight"), 100)
     await d.send(0x03, {"mouth": {"weight": 35}}, length=0)

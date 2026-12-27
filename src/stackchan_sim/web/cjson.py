@@ -1,8 +1,4 @@
-"""Reading JSON like the official M5Stack StackChan.
-
-Its AI agent uses cJSON. Its remote control uses ArduinoJson, for which only
-:func:`parse` fits.
-"""
+"""Reading JSON like cJSON, which the official M5Stack StackChan's AI agent uses."""
 
 from __future__ import annotations
 

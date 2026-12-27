@@ -11,7 +11,7 @@ A binary message is ``[type: 1 byte][payload length: 4 bytes, big endian][payloa
 like the device, the client takes everything after the header as the payload.
 
 The camera sends a test picture (:mod:`.m5stack_camera`). Not simulated: audio,
-including that of calls, and continuous rotation of the yaw servo.
+including that of calls.
 """
 
 from __future__ import annotations
@@ -30,15 +30,10 @@ from typing import Any
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
-from ..m5stack_avatar import Feature
-from ..m5stack_motion import (
-    DEFAULT_DAMPING,
-    DEFAULT_STIFFNESS,
-    read_head,
-    spring_for_speed,
-)
-from . import cjson, contract
+from ..m5stack_motion import read_head, spring_for_speed
+from . import contract
 from .m5stack_camera import draw_picture
+from .m5stack_control import Control, ints, parse_color, read_json
 from .m5stack_lan import LanLink, parse_endpoint, send_in_time
 from .m5stack_pictures import MAC
 from .simloop import SimLoop
@@ -61,14 +56,11 @@ _TICK_S = 0.02
 _CAMERA_PERIOD_S = 0.35
 _CAMERA_PERIOD_VIDEO_S = 0.7  # while showing received pictures
 _JPEG_START = b"\xff\xd8"
-_ANGLE_SYNC_S = 2.0  # commands closer together than this keep the head's momentum
 _BUBBLE_S = 6.0
 _TOAST_S = 12.0
 _SPEAKING_S = 2.0
 _HAPPY_S = 2.0
 _HAPPY_WORDS = {"hello", "hi", "love"}
-_HEX_NUMBER = re.compile(r"[ \t\n\v\f\r]*([+-]?)(?:0[xX](?=[0-9a-fA-F]))?([0-9a-fA-F]*)")
-_MAX_SPRING = 10_000.0  # only guards against overflow; far above any useful value
 
 
 class DataType(enum.IntEnum):
@@ -110,44 +102,6 @@ def websocket_url(server_url: str) -> str:
     """The address the device connects to on ``server_url`` (http(s) or ws(s))."""
     base = re.sub(r"^http", "ws", server_url.rstrip("/"))
     return f"{base}{PATH}?deviceType=StackChan"
-
-
-def _ints(values: Any, *names: str) -> dict[str, int]:
-    """The entries of ``values`` that are integers; others are ignored."""
-    if not isinstance(values, dict):
-        return {}
-    return {
-        name: values[name]
-        for name in names
-        if type(values.get(name)) is int and abs(values[name]) < 2**31
-    }
-
-
-def _spring_value(values: dict, name: str, default: float) -> float:
-    value = values.get(name)
-    if type(value) not in (int, float) or not math.isfinite(value):
-        return default
-    return float(min(max(value, 0.0), _MAX_SPRING))
-
-
-def _color(value: Any) -> tuple[int, int, int]:
-    """``"#RRGGBB"`` -> rgb; off unless the length and the ``#`` are right.
-
-    As with C's ``strtoul``, the digits before the first other character count.
-    """
-    if not isinstance(value, str) or not value.startswith("#"):
-        return (0, 0, 0)
-    if len(value.encode(errors="replace")) != 7:
-        return (0, 0, 0)
-    sign, digits = _HEX_NUMBER.match(value, 1).groups()
-    number = int(digits or "0", 16) * (-1 if sign == "-" else 1)
-    return (number >> 16) & 0xFF, (number >> 8) & 0xFF, number & 0xFF
-
-
-def _read_json(payload: bytes) -> Any:
-    """The first JSON value; like the device, ignore what follows it."""
-    text = payload.partition(b"\0")[0].decode(errors="replace")
-    return cjson.parse(text)
 
 
 class Effects:
@@ -196,8 +150,6 @@ class RemoteClient:
         self._make_token = make_token
         self._connected: bool | None = None  # None before the first attempt
         self._last_attempt = -math.inf  # when it last connected or failed to
-        self._last_motion = -math.inf
-        self._sync_angle = True
         self._camera_on = False  # stays on over a reconnection
         self._ws: ClientConnection | None = None  # while connected
         # Not the token for the server: that must not reach other machines.
@@ -207,6 +159,7 @@ class RemoteClient:
         self._toasts = 0  # shown so far
         self._tasks: set[asyncio.Task] = set()
         self._effects = Effects(self._start)
+        self._control = Control(sim, lambda: self._start(sim.broadcast_state()))
         self._dance: int | None = None  # its number, kept when the dance has ended
 
     # -- connection -------------------------------------------------------- #
@@ -386,11 +339,9 @@ class RemoteClient:
                 self._lan.set_endpoint(endpoint)
         elif kind in _JSON_COMMANDS:
             if kind == DataType.CONTROL_MOTION:  # counts even if it can't be read
-                now = time.monotonic()
-                self._sync_angle = now - self._last_motion > _ANGLE_SYNC_S
-                self._last_motion = now
+                self._control.motion_arrived()
             try:
-                content = _read_json(payload)
+                content = read_json(payload)
             except (ValueError, RecursionError):
                 _log.warning("遠隔操作の JSON を読めませんでした (種類 0x%02x)", kind)
                 return None
@@ -445,51 +396,6 @@ class RemoteClient:
             self._sim.toast = ""
             await self._sim.broadcast_state()
 
-    def _features(self, content: Any) -> list[tuple[Feature, Any]]:
-        if not isinstance(content, dict):
-            return []
-        avatar = self._sim.avatar
-        return [
-            (avatar.left_eye, content.get("leftEye")),
-            (avatar.right_eye, content.get("rightEye")),
-            (avatar.mouth, content.get("mouth")),
-        ]
-
-    def _control_avatar(self, content: Any) -> None:
-        for feature, values in self._features(content):
-            position = _ints(values, "x", "y")
-            if len(position) == 2:
-                feature.set(**position)
-            feature.set(**_ints(values, "rotation", "weight", "size"))
-
-    def _control_motion(self, content: Any) -> None:
-        if not isinstance(content, dict):
-            return
-        for axis, name in (("yaw", "yawServo"), ("pitch", "pitchServo")):
-            servo = _ints(content.get(name), "rotate", "angle", "speed")
-            if "rotate" in servo or "angle" not in servo:
-                continue
-            spring = content[name].get("spring")
-            if "speed" in servo:
-                stiffness, damping = spring_for_speed(servo["speed"])
-            else:
-                spring = spring if isinstance(spring, dict) else {}
-                stiffness = _spring_value(spring, "stiffness", DEFAULT_STIFFNESS)
-                damping = _spring_value(spring, "damping", DEFAULT_DAMPING)
-            self._move(**{axis: servo["angle"]}, spring=(stiffness, damping))
-
-    def _move(
-        self,
-        yaw: int | None = None,
-        pitch: int | None = None,
-        *,
-        spring: tuple[float, float],
-    ) -> None:
-        mode = self._sim.mode
-        self._sim.move_head(yaw, pitch, spring, sync=self._sync_angle)
-        if self._sim.mode != mode:
-            self._start(self._sim.broadcast_state())
-
     # -- text messages ------------------------------------------------------ #
     def _text_message(self, content: Any) -> None:
         values = content if isinstance(content, dict) else {}
@@ -497,9 +403,7 @@ class RemoteClient:
             value if isinstance(value, str) else ""
             for value in (values.get("name"), values.get("content"))
         )
-        # JSON can hold half a surrogate pair, which could not be sent on.
-        bubble = f"{name} says: {text}".encode(errors="replace").decode()
-        self._effects.add(self._show_bubble(bubble))
+        self._effects.add(self._show_bubble(f"{name} says: {text}"))
         self._effects.add(self._speak())
         if _HAPPY_WORDS & set(re.split(r"[ \t\n\v\f\r]+", text.lower())):
             self._effects.add(self._look_happy())
@@ -537,7 +441,7 @@ class RemoteClient:
         else:
             yaw += random.randint(-40, 40)
             pitch += random.randint(-20, 20)
-        self._move(yaw, pitch, spring=spring_for_speed(random.randint(100, 200)))
+        self._control.turn(yaw, pitch, spring=spring_for_speed(random.randint(100, 200)))
 
     # -- dances --------------------------------------------------------------- #
     def _start_dance(self, content: Any) -> None:
@@ -553,26 +457,26 @@ class RemoteClient:
         for keyframe in keyframes:
             values = keyframe if isinstance(keyframe, dict) else {}
             self._show_keyframe(values)
-            duration = _ints(values, "durationMs").get("durationMs", 0)
+            duration = ints(values, "durationMs").get("durationMs", 0)
             await asyncio.sleep(max(duration, 0) / 1000)
 
     def _show_keyframe(self, keyframe: dict) -> None:
         """Apply a whole keyframe: unlike in other commands, missing values are 0."""
         names = ("x", "y", "rotation", "weight", "size")
-        for feature, values in self._features(keyframe):
-            feature.set(**(dict.fromkeys(names, 0) | _ints(values, *names)))
+        for feature, values in self._control.features(keyframe):
+            feature.set(**(dict.fromkeys(names, 0) | ints(values, *names)))
         for axis, name in (("yaw", "yawServo"), ("pitch", "pitchServo")):
-            servo = _ints(keyframe.get(name), "angle", "speed")
+            servo = ints(keyframe.get(name), "angle", "speed")
             spring = spring_for_speed(servo.get("speed", 0))
-            self._move(**{axis: servo.get("angle", 0)}, spring=spring)
+            self._control.turn(**{axis: servo.get("angle", 0)}, spring=spring)
         self._sim.set_leds(
-            _color(keyframe.get("leftRgbColor")), _color(keyframe.get("rightRgbColor"))
+            parse_color(keyframe.get("leftRgbColor")), parse_color(keyframe.get("rightRgbColor"))
         )
 
 
 _JSON_COMMANDS = {
-    DataType.CONTROL_AVATAR: RemoteClient._control_avatar,
-    DataType.CONTROL_MOTION: RemoteClient._control_motion,
+    DataType.CONTROL_AVATAR: lambda client, content: client._control.move_face(content),
+    DataType.CONTROL_MOTION: lambda client, content: client._control.move_head(content),
     DataType.TEXT_MESSAGE: RemoteClient._text_message,
     DataType.DANCE: RemoteClient._start_dance,
 }

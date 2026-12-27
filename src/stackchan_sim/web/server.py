@@ -34,6 +34,7 @@ from ..m5stack_motion import DEFAULT_SPRING, spring_for_speed
 from . import ai, contract, m5stack_mcp
 from .ai_stackchan_screen import Screen
 from .m5stack_agent import AgentClient
+from .m5stack_radio import CHANNELS, DanceApp, EspNowApp, RadioApp
 from .m5stack_remote import RemoteClient
 from .simloop import SimLoop
 from .traffic import CHANNEL_MCP, LogHttp
@@ -122,6 +123,16 @@ def _dispatch(loop: SimLoop, msg: dict) -> bool:
     return True
 
 
+def _is_foreign(ws: WebSocket) -> bool:
+    """Whether another web site connects, which must not read the log or drive the robot."""
+    origin = ws.headers.get("origin")
+    return (
+        origin is not None
+        and not m5stack_mcp.is_local_origin(origin)
+        and origin.partition("://")[2] != ws.headers.get("host")
+    )
+
+
 def create_app(
     sim: SimLoop | None = None,
     manager: ConnectionManager | None = None,
@@ -129,6 +140,7 @@ def create_app(
     chat: ai.ChatBackend | None = None,
     agent: AgentClient | None = None,
     screen: Screen | None = None,
+    radio: RadioApp | None = None,
 ) -> FastAPI:
     """Build the dashboard app.
 
@@ -137,7 +149,8 @@ def create_app(
     simulation instance. When omitted, a fresh pair is created. This app owns the
     sim's run loop (started in its lifespan), and that of ``remote``, the product's
     connection to a remote control server, if given. ``agent`` is the product's connection
-    to a conversation server; the device uses one of the two at a time. ``chat`` answers what is said to
+    to a conversation server and ``radio`` an app that it controls by radio; the device
+    uses one of the three at a time. ``chat`` answers what is said to
     the microphone; when omitted it is built from the environment.
     """
     app = FastAPI(title="Stack-chan dashboard")
@@ -165,6 +178,8 @@ def create_app(
             tasks.append(asyncio.create_task(remote.run()))
         if agent is not None:
             tasks.append(asyncio.create_task(agent.run()))
+        if radio is not None:
+            tasks.append(asyncio.create_task(radio.run()))
         tasks.append(asyncio.create_task(screen.run()))
         try:
             yield
@@ -225,15 +240,27 @@ def create_app(
         LogHttp, log=sim.traffic, channel=CHANNEL_MCP, path=m5stack_mcp.PATH
     )
 
+    if isinstance(radio, EspNowApp):
+
+        @app.websocket(contract.ESPNOW_PATH)
+        async def espnow_endpoint(ws: WebSocket, channel: int = 1) -> None:
+            if _is_foreign(ws) or channel not in CHANNELS:
+                await ws.close(code=1008)
+                return
+            await radio.serve(ws, channel)
+
+    if isinstance(radio, DanceApp):
+
+        @app.websocket(contract.BLE_PATH)
+        async def ble_endpoint(ws: WebSocket) -> None:
+            if _is_foreign(ws):
+                await ws.close(code=1008)
+                return
+            await radio.serve(ws)
+
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
-        # Keeps other web sites from reading the log and driving the robot.
-        origin = ws.headers.get("origin")
-        if (
-            origin is not None
-            and not m5stack_mcp.is_local_origin(origin)
-            and origin.partition("://")[2] != ws.headers.get("host")
-        ):
+        if _is_foreign(ws):
             await ws.close(code=1008)
             return
         await manager.connect(ws)

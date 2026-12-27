@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 
 import pytest
 
-from stackchan_sim.web import contract, m5stack_agent, m5stack_firmware
+from stackchan_sim.web import contract, m5stack_activation, m5stack_agent, m5stack_firmware
 from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.simloop import SimLoop
 
@@ -82,6 +82,74 @@ def test_settings_of_the_server_are_kept_and_its_token_is_not_shown() -> None:
     _boot([answer], scenario)
 
 
+@pytest.mark.parametrize("bad", [
+    {"x": "\ud800"},
+    b"<html>",
+])
+def test_an_unreadable_answer_is_a_failure(monkeypatch: pytest.MonkeyPatch, bad) -> None:
+    monkeypatch.setattr(m5stack_agent, "_SECOND", 0.001)
+
+    async def scenario(device: Device) -> None:
+        await device.ready()
+        assert len(device.asked) == 2
+        assert device.agent._has_websocket
+
+    _boot([bad, {"websocket": {"url": "ws://127.0.0.1:1"}}], scenario)
+
+
+def test_odd_values_do_not_stop_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("_NOTICE_S", "_BEFORE_DOWNLOAD_S", "_AFTER_FAILURE_S"):
+        monkeypatch.setattr(m5stack_firmware, name, 0.0)
+    huge = b'{"firmware":{"version":"1","url":"http://127.0.0.1:1/","force":1e999}}'
+    bad_port = {"firmware": {"version": "1", "url": "http://127.0.0.1:99999/", "force": 1}}
+    empty = {"firmware": {"version": "1", "url": "", "force": 1}}
+
+    async def scenario(device: Device) -> None:
+        await device.ready()
+        assert not device.sim.upgrading
+
+    for answer in (huge, bad_port, empty):
+        _boot([answer], scenario)
+
+
+def test_an_odd_address_of_the_server_is_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def scenario(device: Device) -> None:
+        for url in ("http://127.0.0.1:99999/x", "http://xn--a/xyz", "short"):
+            with pytest.raises(m5stack_activation.ConfigError):
+                await m5stack_activation.fetch(device.sim, url)
+
+    _boot([{}], scenario)
+
+
+def test_secrets_in_other_places_are_not_shown() -> None:
+    url = "ws://user:secret1@127.0.0.1:1/x?token=secret2"
+
+    async def scenario(device: Device) -> None:
+        await device.ready()
+        await device.press()
+        await device.wait(lambda: "Unable" in device.sim.speech_text)
+        shown = str(device.sim.traffic.entries)
+        assert "ws://127.0.0.1:1/x" in shown
+        assert "secret" not in shown
+
+    _boot([{"websocket": {"url": url, "access_token": "secret3"}}], scenario)
+
+
+def test_the_last_address_is_kept_if_the_server_fails_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(m5stack_agent, "_SECOND", 0.0)
+    first = {"websocket": {"url": "ws://127.0.0.1:1"}, "activation": {"challenge": "x"}}
+
+    async def scenario(device: Device) -> None:
+        await device.ready()
+        assert device.agent._has_websocket
+        assert device.agent._settings["url"] == "ws://127.0.0.1:1"
+
+    # The second answer is the one to /activate, whose text does not matter.
+    _boot([first, {}, b"<html>"], scenario)
+
+
 def test_a_restart_asks_again() -> None:
     async def scenario(device: Device) -> None:
         await device.ready()
@@ -110,17 +178,6 @@ def test_a_press_after_the_registration_asks_again() -> None:
         assert device.sim.speech_text == ""
 
     _boot(answers, scenario)
-
-
-def test_an_answer_that_is_not_json_is_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(m5stack_agent, "_RETRY_STEP_S", 0.001)
-
-    async def scenario(device: Device) -> None:
-        await device.wait(lambda: "not JSON" in device.sim.speech_text)
-        await device.ready()
-        assert len(device.asked) == 2
-
-    _boot([b"<html>", {"websocket": {"url": "ws://127.0.0.1:1"}}], scenario)
 
 
 def test_a_forced_upgrade_that_works_restarts_the_device(monkeypatch: pytest.MonkeyPatch) -> None:

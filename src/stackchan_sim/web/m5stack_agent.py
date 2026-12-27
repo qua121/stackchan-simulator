@@ -30,6 +30,7 @@ import struct
 import time
 from collections import deque
 from collections.abc import Callable
+from urllib.parse import urlsplit
 
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
@@ -73,7 +74,8 @@ _FIRST_RETRY_S = 10  # doubled each time
 _ACTIVATION_TRIES = 10
 _ACTIVATION_WAIT_S, _ACTIVATION_REFUSED_S = 3.0, 10.0
 _MAX_CHALLENGE_ROUNDS = 3
-_RETRY_STEP_S = 1.0
+_SECOND = 1.0  # shorter in tests
+_LONGEST_NAME = 15  # of a setting that the device can keep
 
 # Headers of a packet of sound in the versions 2 and 3 of the protocol: version, type,
 # reserved, timestamp and size; type, reserved and size.
@@ -105,6 +107,7 @@ class AgentClient:
         #: What the configuration server said last; the device keeps it over a restart.
         self._settings: dict[str, str | int] = {"url": server_url, "token": token}
         self._version = 1  # of the protocol
+        self._has_websocket = not config_url  # whether that server has named one
         self._config_url = config_url
         self._has_server = not config_url  # whether the device knows its server
         self._needs_binding = False
@@ -165,14 +168,14 @@ class AgentClient:
         else:
             self._set_status(LOADING_TEXT)
             self._has_server = True
-            if config is None or config.websocket is None:
-                self._settings["url"] = ""
+            if not self._has_websocket:
                 _log.warning("設定サーバーから WebSocket の接続先を受け取れませんでした。"
                              "シミュレータは MQTT には対応していません")
-            elif config.has_mqtt:
+            elif config is not None and config.has_mqtt:
                 _log.warning("設定サーバーが MQTT も返しました。実機は MQTT を選びますが、"
                              "シミュレータは WebSocket につなぎます")
             self._sim.speech_text = ""
+            self._sim.play_sound(contract.SOUND_SUCCESS)
         self._enter(contract.CONVERSATION_IDLE)
         await self._sim.broadcast_state()
 
@@ -200,15 +203,12 @@ class AgentClient:
                 if failures >= _CHECKS:
                     return None
                 await self._show_check_error(CHECK_FAILED_TEXT.format(delay, exc))
-                for _ in range(delay):
-                    await asyncio.sleep(_RETRY_STEP_S)
-                    if sim.conversation == contract.CONVERSATION_IDLE:
-                        break  # the face was pressed
+                await asyncio.sleep(delay * _SECOND)
                 delay *= 2
                 continue
             failures, delay = 0, _FIRST_RETRY_S
             self._accept(config)
-            if config.firmware_url:
+            if config.firmware_url is not None:
                 await m5stack_firmware.upgrade(sim, config.firmware_url, config.firmware_version)
                 if self._activation is not asyncio.current_task():
                     return None
@@ -225,9 +225,16 @@ class AgentClient:
             await self._answer_challenge()
 
     def _accept(self, config: m5stack_activation.Config) -> None:
-        shown = dict(config.websocket or {})
-        if shown.get("token"):
-            shown["token"] = "***"  # nobody else should see it on the dashboard
+        self._has_websocket = config.websocket is not None
+        # Nobody else should see secrets on the dashboard, whatever their names are.
+        shown = {
+            name: value if name == "version" else _public(str(value)) if name == "url" else "***"
+            for name, value in (config.websocket or {}).items()
+        }
+        for name in shown:
+            if len(name.encode()) > _LONGEST_NAME:
+                _log.warning("設定サーバーの websocket の %s は名前が長すぎます (15文字まで)。"
+                             "実機は保存できずに再起動すると考えられます", _sendable(name))
         text = json.dumps({"websocket": shown}, ensure_ascii=False)
         self._sim.traffic.add(CHANNEL_AGENT, "設定サーバー", response=text)
         self._settings.update(config.websocket or {})
@@ -245,12 +252,12 @@ class AgentClient:
                 return
             waiting = result == m5stack_activation.WAITING
             await asyncio.sleep(_ACTIVATION_WAIT_S if waiting else _ACTIVATION_REFUSED_S)
-            if self._sim.conversation == contract.CONVERSATION_IDLE:
-                return
 
     # -- what the user does -------------------------------------------------- #
     async def press(self) -> None:
         """Press the face: start a conversation, interrupt speech, or end it."""
+        if self._sim.conversation == contract.CONVERSATION_ACTIVATING:
+            return  # the screen takes presses only after its first "Standby"
         now = time.monotonic()
         if self._sim.reminders.notices or now - self._last_press < _PRESS_INTERVAL_S:
             return  # a notice covers the face
@@ -281,10 +288,7 @@ class AgentClient:
 
     async def _handle_press(self) -> None:
         sim = self._sim
-        if sim.conversation == contract.CONVERSATION_ACTIVATING:
-            if not sim.upgrading:  # the checks go on, but don't wait as long
-                self._enter(contract.CONVERSATION_IDLE)
-        elif sim.conversation == contract.CONVERSATION_IDLE:
+        if sim.conversation == contract.CONVERSATION_IDLE:
             if sim.upgrading:
                 return
             if not self._has_server:
@@ -323,7 +327,7 @@ class AgentClient:
         self._ws, self._greeted = None, False
         url, token, version = (self._settings.get(name) for name in ("url", "token", "version"))
         url = url if isinstance(url, str) else ""
-        if self._config_url and not url:
+        if not self._has_websocket:
             await self._show_error(NO_SERVER_TEXT)
             return
         if isinstance(version, int) and version != 0:
@@ -345,7 +349,7 @@ class AgentClient:
                 proxy=proxy_for(url),
             )
         except (OSError, ValueError, WebSocketException):  # ValueError: a bad address
-            await self._show_error(f"{NOT_CONNECTED_TEXT}\n{url}")
+            await self._show_error(NOT_CONNECTED_TEXT, url)
             return
         self._ws = ws
         hello = {
@@ -372,11 +376,14 @@ class AgentClient:
         self._hello, self._greeted = False, True
         self._enter(contract.CONVERSATION_LISTENING)
 
-    async def _show_error(self, text: str) -> None:
+    async def _show_error(self, text: str, url: str = "") -> None:
         """End the attempt to connect. The connection stays if there is one."""
         self._failed = True
-        _log.warning("会話サーバーに接続できませんでした: %s", text)
-        self._sim.traffic.add(CHANNEL_AGENT, "エラー", response=text, ok=False)
+        public = f"{text} {_public(url)}".rstrip()
+        _log.warning("会話サーバーに接続できませんでした: %s", public)
+        self._sim.traffic.add(CHANNEL_AGENT, "エラー", response=public, ok=False)
+        if url:
+            text += f"\n{url}"
         self._enter(contract.CONVERSATION_IDLE)
         self._sim.show_status()
         self._show_face("neutral")
@@ -639,6 +646,7 @@ class AgentClient:
         if ws is not None:
             self._start(ws.close())
         self._activation = None
+        self._version = 1
         self._restarted.set()
         self._microphone = None
         self._sounds.clear()
@@ -647,6 +655,16 @@ class AgentClient:
         self._playing_until = 0.0
         self._session_id = ""  # the device keeps it from one conversation to the next
         self._sim.conversation = self._first_state
+
+
+def _public(url: str) -> str:
+    """``url`` without what may be a secret: the user, the password and the query."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "***"
+    host = parts.netloc.rpartition("@")[2]
+    return parts._replace(netloc=host, query="***" if parts.query else "", fragment="").geturl()
 
 
 def _sendable(text: str) -> str:

@@ -16,8 +16,13 @@ _MISSING = object()
 
 
 def parse(text: str) -> Any:
-    """The first value in ``text``; what follows it is ignored."""
-    return _DECODER.raw_decode(text.lstrip(" \t\r\n"))[0]
+    """The first value in ``text``; what follows it is ignored.
+
+    Half a surrogate pair is an error (a ``ValueError``), as in cJSON.
+    """
+    value = _DECODER.raw_decode(text.removeprefix("\ufeff").lstrip(" \t\r\n"))[0]
+    json.dumps(value, ensure_ascii=False).encode()
+    return value
 
 
 def get(values: Any, name: str, default: Any = None) -> Any:

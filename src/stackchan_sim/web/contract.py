@@ -162,12 +162,14 @@ SOUND_SHUTTER = "shutter"
 SOUND_ALERT = "alert"  # the conversation server sent an alert
 SOUND_ERROR = "error"
 SOUND_UPGRADE = "upgrade"
+SOUND_SUCCESS = "success"  # the product knows its conversation server
 # The firmwares of AI_StackChan have only beeps.
 SOUND_BEEP = "beep"  # a press was noticed
 SOUND_LOW_BEEP = "low_beep"
 SOUND_ALARM = "alarm"  # 6 s of beeps
 SOUNDS = (
     SOUND_NOTIFICATION, SOUND_SHUTTER, SOUND_ALERT, SOUND_ERROR, SOUND_UPGRADE,
+    SOUND_SUCCESS,
     SOUND_BEEP, SOUND_LOW_BEEP, SOUND_ALARM,
 )
 

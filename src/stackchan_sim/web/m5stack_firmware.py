@@ -102,7 +102,8 @@ async def _download(sim: SimLoop, url: str) -> bytes | None:
                 if time.monotonic() - shown >= _PROGRESS_PERIOD_S:
                     report()
                     shown, recent = time.monotonic(), 0
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+    except Exception:  # an odd address fails in many ways; none may stop the device
+        _log.warning("ファームウェアを受け取れませんでした", exc_info=True)
         return None
     report()
     return bytes(data)

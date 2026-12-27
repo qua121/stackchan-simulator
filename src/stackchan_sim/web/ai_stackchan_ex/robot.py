@@ -10,8 +10,8 @@ import asyncio
 import contextlib
 import json
 import math
-from collections.abc import Iterable
-from typing import Any, NamedTuple
+from collections.abc import Coroutine, Iterable
+from typing import Any, NamedTuple, TypeVar
 
 import httpx
 
@@ -44,6 +44,15 @@ _ALARM_S = 6.0
 _GOOD_NIGHT_TEXT = "おやすみなさい。"
 _GOOD_NIGHT_S = 2.0
 _POLL_S = 1 / 60
+# Its waits: 1 s with Wi-Fi and 3 s for the list of MCP servers, even an empty one. The
+# time to connect to Wi-Fi is unknown and not included.
+_BOOT_S = 4.0
+
+_T = TypeVar("_T")
+
+
+class PoweredOff(Exception):
+    """The robot was switched off meanwhile."""
 
 
 class Timer(NamedTuple):
@@ -66,8 +75,8 @@ class Robot:
         sim.on_reset.append(self._start)
         self._start()
 
-    def _start(self) -> None:
-        llm = self.config.llm
+    def _start(self, boot_s: float = 0.0) -> None:
+        self.llm = llm = self.config.llm  # saving replaces only the one in config
         # The other kinds are not part of this build.
         self.llm_ready = llm["type"] in (LLM_CHATGPT, LLM_CUSTOM_OPENAI)
         # It chooses its own server, but /config cannot save the model that this needs.
@@ -98,7 +107,8 @@ class Robot:
             if not server["disabled"]
         ]
         self._start_count = getattr(self, "_start_count", 0) + 1
-        if self._servers and self._starting is None:  # requests wait for run()
+        self._booted_at = self.sim.t + boot_s
+        if (self._servers or boot_s) and self._starting is None:  # requests wait for run()
             self._starting = self.sim.occupy()
             self._starting.__enter__()
 
@@ -108,19 +118,37 @@ class Robot:
         self.sim.screen_brightness = min(100, round(100 * brightness / _BRIGHTNESS))
 
     async def restart(self) -> None:
+        """Restart as after a crash or by ``/config/restart``, which takes a while."""
         self.sim.reset()
+        self._start(_BOOT_S)
         await self.sim.broadcast_state()
 
     async def run(self) -> None:
         """Connect to the MCP servers after each start and watch the timer."""
         while True:
             if self._starting is not None:
-                await self._connect_servers()
+                await self._finish_start()
             await self._watch_timer()
             await asyncio.sleep(_POLL_S)
 
-    async def _connect_servers(self) -> None:
+    async def until_off(self, work: Coroutine[Any, Any, _T]) -> _T:
+        """The result of ``work``; raises :class:`PoweredOff` if the power goes first."""
+        task = asyncio.ensure_future(work)
+        try:
+            while not task.done():
+                await asyncio.wait([task], timeout=_POLL_S)
+                if self.off:
+                    raise PoweredOff
+            return task.result()
+        finally:
+            task.cancel()
+
+    async def _finish_start(self) -> None:
         start = self._start_count
+        while self.sim.t < self._booted_at:
+            await asyncio.sleep(_POLL_S)
+            if start != self._start_count:
+                return
         for server in self._servers:
             await server.connect()
             if start != self._start_count:
@@ -135,13 +163,14 @@ class Robot:
     async def _watch_timer(self) -> None:
         sim, timer = self.sim, self.timer
         notices = sim.page == contract.PAGE_TALK and not (sim.speaking or sim.occupied)
-        if timer is None:
-            if self._alarm_due and notices:
-                self._alarm_due = False
-                with sim.occupy():
-                    sim.speech_text = ""
-                    sim.play_sound(contract.SOUND_NOTIFICATION)
-                    await asyncio.sleep(_ALARM_S)
+        if self._alarm_due and notices:  # also while the next timer runs
+            self._alarm_due = False
+            with sim.occupy():
+                sim.speech_text = ""
+                sim.play_sound(contract.SOUND_NOTIFICATION)
+                await asyncio.sleep(_ALARM_S)
+        elif timer is None:
+            return
         elif (left := timer.end - sim.t) > 0:
             if notices:
                 sim.speech_text = f"残り{math.floor(left)}秒"
@@ -196,8 +225,9 @@ class Robot:
             raise tools.Crash("no LLM")
         with self.sim.occupy():
             self._remember(role="user", content=text)
+            function = ""
             for _ in range(_MAX_REQUESTS):
-                answer, function = await self._ask()
+                answer, function = await self._ask(function)
                 await self.sim.broadcast_state()  # a function may change the screen
                 if not function:
                     self._remember(role="assistant", content=answer)
@@ -211,10 +241,11 @@ class Robot:
         self._history.append(message)
         del self._history[:-_MAX_HISTORY]
 
-    async def _ask(self) -> tuple[str, str]:
+    async def _ask(self, called: str) -> tuple[str, str]:
         """The answer of the LLM, or what the device says instead.
 
-        If the LLM called a function, its result and its name.
+        If the LLM called a function, its result and its name. If the request fails, the
+        device takes its own words for a result of ``called``, the function before.
         """
         sim = self.sim
         sim.show_face("doubt", THINKING_TEXT)
@@ -227,12 +258,12 @@ class Robot:
             sim.show_face("neutral")
         if not payload:
             await self._show_failure(FAILURE_TEXT)
-            return FAILURE_TEXT, ""
+            return FAILURE_TEXT, called
         try:
             message = _message(arduino_json.loads(payload))
         except arduino_json.DeserializationError:
             await self._show_failure(UNREADABLE_TEXT)
-            return UNREADABLE_TEXT, ""
+            return UNREADABLE_TEXT, called
         content = message.get("content")
         if isinstance(content, str):
             return content.replace("\n", " "), ""

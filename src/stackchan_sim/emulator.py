@@ -148,6 +148,8 @@ class Emulator:
                     http=http,
                     log_level="warning",
                     timeout_graceful_shutdown=1,
+                    server_header=http == "auto",  # the device sends neither
+                    date_header=http == "auto",
                 )
             )
             for app, http in zip(self._apps, ("auto", DeviceHttpProtocol))

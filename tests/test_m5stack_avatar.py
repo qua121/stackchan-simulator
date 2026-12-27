@@ -12,11 +12,11 @@ async def _noop(_msg: dict) -> None:
     return None
 
 
-def test_emotions_turn_only_one_eye() -> None:
+def test_emotions_turn_the_eyes_in_opposite_directions() -> None:
     avatar = Avatar()
     avatar.set_emotion("sad")
     frame = avatar.frame(0.0, False)
-    assert (frame["left_eye"]["weight"], frame["left_eye"]["rotation"]) == (70, 0)
+    assert (frame["left_eye"]["weight"], frame["left_eye"]["rotation"]) == (70, -400)
     assert (frame["right_eye"]["weight"], frame["right_eye"]["rotation"]) == (70, 400)
 
 
@@ -24,8 +24,8 @@ def test_values_are_limited() -> None:
     avatar = Avatar()
     avatar.left_eye.set(x=500, y=-500, weight=-1, size=101, rotation=3601)
     eye = avatar.left_eye
-    assert (eye.weight, eye.size, eye.rotation) == (0, 100, 3600)
-    assert (eye.x, eye.y) == (500, -500)  # not limited
+    assert (eye.weight, eye.size, eye.rotation) == (0, 100, 3601)
+    assert (eye.x, eye.y) == (500, -500)  # these and the rotation are not limited
 
 
 def test_blink_closes_eyes_briefly_and_keeps_the_expression() -> None:

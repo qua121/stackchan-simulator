@@ -490,9 +490,9 @@ def channels():
         return got[1][0] >= 250 and got[1][1] == 0 and 130 < got[1][2] < 225 and same(got[0], BLACK, 0), got
 
 
-@item(DANCE, "顔の向き、開き、大きさは範囲の端に止めるが、位置は止めず、x だけの位置と文字の値は無視する",
+@item(DANCE, "顔の開き、大きさは範囲の端に止めるが、位置と向きは止めず、x だけの位置と文字の値は無視する",
       "json_helper.cpp avatar::update_feature / element.h setPosition (clamp の戻り値を使わない)、"
-      "setRotation、feature.h setWeight、setSize / vector.hpp Vector2Base::clamp")
+      "eyes.cpp と mouth.cpp の setRotation (止めていない引数を描画に渡す)、feature.h setWeight、setSize / vector.hpp Vector2Base::clamp")
 def face():
     with app("dance") as (d, page), Central(d) as c:
         c.write(AVATAR, {"leftEye": {"x": 150, "y": -150, "rotation": -10, "weight": 130, "size": -300},
@@ -500,9 +500,9 @@ def face():
         time.sleep(.5)
         a = page.face
         left, right, mouth = a["left_eye"], a["right_eye"], a["mouth"]
-        ok = [left[k] for k in ("x", "y", "rotation", "weight", "size")] == [150, -150, 0, 100, -100]
+        ok = [left[k] for k in ("x", "y", "rotation", "weight", "size")] == [150, -150, -10, 100, -100]
         ok = ok and [right[k] for k in ("x", "y", "rotation", "weight", "size")] == [0, 0, 0, 40, 0]
-        ok = ok and [mouth[k] for k in ("x", "y", "weight")] == [10, 20, 0] and mouth["rotation"] in (0, 3600)
+        ok = ok and [mouth[k] for k in ("x", "y", "weight")] == [10, 20, 0] and mouth["rotation"] == 5000
         return ok, (left, right, mouth)
 
 

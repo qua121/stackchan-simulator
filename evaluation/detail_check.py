@@ -199,6 +199,43 @@ async def one_each():
         return "connection: close" in got.lower() and 1.9 < took < 2.5, round(took, 2)
 
 
+@item(AI2, "応答のヘッダーは3つだけで、順番と大文字小文字も実機と同じ", "ESP32WebServer.cpp:255-282 _prepareHeader")
+async def headers():
+    with Device(speed=20) as d:
+        got = d.ask("GET /inline").partition("\r\n\r\n")[0].split("\r\n")
+        return got == ["HTTP/1.1 200 OK", "Content-Type: text/plain", "Content-Length: 18", "Connection: close"], got
+
+
+@item(AI2, "話している間は、黙っている接続も、答えの後に切らない接続も切らない", "main.cpp:1312-1328 (mp3 の間は handleClient を呼ばない)")
+async def timers_wait():
+    with Device() as d:
+        host, port = d.api_url.removeprefix("http://").split(":")
+        start = time.monotonic()
+        with socket.create_connection((host, int(port)), timeout=9) as stays:
+            stays.sendall("GET /speech?say={} HTTP/1.1\r\nHost: x\r\n\r\n".format("あ" * 25).encode())  # 3 秒
+            while b"OK" not in stays.recv(4096)[-2:]:
+                pass
+            stays.recv(1)
+            closed = time.monotonic() - start
+        d.get("/speech?say=" + "い" * 25)
+        with socket.create_connection((host, int(port)), timeout=9) as late:
+            time.sleep(1.7)
+            late.sendall(b"GET /inline HTTP/1.1\r\nHost: x\r\n\r\n")
+            answer = late.recv(4096)
+        return 2.9 < closed < 3.7 and answer.endswith(b"well"), (round(closed, 2), answer[-10:])
+
+
+@item(AI2, "話し終わってから次の要求まで 0.2 秒あく", "main.cpp:1314-1327 delay(200)")
+async def pause():
+    with Device() as d:
+        d.get("/speech?say=a")
+        d.wait_until(lambda s: not s.speaking)
+        start = time.monotonic()
+        d.get("/face?expression=5")
+        took = time.monotonic() - start
+        return 0.12 < took < 0.35, round(took, 2)
+
+
 @item(AI2, "設定のページの題名、入力欄、今の役割を出さないこと", "main.cpp APIKEY_HTML, ROLE_HTML")
 async def pages():
     with Device(speed=20) as d:
@@ -303,6 +340,25 @@ async def press_in_call():
     return abs(r.yaw - 30) < 1, round(r.yaw, 1)
 
 
+@item(REMOTE, "本体で電話を切ると、吹き出しは残る。相手が切ると消える", "app_avatar.cpp:159-183 onWsCallEnd (Local は何もしない)")
+async def end_call():
+    left = []
+    for by_device in (True, False):
+        r = Remote()
+        r.send(9, b"Aki")
+        await r.client.press("accept")
+        r.send(7, {"name": "Ken", "content": "x"})
+        await asyncio.sleep(0.1)
+        r.run(0.2)
+        if by_device:
+            await r.client.press("end_call")
+        else:
+            r.send(12, b"")
+        r.run(0.2)
+        left.append((r.sim.speech_text, r.sim.caller))
+    return left == [("Ken says: x", None), ("", None)], left
+
+
 @item(REMOTE, "JSON の後ろに余分なバイトがあっても読む", "json_helper.cpp deserializeJson")
 async def trailing():
     r, got = Remote(), []
@@ -370,6 +426,7 @@ class Talk:
 
     async def __aenter__(self):
         self.audio, self.sent, self.links = [], [], asyncio.Queue()
+        self.heard, self.broken = [], []  # 音と、JSON でない文
 
         async def broadcast(message):
             if message["type"] in ("audio", "stop_audio", "sound"):
@@ -378,8 +435,13 @@ class Talk:
         async def server(ws):
             self.links.put_nowait(ws)
             async for message in ws:
-                if isinstance(message, str):
+                if not isinstance(message, str):
+                    self.heard.append(message)
+                    continue
+                try:
                     self.sent.append(json.loads(message))
+                except ValueError:
+                    self.broken.append(message)
 
         self.sim = SimLoop(broadcast, profile="m5stack")
         self.server = await serve(server, "127.0.0.1", 0)
@@ -446,6 +508,28 @@ async def early_speech():
         await asyncio.sleep(0.3)
         kinds = [m["type"] for m in t.sent]
         return (t.sim.conversation, kinds) == ("speaking", ["hello", "listen"]), (t.sim.conversation, kinds)
+
+
+@item(TALK, "ツールの間にたまったマイクの音は、古いものから捨てる", "audio_service.cc:495-500 audio_send_queue_.pop_front")
+async def oldest_sound():
+    async with Talk() as t, Vision(0.8) as url:
+        await t.connect()
+        t.sim.vision_service = (url, "")
+        await t.call("self.camera.take_photo", question="?")
+        for i in range(100):
+            await t.client.hear(b"n%03d" % i)
+        await asyncio.sleep(1.2)
+        got = [m for m in t.heard if m.startswith(b"n")]
+        return len(got) >= 35 and got[-1] == b"n099" and got[0] >= b"n055", (len(got), got[:1], got[-1:])
+
+
+@item(TALK, "ツールの誤りの文は、引用符もそのまま送る", "mcp_server.cc:488-498 ReplyError, protocol.cc:102")
+async def raw_error():
+    async with Talk() as t:
+        await t.connect()
+        await t.call('a"b')
+        got = t.broken[-1:]
+        return len(got) == 1 and got[0].endswith('"message":"Unknown tool: a"b"}}}'), got
 
 
 @item(TALK, "写真を撮る間、発話の開始と画面を押す操作を待たせる", "application.cc Run, mcp_server.cc DoToolCall")

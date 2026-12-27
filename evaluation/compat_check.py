@@ -724,13 +724,20 @@ async def product():
         m = max(max(abs(math.degrees(x["pan"]) * 10 + a[0]), abs(math.degrees(x["tilt"]) * 10 - a[1])) for x in run(1.5)); sim.touch([0, 0, 0]); e = run(4)[-1]
         return f["expression"] == 1 and f["avatar"]["decorations"]["heart"] is not None and m > 20 and e["expression"] == 0, (f["expression"], m)
     await item(P, "頭をなでると喜び、首を動かす", "head_pet.h", pet())
+    async def pet_idle():
+        """なで続ける間も、待機中の首の動きは続く。振っている間は止まる。"""
+        sim.reset(); sim.set_mode("idle"); run(12)
+        for z in ([3, 0, 0], [0, 3, 0], [0, 0, 3]): sim.touch(z); run(.1)
+        run(2); goals = {(sim._motion.yaw.goal, sim._motion.pitch.goal) for _ in range(120) if run(.25)}; sim.touch([0, 0, 0]); run(6)
+        sim.shake(); run(2); still = {sim.head_angles()[0] for i in range(80) if run(.25) and (i % 8 or sim.shake() is None)}; sim.set_mode("manual"); sim.reset(); return 3 <= len(goals) <= 9 and max(map(abs, still)) <= 4, (len(goals), still)
+    await item(P, "なで続ける間も待機中の首の動きは続き、振っている間は続かない", "idle_motion.h:40-73, head_pet.h, imu.h:56-60", pet_idle())
     async def one_eye():
         got = []
         for name in ("happy", "angry", "sad"):
             sim.avatar.set_emotion(name); got.append((sim.avatar.left_eye.rotation, sim.avatar.right_eye.rotation))
         sim.avatar.set_emotion("neutral")
-        return got == [(1550, 0), (450, 0), (0, 400)], got
-    await item(P, "表情で向きが変わる目は片方だけ (マイナスの向きは 0 になる)", "element.h setRotation, eyes.cpp setEmotion", one_eye())
+        return got == [(1550, -1550), (450, -450), (-400, 400)], got
+    await item(P, "表情で両目の向きが左右対称に変わる", "eyes.cpp setRotation (止めていない値で描く), setEmotion", one_eye())
     async def shake():
         sim.shake(); f = run(.2)[-1]["avatar"]["decorations"]; e = run(4.5)[-1]["avatar"]["decorations"]; return f["dizzy"] is not None and e["dizzy"] is None, f
     await item(P, "本体を振ると目を回し、元に戻る", "imu.h", shake())

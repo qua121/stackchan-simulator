@@ -103,9 +103,9 @@ def test_idle_mode_goes_on_after_a_reaction(sim) -> None:
     _run(sim, 1.0)
     sim.shake()
     _run(sim, 3.0)
-    assert sim._reacting and abs(sim.head_angles()[0]) <= 4
-    _run(sim, 1.5)
-    assert not sim._reacting
+    assert abs(sim.head_angles()[0]) <= 4
+    _run(sim, 8)
+    assert abs(sim.head_angles()[0]) > 4 or abs(sim.head_angles()[1] - 30) > 4
     assert sim.mode == contract.MODE_IDLE
     assert (sim.manual_pan, sim.manual_tilt) == home
 

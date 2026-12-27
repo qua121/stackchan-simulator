@@ -96,7 +96,7 @@ class AgentClient:
         self._tasks: set[asyncio.Task] = set()
         self._microphone: asyncio.Task | None = None
         self._recording = False  # whether the server has been told to listen
-        self._sounds: deque[bytes] = deque()  # to be sent
+        self._sounds: deque[bytes] = deque(maxlen=_MAX_QUEUED_SOUND)  # to be sent
         sim.main_task.first = self._look_around
         sim.on_reset.append(self._reboot)
         sim.on_hang_up = self._hang_up
@@ -130,7 +130,7 @@ class AgentClient:
         self._record(opus)
 
     def _record(self, opus: bytes) -> None:
-        if self._recording and len(self._sounds) < _MAX_QUEUED_SOUND:
+        if self._recording:  # a full queue loses its oldest packet
             self._sounds.append(opus)
             self._sim.main_task.wake()
 
@@ -304,6 +304,16 @@ class AgentClient:
         text = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
         await self._send_raw(text)
 
+    async def _send_mcp(self, reply: dict) -> None:
+        """Send an answer. Like the device, put the text of an error in as it is."""
+        payload = json.dumps(reply, ensure_ascii=False, separators=(",", ":"))
+        if error := reply.get("error"):
+            text = json.dumps(error["message"], ensure_ascii=False)
+            payload = payload.replace(text, f'"{error["message"]}"')
+        await self._send_raw(
+            f'{{"session_id":{json.dumps(self._session_id)},"type":"mcp","payload":{payload}}}'
+        )
+
     def _log_message(self, direction: str, text: str, ok: bool = True) -> None:
         try:
             kind = str(json.loads(text)["type"])
@@ -408,8 +418,7 @@ class AgentClient:
     async def _answer(self, payload: object) -> None:
         reply = await m5stack_mcp.answer(self._sim, payload)
         if reply is not None:
-            message = {"type": "mcp", "payload": reply}
-            self._sim.main_task.schedule(functools.partial(self._send, message))
+            self._sim.main_task.schedule(functools.partial(self._send_mcp, reply))
             await self._sim.broadcast_state()
 
     async def _on_system(self, content: dict) -> None:

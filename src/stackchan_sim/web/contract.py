@@ -30,7 +30,9 @@ Client -> server messages (JSON objects), discriminated by ``type``:
     {"type": "pause"}
     {"type": "seek",        "index": <int>}                     # timeline scrub
     {"type": "press", "area": "listen" | "monologue" | "battery" | "head"}
-                                  # AI_StackChan2: areas of the touch screen
+                                  # areas of the touch screen of AI_StackChan2 or,
+                                  # in EX_AREAS, of AI_StackChan_Ex, which ignores
+                                  # those that its page does not have
     {"type": "press", "area": "accept" | "decline" | "end_call" | "face"}
                                   # official product under remote control: the buttons
                                   # of a call, or the face (stops a dance); with a
@@ -53,6 +55,9 @@ Server -> client messages:
 
     telemetry_frame(...)  ->  {"type": "telemetry", ...}        # ~60 Hz, see below
     {"type": "state", "mode": ..., "servo": ..., "profile": ...,
+                      "firmware": <one of FIRMWARES>,
+                      "page": <key of EX_AREAS; null unless AI_StackChan_Ex>,
+                      "panel": <text of the window over the face; "" if hidden>,
                       "kp": ..., "kv": ..., "rec_state": ...,
                       "rec_len": <int>, "listening": <bool>,
                       "monologue": <bool>, "head_fixed": <bool>,
@@ -157,12 +162,40 @@ REC_RECORDING = "recording"
 REC_PLAYING = "playing"
 REC_PAUSED = "paused"
 
+# --- firmware of the robot, unless it is the official product ----------------- #
+FIRMWARE_AI2 = "ai-stackchan2"
+FIRMWARE_EX = "ai-stackchan-ex"
+FIRMWARES = (FIRMWARE_AI2, FIRMWARE_EX)
+
 # --- touch screen of AI_StackChan2 ------------------------------------------ #
 AREA_LISTEN = "listen"  # top: start a voice conversation
 AREA_MONOLOGUE = "monologue"  # left: talk to itself every 40-69 s, or stop
 AREA_BATTERY = "battery"  # right: say the battery level
 AREA_HEAD = "head"  # middle: keep the idle head facing forward, or stop
 SCREEN_AREAS = (AREA_LISTEN, AREA_MONOLOGUE, AREA_BATTERY, AREA_HEAD)
+
+# --- touch screen and buttons of AI_StackChan_Ex, by page --------------------- #
+AREA_QR = "qr"  # right: show or hide the QR code of its address
+AREA_WAKEWORD = "wakeword"  # button A: use the wake word, or stop
+AREA_WAKEWORD_NEW = "wakeword_new"  # button B, held: register a wake word
+AREA_WAKEWORD_VOICE = "wakeword_voice"  # no button: the user says the wake word
+AREA_TAB_SYSTEM = "tab_system"
+AREA_TAB_AI = "tab_ai"
+AREA_VOLUME_DOWN = "volume_down"
+AREA_VOLUME_TEST = "volume_test"
+AREA_VOLUME_UP = "volume_up"
+AREA_NEXT_PAGE = "next_page"  # flick to the left, on every page
+AREA_PREVIOUS_PAGE = "previous_page"  # flick to the right
+PAGE_TALK = "talk"
+PAGE_STATUS = "status"
+PAGE_VOLUME = "volume"
+EX_AREAS = {  # the pages in the order of AREA_NEXT_PAGE
+    PAGE_TALK: (
+        AREA_LISTEN, AREA_QR, AREA_WAKEWORD, AREA_WAKEWORD_NEW, AREA_WAKEWORD_VOICE,
+    ),
+    PAGE_STATUS: (AREA_TAB_SYSTEM, AREA_TAB_AI),
+    PAGE_VOLUME: (AREA_VOLUME_DOWN, AREA_VOLUME_TEST, AREA_VOLUME_UP),
+}
 
 # --- touch screen of the official product under remote control --------------- #
 AREA_ACCEPT = "accept"  # answer the call
@@ -299,7 +332,8 @@ def telemetry_frame(
 
 
 def state_frame(
-    *, mode: str, servo: str, profile: str, kp: float, kv: float,
+    *, mode: str, servo: str, profile: str, firmware: str,
+    page: str | None, panel: str, kp: float, kv: float,
     rec_state: str, rec_len: int, listening: bool, monologue: bool,
     head_fixed: bool, brightness: int, video_shown: bool, preview_shown: bool,
     call: dict | None, toast: str, conversation: str | None,
@@ -311,6 +345,9 @@ def state_frame(
         "mode": mode,
         "servo": servo,
         "profile": profile,
+        "firmware": firmware,
+        "page": page,
+        "panel": panel,
         "kp": kp,
         "kv": kv,
         "rec_state": rec_state,

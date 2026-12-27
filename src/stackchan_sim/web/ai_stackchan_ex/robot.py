@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 import math
+from collections.abc import Iterable
 from typing import Any, NamedTuple
 
 import httpx
@@ -36,6 +37,7 @@ _MAX_HISTORY = 20
 _NO_MODEL_TEXT = "モデル未設定"
 _NO_MODEL_S = 1.5
 _MAX_REQUESTS = 10  # for one question
+START_TEXT = "AI Stack-chan"  # until something else is shown
 _VOLUME = 120
 _BRIGHTNESS = 127
 _ALARM_S = 6.0
@@ -59,6 +61,7 @@ class Robot:
         self.sim = sim
         self.config = Config(sim.memory)
         self._backend = backend
+        self.url = "http://127.0.0.1"  # shown as a QR code
         self._starting: contextlib.AbstractContextManager | None = None
         sim.on_reset.append(self._start)
         self._start()
@@ -80,8 +83,13 @@ class Robot:
         ]
         self._history: list[dict[str, str]] = []
         self.sim.head_fixed = True  # it looks around only while talking
+        self.sim.page = contract.PAGE_TALK
+        self.sim.panel = ""
+        self.sim.speech_text = START_TEXT
         self.volume = _VOLUME
         self.timer: Timer | None = None
+        self._alarm_due = False  # rings when the robot has time
+        self.wake_word_tools: set[str] = set()  # called, but not carried out yet
         self.off = False  # until a reset
         self.set_brightness(_BRIGHTNESS)
         self._servers = [
@@ -126,12 +134,16 @@ class Robot:
 
     async def _watch_timer(self) -> None:
         sim, timer = self.sim, self.timer
+        notices = sim.page == contract.PAGE_TALK and not (sim.speaking or sim.occupied)
         if timer is None:
-            return
-        left = timer.end - sim.t
-        busy = sim.speaking or sim.occupied
-        if left > 0:
-            if not busy:
+            if self._alarm_due and notices:
+                self._alarm_due = False
+                with sim.occupy():
+                    sim.speech_text = ""
+                    sim.play_sound(contract.SOUND_NOTIFICATION)
+                    await asyncio.sleep(_ALARM_S)
+        elif (left := timer.end - sim.t) > 0:
+            if notices:
                 sim.speech_text = f"残り{math.floor(left)}秒"
         elif timer.action == tools.SHUTDOWN:  # does not wait for the end of a speech
             self.timer = None
@@ -141,12 +153,9 @@ class Robot:
             self.set_brightness(0)
             sim.show_face("neutral")
             await sim.broadcast_state()
-        elif not busy:
+        else:
             self.timer = None
-            with sim.occupy():
-                sim.speech_text = ""
-                sim.play_sound(contract.SOUND_NOTIFICATION)
-                await asyncio.sleep(_ALARM_S)
+            self._alarm_due = True
 
     # -- memory ------------------------------------------------------------ #
     @property
@@ -162,6 +171,14 @@ class Robot:
 
     def set_user_info(self, text: str) -> None:
         self.sim.memory.store(ex_user_info=text)
+
+    @property
+    def wake_words(self) -> list[int]:
+        """Numbers of the registered wake words, in order."""
+        return [int(digit) for digit in str(self.sim.memory["ex_wake_words"])]
+
+    def set_wake_words(self, numbers: Iterable[int]) -> None:
+        self.sim.memory.store(ex_wake_words="".join(map(str, sorted(numbers))))
 
     # -- talking ----------------------------------------------------------- #
     async def speech(self, text: str) -> None:

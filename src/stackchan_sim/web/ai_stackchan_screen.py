@@ -73,7 +73,10 @@ class Screen:
         with sim.occupy():
             await asyncio.sleep(_BEEP_S)
             if area == contract.AREA_LISTEN:
-                await self._listen()
+                if text := await self._listen():
+                    await self._answer(text)
+                else:
+                    await self._show_not_heard()
             elif area == contract.AREA_BATTERY:
                 charging = "充電中、" if sim.battery_charging else ""
                 await self._announce(
@@ -100,7 +103,10 @@ class Screen:
                 self._heard.set_result(text)
         elif text:
             await self._sim.wait_until_free()  # does not cut off what it is saying
-            await converse(self._sim, self._chat, text)
+            await self._answer(text)
+
+    async def _answer(self, text: str) -> None:
+        await converse(self._sim, self._chat, text)
 
     async def run(self) -> None:
         """Talk to itself now and then, while that is on, until cancelled."""
@@ -121,7 +127,8 @@ class Screen:
         await asyncio.sleep(_ANNOUNCE_S)
         self._sim.speak(text)
 
-    async def _listen(self) -> None:
+    async def _listen(self) -> str:
+        """What the user says; empty if nothing was understood."""
         sim = self._sim
         sim.monologue_at = None
         sim.listening = True
@@ -135,9 +142,9 @@ class Screen:
             self._heard = None
             sim.listening = False
         await sim.broadcast_state()
-        if text:
-            await converse(sim, self._chat, text)
-        else:
-            sim.show_face("sad", NOT_HEARD_TEXT)
-            await asyncio.sleep(_NOT_HEARD_S)
-            sim.show_face("neutral")
+        return text
+
+    async def _show_not_heard(self) -> None:
+        self._sim.show_face("sad", NOT_HEARD_TEXT)
+        await asyncio.sleep(_NOT_HEARD_S)
+        self._sim.show_face("neutral")

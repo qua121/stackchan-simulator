@@ -19,6 +19,14 @@ SRC = "src/stackchan_sim"
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/idle.py", "AI_STACKCHAN_EX = Timing(1.0, 5.0)", "AI_STACKCHAN_EX = Timing(1.0, 4.0)",
+     "ex", "首は1秒かけて動き、次に動くまで5秒止まる"),
+    (f"{SRC}/web/ai_stackchan_ex/screen.py", "sim.head_fixed = False  # already while it thinks", "pass",
+     "ex", "画面から話しかけると、考える間も首を動かす"),
+    (f"{SRC}/web/ai_stackchan_ex/robot.py", "notices = sim.page == contract.PAGE_TALK and not", "notices = not",
+     "ex", "ほかのページではタイマーの残り時間を出さず、会話のページに戻ってから鳴る"),
+    (f"{SRC}/web/ai_stackchan_ex/screen.py", "contract.AREA_NEXT_PAGE: 1, contract.AREA_PREVIOUS_PAGE: -1", "contract.AREA_NEXT_PAGE: -1, contract.AREA_PREVIOUS_PAGE: 1",
+     "ex", "左右にはじくと、会話、状態、音量のページを順に回る"),
     (f"{SRC}/web/ai_stackchan_ex/robot.py", 'if m["role"] != "function"', "if True",
      "ex", "ツールの結果を function として送り直し、会話が済むと履歴から消す"),
     (f"{SRC}/web/ai_stackchan_ex/robot.py", "_ALARM_S = 6.0", "_ALARM_S = 3.0",

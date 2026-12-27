@@ -1,7 +1,8 @@
 """AI_StackChan_Ex (ronron-gh/AI_StackChan_Ex 3e52c1b) との照合。
 
 対象は、音声認識、LLM、音声合成を順に使う CoreS3 用のビルド (env:m5stack-cores3)。設定の
-ファイルは SD カードにそろっているものとする。期待する値は公式コードと、それが使う
+ファイルは最初は SD カードにあり、/config で保存した後は SD カードを抜いたものとする (挿したまま
+だと、実機は再起動の後も SD カードの設定を使う。main.cpp load_system_config)。期待する値は公式コードと、それが使う
 ArduinoJson 7.4、YAMLDuino、ESP32WebServer のコードから書いた。
 """
 
@@ -13,12 +14,14 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from websockets.sync.client import connect
 
 from detail_check import Device
 from stackchan_sim.web.ai.llm_openai import OpenAICompatChat
@@ -28,6 +31,7 @@ CONFIG = "設定 (AI_StackChan_Ex)"
 CHAT = "会話 (AI_StackChan_Ex)"
 MCP = "MCP サーバーへの接続 (AI_StackChan_Ex)"
 TOOL = "会話中のツール (AI_StackChan_Ex)"
+SCREEN = "本体の画面と首の動き (AI_StackChan_Ex)"
 ITEMS = []
 
 FIRMWARE = "ai-stackchan-ex"
@@ -60,7 +64,8 @@ class LLM:
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(data)
+                with suppress(OSError):  # 項目が先に終わると、本体はもう聞いていない
+                    self.wfile.write(data)
 
             def log_message(self, *args):
                 pass
@@ -122,7 +127,7 @@ def speech_face():
         task.start()
         s = d.wait_until(lambda s: s.speaking, 3)
         task.join()
-        return (s.expression, s.speech_text, d.said) == ("happy", "", "あ" * 10), s
+        return (s.expression, s.speech_text, d.said) == ("happy", "AI Stack-chan", "あ" * 10), s
 
 
 @item(HTTP, "/speech の文が空なら、すぐに OK を返し、表情を変えない", "Robot.cpp speech")
@@ -662,6 +667,313 @@ def tool_no_timer():
         after = parts(d.get("/inline"))[0]
         chat(d, "b")
         return not answer and after == 200 and len(llm.bodies[-1]["messages"]) == 4, (answer, after, llm.bodies[-1]["messages"])
+
+
+# ---- 本体の画面と首の動き ---------------------------------------------------
+class Dash:
+    """ダッシュボードのつもりで画面を押し、届いた状態を覚える。"""
+
+    def __init__(self, d):
+        self.device = d
+        self.state = {}
+        self.ws = connect(d.dashboard_url.replace("http", "ws") + "/ws")
+        threading.Thread(target=self.read, daemon=True).start()
+        self.wait(lambda: self.state)
+
+    def read(self):
+        for text in self.ws:
+            message = json.loads(text)
+            if message["type"] == "state":
+                self.state = message
+
+    def press(self, area):
+        self.ws.send(json.dumps({"type": "press", "area": area}))
+
+    def say(self, text):
+        """マイクに話した言葉。空なら聞き取れなかった。"""
+        self.ws.send(json.dumps({"type": "recorded"}))
+        time.sleep(.2)
+        shown = self.device.status().speech_text
+        self.ws.send(json.dumps({"type": "user_utterance", "text": text}))
+        return shown
+
+    @staticmethod
+    def wait(ready, timeout=5.0):
+        end = time.monotonic() + timeout
+        while not ready():
+            if time.monotonic() > end:
+                raise TimeoutError
+            time.sleep(.01)
+
+    @property
+    def panel(self):
+        """顔に重ねて出す小さな画面の文。出ていなければ空。"""
+        return self.state.get("panel") or ""
+
+    def show(self, page):
+        """左へはじいて、文が見えるまでページをめくる。"""
+        for _ in range(3):
+            if page in self.panel:
+                return
+            self.press("next_page")
+            time.sleep(1.5)
+        raise TimeoutError(page)
+
+
+@contextmanager
+def screen(llm=None, **options):
+    with ex(llm, **options) as d:
+        dash = Dash(d)
+        try:
+            yield d, dash
+        finally:
+            dash.ws.close()
+
+
+def bubble(d, text, timeout=5):
+    """この吹き出しになるまでの秒数。"""
+    start = time.monotonic()
+    d.wait_until(lambda s: s.speech_text == text, timeout)
+    return time.monotonic() - start
+
+
+@item(SCREEN, "起動すると「AI Stack-chan」と出て、/speech と /face では消えない", "AiStackChanMod.cpp init, Robot.cpp speech")
+def first_bubble():
+    with ex(speed=1) as d:
+        first = d.status().speech_text
+        d.get("/face?expression=1")
+        task = threading.Thread(target=d.get, args=("/speech?say=" + "あ" * 10,))
+        task.start()
+        during = d.wait_until(lambda s: s.speaking, 3).speech_text
+        task.join()
+        got = first, during, d.status().speech_text
+        return got == ("AI Stack-chan",) * 3, got
+
+
+@item(SCREEN, "上を押すと、約0.8秒の音の後に「御用でしょうか？」と笑い、話し終わると答える", "AiStackChanMod.cpp display_touched, STT_ChatGPT, main.cpp sw_tone")
+def talk():
+    llm = LLM()
+    with screen(llm) as (d, dash):
+        dash.press("listen")
+        took = bubble(d, "御用でしょうか？")
+        face = d.status().expression
+        during = dash.say("こんにちは")
+        d.wait_until(lambda s: s.last_speech == "はい" and not s.speaking, 5)
+        s = d.status()
+        ok = .7 < took < 1.1 and face == "happy" and during != "わかりました"
+        return ok and (s.speech_text, s.expression) == ("", "neutral") and llm.bodies[0]["messages"][-1]["content"] == "こんにちは", (took, face, during, s)
+
+
+@item(SCREEN, "聞き取れないと、悲しい顔で「聞き取れませんでした」と2秒出す", "AiStackChanMod.cpp STT_ChatGPT")
+def not_heard():
+    with screen() as (d, dash):
+        dash.press("listen")
+        bubble(d, "御用でしょうか？")
+        dash.say("")
+        bubble(d, "聞き取れませんでした")
+        face = d.status().expression
+        took = bubble(d, "")
+        return face == "sad" and 1.8 < took < 2.3 and d.status().expression == "neutral", (face, took)
+
+
+@item(SCREEN, "右を押すと、本体の URL の QR コードを出したり消したりし、吹き出しを消す", "AiStackChanMod.cpp btnC_pressed")
+def qr():
+    with screen() as (d, dash):
+        dash.press("qr")
+        dash.wait(lambda: dash.panel)
+        got = dash.panel, d.status().speech_text
+        dash.press("qr")
+        dash.wait(lambda: not dash.panel)
+        return "http://" in got[0] and got[1] == "", got
+
+
+@item(SCREEN, "AI_StackChan2 にある独り言、電池残量、首の固定の操作はない", "AiStackChanMod.cpp display_touched")
+def no_old_areas():
+    with screen() as (d, dash):
+        for area in ("monologue", "battery", "head"):
+            dash.press(area)
+        time.sleep(2)
+        return not d.said and not dash.state["monologue"] and dash.state["head_fixed"], (d.said, dash.state)
+
+
+@item(SCREEN, "左右にはじくと、会話、状態、音量のページを順に回る", "main.cpp init_mod, loop, ModManager.cpp change_mod")
+def pages_turn():
+    with screen() as (d, dash):
+        d.get("/chat?text=a")
+        got = []
+        for flick in ("next_page", "next_page", "next_page", "previous_page", "previous_page", "previous_page"):
+            dash.press(flick)
+            time.sleep(1.6)
+            got.append((dash.panel.split(":")[0], d.status().speech_text))
+        talk, volume = ("", "AI Stack-chan"), ("Volume", "A:- B:Test C:+")
+        ok = got[1:4] == [volume, talk, volume] and got[5] == talk
+        return ok and "Firmware Version" in got[0][0] and "Firmware Version" in got[4][0], got
+
+
+@item(SCREEN, "状態のページに、版、電池、LLM の種類、記憶、MCP サーバーを出す", "StatusMonitorMod.cpp buildSystemStatus, buildAiServiceStatus")
+def status_page():
+    with screen() as (d, dash):
+        send_config(d, config(mcpServers=[{"name": "weather", "disabled": True, "url": "example.local", "port": 8000}]))
+        d.post("/config/restart", "text/plain", "")
+        time.sleep(1)
+        dash.show("Firmware Version")
+        system = dash.panel
+        dash.press("tab_ai")
+        dash.wait(lambda: "Service:" in dash.panel)
+        ai = dash.panel
+        dash.press("tab_system")
+        dash.wait(lambda: "Firmware Version" in dash.panel)
+        ok = "Firmware Version:0.26.1\n" in system and "Battery level:  100 %" in system
+        return ok and ai.endswith("Service:\n  OpenAI Realtime\nMemory: Disabled\nMCP Servers:\n"
+                                  "  - weather [disabled]\n    example.local:8000\n"), (system, ai)
+
+
+@item(SCREEN, "音量のページは1秒「Volume Setting」と出し、10ずつ変え、試しに話す", "VolumeSettingMod.cpp")
+def volume_page():
+    llm = LLM(call("get_volume"), say("はい"))
+    with screen(llm) as (d, dash):
+        dash.press("previous_page")
+        bubble(d, "Volume Setting")
+        took = bubble(d, "A:- B:Test C:+")
+        dash.wait(lambda: dash.panel == "Volume: 120")
+        for area, want in (("volume_up", 130), ("volume_down", 120), ("volume_down", 110)):
+            dash.press(area)
+            dash.wait(lambda: dash.panel == f"Volume: {want}")
+            time.sleep(1)
+        dash.press("volume_test")
+        d.wait_until(lambda s: s.last_speech == "volume test" and not s.speaking, 5)
+        chat(d)
+        answer = llm.bodies[-1]["messages"][-1]["content"]
+        return .8 < took < 1.4 and "110" in answer, (took, answer)
+
+
+@item(SCREEN, "音量は 0 から 255 の外に出ない", "VolumeSettingMod.cpp btnA_pressed, btnC_pressed")
+def volume_limits():
+    llm = LLM(call("set_volume", volume=250), say("はい"), call("set_volume", volume=5), say("はい"))
+    with screen(llm) as (d, dash):
+        got = []
+        for area in ("volume_up", "volume_down"):
+            chat(d)
+            dash.show("Volume")
+            time.sleep(.2)
+            dash.press(area)
+            time.sleep(1.2)
+            got.append(dash.panel)
+        return got == ["Volume: 255", "Volume: 0"], got
+
+
+@item(SCREEN, "ウェイクワードの切り替えは、有効と無効を1秒ずつ出す", "AiStackChanMod.cpp btnA_pressed")
+def wakeword_switch():
+    with screen() as (d, dash):
+        took = []
+        for text in ("ウェイクワード有効", "ウェイクワード無効"):
+            dash.press("wakeword")
+            bubble(d, text)
+            took.append(bubble(d, ""))
+        return all(.8 < t < 1.3 for t in took), took
+
+
+@item(SCREEN, "会話で頼むとウェイクワードを登録し、登録した言葉で会話が始まる", "FunctionCall.cpp register_wakeword, AiStackChanMod.cpp idle, btnB_longPressed")
+def wakeword_register():
+    llm = LLM(call("register_wakeword"), say("はい"))
+    with screen(llm) as (d, dash):
+        chat(d)
+        took = bubble(d, "ウェイクワード登録開始")
+        dash.press("wakeword_voice")
+        bubble(d, "ウェイクワード#0登録終了")
+        bubble(d, "")
+        dash.press("wakeword_voice")
+        bubble(d, "ウェイクワード#0")
+        bubble(d, "御用でしょうか？")
+        return 1.7 < took < 2.5, took
+
+
+@item(SCREEN, "会話で頼むと、答えた後にウェイクワードが有効になる。登録がなければ言葉に反応しない", "FunctionCall.cpp wakeword_enable, WakeWord.cpp wakeword_compare")
+def wakeword_tool():
+    llm = LLM(call("wakeword_enable"), say("はい"))
+    with screen(llm) as (d, dash):
+        chat(d)
+        bubble(d, "ウェイクワード有効")
+        bubble(d, "")
+        dash.press("wakeword_voice")
+        time.sleep(1.5)
+        return d.status().speech_text == "", d.status()
+
+
+@item(SCREEN, "ほかのページではタイマーの残り時間を出さず、会話のページに戻ってから鳴る", "AiStackChanMod.cpp idle")
+def timer_elsewhere():
+    llm = LLM(call("timer", time=30, action="alarm"), say("はい"))
+    with screen(llm, speed=10) as (d, dash):
+        chat(d)
+        dash.show("Volume")
+        time.sleep(3)
+        before = d.status().speech_text
+        dash.press("previous_page")
+        time.sleep(1)
+        dash.press("previous_page")
+        bubble(d, "")
+        start = time.monotonic()
+        d.get("/role_get")
+        took = time.monotonic() - start
+        return before == "A:- B:Test C:+" and 4.5 < took < 6.5, (before, took)
+
+
+def swing(d, seconds):
+    """首の、正面からの最も大きなずれ (度)。"""
+    home = d.status()
+    end, most = time.monotonic() + seconds, 0.0
+    while time.monotonic() < end:
+        s = d.status()
+        most = max(most, abs(s.pan_deg), abs(s.tilt_deg - home.tilt_deg))
+        time.sleep(.01)
+    return most
+
+
+@item(SCREEN, "話していない間は首を正面に保ち、/chat で考える間も動かさない", "main.cpp servo, servo_home")
+def head_home():
+    llm = LLM(delay=2)
+    with ex(llm, idle_motion=True) as d:
+        time.sleep(.5)
+        rest = swing(d, 1.5)
+        task = threading.Thread(target=chat, args=(d,))
+        task.start()
+        thinking = swing(d, 1.5)
+        task.join()
+        return rest < 1 and thinking < 1, (rest, thinking)
+
+
+@item(SCREEN, "画面から話しかけると、考える間も首を動かす", "AiStackChanMod.cpp STT_ChatGPT (servo_home = false)")
+def head_voice():
+    llm = LLM(delay=2)
+    with screen(llm, idle_motion=True) as (d, dash):
+        dash.press("listen")
+        bubble(d, "御用でしょうか？")
+        dash.say("こんにちは")
+        d.wait_until(lambda s: s.speech_text == "考え中…", 3)
+        most = swing(d, 1.8)
+        return 1 < most < 17, most
+
+
+@item(SCREEN, "首は1秒かけて動き、次に動くまで5秒止まる", "main.cpp servo, Robot.cpp, Stackchan_servo.cpp moveXY")
+def head_rhythm():
+    llm = LLM(delay=6)
+    with screen(llm, idle_motion=True, speed=10) as (d, dash):
+        dash.press("listen")
+        bubble(d, "御用でしょうか？")
+        dash.say("こんにちは")
+        d.wait_until(lambda s: s.speech_text == "考え中…", 3)
+        samples = []
+        end = time.monotonic() + 5.5
+        while time.monotonic() < end:
+            s = d.status()
+            samples.append((s.t, s.pan_deg, s.tilt_deg))
+            time.sleep(.01)
+        moving = [b[0] for a, b in zip(samples, samples[1:])
+                  if max(abs(b[1] - a[1]), abs(b[2] - a[2])) > 2 * (b[0] - a[0])]
+        starts = [t for i, t in enumerate(moving) if i == 0 or t - moving[i - 1] > 2]
+        gaps = [b - a for a, b in zip(starts, starts[1:])]
+        # 角度は整数に切り捨てるので、たまに動かない回がある。
+        return len(starts) >= 4 and all(abs(g / 6 - round(g / 6)) < .1 and g > 5 for g in gaps), gaps
 
 
 # ---- MCP サーバー -----------------------------------------------------------

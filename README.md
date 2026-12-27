@@ -159,7 +159,7 @@ claude mcp add --transport http stackchan http://127.0.0.1:8000/mcp   # Claude C
   方法はシミュレータ独自のものです（MCP の Streamable HTTP）。
 - ファームウェアの更新は、ファイルを取り込んで壊れていないかを調べ、再起動するところまでです。
   書き込みはせず、再起動後もシミュレータは変わりません。
-- 写真の代わりに、テスト用の画像（320×240）を送ります。送り先は、
+- 写真の代わりに、テスト用の画像か、`--camera` で選んだ画像（320×240）を送ります。送り先は、
   実機と同じく `initialize` の `capabilities.vision`（`url` と `token`）で受け取ります。指定が
   なければ、写真を画面に出したあとエラーを返します。
 - `self.screen.snapshot` は、ダッシュボードを開いたブラウザが描いた画面を送ります。開いて
@@ -175,6 +175,19 @@ claude mcp add --transport http stackchan http://127.0.0.1:8000/mcp   # Claude C
 
 `set_head_angles` の説明文には左がマイナスとありますが、公式の Arduino 用ライブラリの
 例では左がプラスです。シミュレータは左をプラスとして動かします。実機では未確認です。
+
+### M5Stack 製品版のカメラに、好きな画像を写す
+
+`--camera` に画像のファイルを指定すると、写真（`self.camera.take_photo`）と、遠隔操作の映像に使います。顔の検出や、
+写真の説明を使うアプリを試せます。
+
+```sh
+uv run python scripts/run_web_dashboard.py --server-url http://127.0.0.1:12800 --camera face.jpg
+```
+
+JPEG や PNG などを読めます。中央を 4:3 に切り取り、実機と同じ 320×240 の JPEG にして送ります。動いている間に
+ファイルを差し替えると、次の1枚から変わります。首を動かしても、写る範囲は変わりません。自動テストでは
+`Emulator(profile="m5stack", camera_file="face.jpg")` とします。
 
 ### M5Stack 製品版の眠り
 
@@ -265,7 +278,7 @@ uv run python scripts/run_web_dashboard.py --server-url http://127.0.0.1:12800
 
 実機と違う点:
 
-- カメラの映像の代わりに、時刻と首の角度を書いたテスト用の画像（320×240）を送ります。
+- カメラの映像の代わりに、時刻と首の角度を書いたテスト用の画像か、`--camera` で選んだ画像（320×240）を送ります。
 - 通話は画面と応答（`0x0A` 断る、`0x0B` 出る、`0x0C` 切る）だけで、声は流れません（公開されている公式コードでも、本体は通話の音声を扱いません）。
 - 音声には対応していません。
 - 首を手で動かす操作は、手動制御の「首を手で持つ」で試せます。止まっている首は放した角度に残り、上下に動いている
@@ -657,7 +670,7 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 | `src/stackchan_sim/web/m5stack_main.py` | M5Stack 製品版の、仕事を順番に処理する部分 |
 | `src/stackchan_sim/web/m5stack_lan.py` | 製品版の遠隔操作で、アプリと直接つなぐ接続 |
 | `src/stackchan_sim/web/m5stack_pictures.py` | 製品版の MCP ツールのうち、画像を送る、表示するもの |
-| `src/stackchan_sim/web/m5stack_camera.py` | カメラの映像の代わりに送るテスト用の画像 |
+| `src/stackchan_sim/web/m5stack_camera.py` | カメラの映像の代わりに送る画像 |
 | `src/stackchan_sim/web/m5stack_control.py` | 製品版の顔、首、LED を動かす JSON の命令 |
 | `src/stackchan_sim/web/m5stack_radio.py` | 製品版の無線のアプリ（ESP-NOW、BLE） |
 | `src/stackchan_sim/web/m5stack_setup.py` / `m5stack_wifi.py` | 製品版の Wi-Fi の設定と、周りの Wi-Fi |

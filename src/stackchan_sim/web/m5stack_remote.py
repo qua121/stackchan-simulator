@@ -10,7 +10,7 @@ Written for this project from the behaviour of ``m5stack/StackChan`` (0ba4c6b,
 A binary message is ``[type: 1 byte][payload length: 4 bytes, big endian][payload]``;
 like the device, the client takes everything after the header as the payload.
 
-The camera sends a test picture (:mod:`.m5stack_camera`). Not simulated: audio,
+The camera sends a file or a test picture (:mod:`.m5stack_camera`). Not simulated: audio,
 including that of calls.
 """
 
@@ -32,7 +32,7 @@ from websockets.exceptions import WebSocketException
 
 from ..m5stack_motion import read_head, spring_for_speed
 from . import contract
-from .m5stack_camera import can_show, draw_picture
+from .m5stack_camera import can_show
 from .m5stack_control import Control, ints, parse_color, read_json
 from .m5stack_lan import LanLink, parse_endpoint, send_in_time
 from .m5stack_pictures import MAC
@@ -285,7 +285,7 @@ class RemoteClient:
         if not self._camera_on or time.perf_counter() - self._last_picture < period:
             return
         yaw, pitch = (angle / 10 for angle in read_head(*self._sim.head_pose()))
-        jpeg = draw_picture(self._sim.t, yaw, pitch)
+        jpeg = self._sim.camera.take(self._sim.t, yaw, pitch)
         if not await self._lan.send(DataType.JPEG, jpeg):
             await self._send_to_server(encode(DataType.JPEG, jpeg))
         self._last_picture = time.perf_counter()

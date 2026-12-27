@@ -42,6 +42,7 @@ from ..m5stack_reactions import Reactions
 from ..robot import StackchanRobot
 from . import contract
 from .device_memory import DeviceMemory
+from .m5stack_camera import Camera
 from .m5stack_main import MainTask
 from .reminders import Reminders
 from .traffic import TrafficLog
@@ -185,6 +186,7 @@ class SimLoop:
         self.voice_level: float | None = None
         self._occupied = 0  # number of activities that keep it from noticing others
 
+        self.camera = Camera()  # of the official product
         # Messages of external apps; kept over reset().
         self.traffic = TrafficLog()
         self.watchers: list[Callable[[], None]] = []  # called after each frame, in fast motion too

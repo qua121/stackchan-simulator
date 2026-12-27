@@ -22,6 +22,7 @@ from websockets.asyncio.server import serve
 from websockets.sync.client import connect
 
 from stackchan_sim.emulator import Emulator
+from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.m5stack_remote import RemoteClient, encode
 from stackchan_sim.web.simloop import SimLoop
@@ -223,7 +224,9 @@ async def timers_wait():
         with socket.create_connection((host, int(port)), timeout=9) as late:
             time.sleep(1.7)
             late.sendall(b"GET /inline HTTP/1.1\r\nHost: x\r\n\r\n")
-            answer = late.recv(4096)
+            answer = b""
+            while part := late.recv(4096):  # 本文は後から別に届くことがある
+                answer += part
         return 2.9 < closed < 3.7 and answer.endswith(b"well"), (round(closed, 2), answer[-10:])
 
 
@@ -1067,7 +1070,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--json", type=Path, help="結果を保存するファイル")
     args = ap.parse_args()
-    rows = asyncio.run(main())
+    rows = run_precisely(main())
     for row in rows:
         print(f"{row['state']}: {row['name']} | {row['got']}")
     print(f"合計 {sum(row['state'] == '一致' for row in rows)}/{len(rows)}")

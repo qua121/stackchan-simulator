@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import sys
 
-def print_safely() -> None:
-    """Let ``print`` replace what the output cannot show, instead of failing.
 
-    On a Windows that is not Japanese, output sent to a file or another program has no
-    Japanese letters.
+def print_safely() -> None:
+    """Print Japanese even where the output has no Japanese letters.
+
+    That is the case on a Windows in another language when the output goes to a file or
+    to another program. It is UTF-8 then.
     """
     for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(errors="replace")
+        try:
+            "あ".encode(stream.encoding or "utf-8")
+        except UnicodeEncodeError:
+            stream.reconfigure(encoding="utf-8")
+        except AttributeError:  # there is no output
+            pass

@@ -42,6 +42,7 @@ from websockets.asyncio.server import serve
 from stackchan_sim.m5stack_motion import read_head, spring_for_speed
 from stackchan_sim.web.compat import create_compat_app
 from stackchan_sim.web.device_memory import DeviceMemory
+from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.m5stack_remote import RemoteClient
 from stackchan_sim.web.server import ConnectionManager, create_app
@@ -961,10 +962,10 @@ def main():
     args = ap.parse_args()
     PORT = args.port
     if args.worker:
-        nums = asyncio.run(PARTS[args.worker]()) or {}
+        nums = run_precisely(PARTS[args.worker]()) or {}
         print(json.dumps({"items": RESULTS, "numbers": nums}))
         return
-    result = asyncio.run(run_all(args.part or list(PARTS), args.port))
+    result = run_precisely(run_all(args.part or list(PARTS), args.port))
     report(result)
     if args.json:
         args.json.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")

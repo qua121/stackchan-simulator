@@ -66,6 +66,8 @@ Server -> client messages:
                       "panel": <text of the window over the face; "" if hidden>,
                       "kp": ..., "kv": ..., "rec_state": ...,
                       "rec_len": <int>, "listening": <bool>,
+                      "recording": <bool>, # AI_StackChan2 and _Ex: false once the page
+                                  # has to stop the mic, still "listening" for the text
                       "monologue": <bool>, "head_fixed": <bool>,
                       "brightness": 0-100 (screen), "video_shown": <bool>,
                       "preview_shown": <bool>,
@@ -397,7 +399,7 @@ def telemetry_frame(
 def state_frame(
     *, mode: str, servo: str, profile: str, firmware: str,
     page: str | None, panel: str, kp: float, kv: float,
-    rec_state: str, rec_len: int, listening: bool, monologue: bool,
+    rec_state: str, rec_len: int, listening: bool, recording: bool, monologue: bool,
     head_fixed: bool, brightness: int, video_shown: bool, preview_shown: bool,
     call: dict | None, toast: str, setup_id: str | None, laser: bool, conversation: str | None,
     battery_level: int, battery_charging: bool,
@@ -419,6 +421,7 @@ def state_frame(
         "rec_state": rec_state,
         "rec_len": rec_len,
         "listening": listening,
+        "recording": recording,
         "monologue": monologue,
         "head_fixed": head_fixed,
         "brightness": brightness,

@@ -87,7 +87,8 @@ class Emulator:
     ``camera_file``, which may change meanwhile, or else a test picture.
     With ``like_device`` it also has the traits of an AI_StackChan2 that are a nuisance in
     development: it answers nothing until ``/role_set`` was called once, shows no bubble
-    with what it says, and calls the LLM server with the key of ``/apikey_set``.
+    with what it says, calls the LLM server with the key of ``/apikey_set`` and records
+    exactly 3.75 s of speech. AI_StackChan_Ex has only the last of them.
     """
 
     def __init__(

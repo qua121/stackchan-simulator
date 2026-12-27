@@ -261,6 +261,7 @@ function onState(m) {
       dom.kvValue.textContent = m.kv.toFixed(3);
     }
     if (m.rec_state) updateRecState(m.rec_state, null, m.rec_len);
+    if (m.listening && !m.recording) state.audio?.stopListening(); // 本体が録音を終えた
     dom.monologueBtn.setAttribute('aria-pressed', m.monologue);
     dom.headBtn.setAttribute('aria-pressed', m.head_fixed);
     dom.ai2Buttons.hidden = dom.ai2Hint.hidden = m.page !== null;

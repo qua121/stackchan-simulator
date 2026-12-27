@@ -169,11 +169,13 @@ class SimLoop:
         self.chat_messages: list[dict[str, str | None]] | None = []
         self.api_keys: dict[str, str] = {}
         # Follow the AI_StackChan2 firmware also where that is a nuisance: no bubble with
-        # what it says, no answers before a role was set, and the LLM key of /apikey_set.
+        # what it says, no answers before a role was set, the LLM key of /apikey_set, and a
+        # recording of fixed length, which AI_StackChan_Ex has too.
         self.like_device = False
 
         # AI_StackChan2's touch screen; see web/ai_stackchan_screen.py.
         self.listening = False
+        self.recording = False  # the first part of listening
         self.monologue_at: float | None = None  # sim time to talk to itself, or off
         self.head_fixed = False
         self.battery_level = 100
@@ -1076,6 +1078,7 @@ class SimLoop:
             rec_state=self.rec_state,
             rec_len=len(self._frames),
             listening=self.listening,
+            recording=self.recording,
             monologue=self.monologue_at is not None,
             head_fixed=self.head_fixed,
             brightness=self.brightness if self.is_product else self.screen_brightness,

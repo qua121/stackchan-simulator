@@ -72,3 +72,10 @@ def test_emulator_is_new_each_time_unless_given_a_file(path) -> None:
                        headers={"Content-Type": "text/plain"})
         with Emulator(memory_file=memory_file) as emulator:
             assert emulator._sim.role == expected
+
+
+def test_the_uuid_is_made_once(tmp_path) -> None:
+    path = tmp_path / "memory.json"
+    first = DeviceMemory(path).uuid
+    assert len(first) == 36 and DeviceMemory(path).uuid == first
+    assert DeviceMemory().uuid != first

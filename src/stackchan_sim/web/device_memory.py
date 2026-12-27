@@ -11,6 +11,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from uuid import uuid4
 
 _log = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ _DEFAULTS: dict[str, int | bool | str] = {
     "output_volume": 70,  # 0-100; the product's own, unlike AI_StackChan2's "volume"
     "brightness": 75,  # 0-100
     "assets_url": "",
+    "uuid": "",  # random; made when it is first needed
 }
 
 
@@ -38,6 +40,13 @@ class DeviceMemory:
 
     def __getitem__(self, name: str) -> int | bool | str:
         return self._values[name]
+
+    @property
+    def uuid(self) -> str:
+        """What the product calls itself to servers, the same after a restart."""
+        if not self["uuid"]:
+            self.store(uuid=str(uuid4()))
+        return str(self["uuid"])
 
     def store(self, **values: int | bool | str) -> None:
         if unknown := values.keys() - _DEFAULTS.keys():

@@ -77,7 +77,8 @@ async def converse(sim: SimLoop, backend: ChatBackend | None, text: str) -> str:
                 await asyncio.sleep(FAILURE_SECONDS)
             finally:
                 sim.show_face(contract.EXPRESSION_BY_INDEX[contract.EXPRESSION_NEUTRAL])
-        reply = reply.replace("\n", " ")
+        # A lone surrogate cannot be sent as UTF-8.
+        reply = reply.replace("\n", " ").encode(errors="replace").decode()
         history.append({"role": "assistant", "content": reply})
         if reply:
             sim.speak(reply)

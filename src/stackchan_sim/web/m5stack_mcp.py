@@ -38,7 +38,6 @@ from . import cjson
 from .m5stack_firmware import reboot, upgrade_firmware
 from .m5stack_pictures import (
     MAC,
-    UUID,
     PictureError,
     preview_image,
     take_photo,
@@ -101,7 +100,7 @@ def _set_theme(_sim: SimLoop, theme: str) -> bool:
     return theme in ("light", "dark")
 
 
-def _get_system_info(_sim: SimLoop) -> str:
+def _get_system_info(sim: SimLoop) -> str:
     return json.dumps(
         {
             "version": 2,
@@ -109,7 +108,7 @@ def _get_system_info(_sim: SimLoop) -> str:
             "flash_size": 16 * 1024 * 1024,
             "minimum_free_heap_size": "0",
             "mac_address": MAC,
-            "uuid": UUID,
+            "uuid": sim.memory.uuid,
             "chip_model_name": "esp32s3",
             "chip_info": {"model": 9, "cores": 2, "revision": 0, "features": 0},
             "application": {

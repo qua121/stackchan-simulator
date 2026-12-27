@@ -167,6 +167,8 @@ class LogHttp:
                 else:
                     ok = ok and "error" not in _json_object(response.text)
             outcome = "応答の前に相手が切断" if left else str(status)
+            if scope.get("device.dropped"):
+                outcome, ok = "読めない要求のため、実機と同じく応答せずに切断", False
             self._log.add(
                 self._channel,
                 f"{scope['method']} {url}",

@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import json
 import math
+import socket
 import sys
 import time
 from pathlib import Path
@@ -15,11 +16,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from websockets.asyncio.server import serve
+from websockets.sync.client import connect
 
+from stackchan_sim.emulator import Emulator
 from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.m5stack_remote import RemoteClient, encode
 from stackchan_sim.web.simloop import SimLoop
 
+AI2 = "HTTP API (AI_StackChan2)"
 REMOTE = "遠隔操作 (M5Stack 製品版)"
 TALK = "会話 (M5Stack 製品版)"
 MCP = "MCP ツール (M5Stack 製品版)"
@@ -66,6 +70,170 @@ def spring_at(t, start, goal, k, c):
         v += (-k * (x - goal) - c * v) * 1e-4
         x += v * 1e-4
     return x
+
+
+class Device(Emulator):
+    """AI_StackChan2 互換の本体。HTTP の要求は、送るバイト列をそのまま書く。"""
+
+    def ask(self, line, *headers, body=b"", timeout=8):
+        host, port = self.api_url.removeprefix("http://").split(":")
+        text = "\r\n".join([f"{line} HTTP/1.1", "Host: x", *headers, "", ""]).encode()
+        with socket.create_connection((host, int(port)), timeout=timeout) as sock:
+            sock.sendall(text + body)
+            answer = b""
+            try:
+                while part := sock.recv(4096):
+                    answer += part
+            except TimeoutError:
+                pass
+            return answer.decode()
+
+    def post(self, path, kind, body, method="POST"):
+        body = body.encode()
+        return self.ask(f"{method} {path}", f"Content-Type: {kind}", f"Content-Length: {len(body)}",
+                        "Connection: close", body=body)
+
+    def get(self, path):
+        return self.ask(f"GET {path}", "Connection: close")
+
+    @property
+    def said(self):
+        return self.status().last_speech
+
+
+def form(*parts, boundary="b"):
+    lines = []
+    for name, value in parts:
+        lines += [f"--{boundary}", f'Content-Disposition: form-data; name="{name}"', "", value]
+    return "\r\n".join([*lines, f"--{boundary}--", ""])
+
+
+def shown_args(answer):
+    """404 のページに出る、引数の数と中身。"""
+    return answer.partition("Arguments: ")[2].partition("</body>")[0]
+
+
+@item(AI2, "URL に日本語をそのまま書いた要求を受ける", "Parsing.cpp _parseRequest")
+async def raw_url():
+    with Device(speed=20) as d:
+        answer = d.get("/speech?say=こんにちは")
+        return "200 OK" in answer and d.said == "こんにちは", (answer[:20], d.said)
+
+
+@item(AI2, "%26 と %3D も引数の区切りになる", "Parsing.cpp _parseRequest (urlDecode の後に分ける)")
+async def decoded_first():
+    with Device(speed=20) as d:
+        got = shown_args(d.get("/none?a=1%26b%3D2"))
+        return got == "2\n a: 1\n b: 2\n", got
+
+
+@item(AI2, "= のない引数は数えない", "Parsing.cpp _parseArguments")
+async def no_equals():
+    with Device(speed=20) as d:
+        got = shown_args(d.get("/none?a&b=&c=3"))
+        return got == "2\n b: \n c: 3\n", got
+
+
+@item(AI2, "本文のない POST は、前の要求の引数を使う", "Parsing.cpp _parseRequest (contentLength が 0)")
+async def old_args():
+    with Device(speed=20) as d:
+        d.get("/none?a=1")
+        got = shown_args(d.post("/none?b=2", "text/plain", ""))
+        return got == "1\n a: 1\n", got
+
+
+@item(AI2, "長さを書かずに分けて送った本文は読まない", "Parsing.cpp _parseRequest (Content-Length だけを見る)")
+async def chunked():
+    with Device(speed=20) as d:
+        d.post("/role_set", "text/plain", "猫")
+        d.get("/role")
+        d.ask("POST /role_set", "Content-Type: text/plain", "Transfer-Encoding: chunked", "Connection: close",
+              body=b"3\r\ndog\r\n0\r\n\r\n")
+        got = d.get("/role_get")
+        return "dog" not in got and "猫" not in got, got[-120:]
+
+
+@item(AI2, "404 のページのパスは %20 などを戻さず、GET 以外は POST と出す", "main.cpp handleNotFound")
+async def raw_path():
+    with Device(speed=20) as d:
+        got = [d.ask(f"{m} /a%20b", "Connection: close").partition("URI: ")[2][:20] for m in ("GET", "OPTIONS")]
+        return got == ["/a%20b\nMethod: GET\nA", "/a%20b\nMethod: POST\n"], got
+
+
+@item(AI2, "フォームの引数は URL の引数より先で、改行は LF になる", "Parsing.cpp _parseForm")
+async def form_first():
+    with Device(speed=20) as d:
+        got = shown_args(d.post("/none?a=url", "multipart/form-data; boundary=b",
+                                form(("a", "\r\n一\r\n\r\n二"), ("b", "x"))))
+        return got == "3\n a: 一\n\n二\n b: x\n a: url\n", got
+
+
+@item(AI2, "区切りの文字列を引用符で囲んだフォームには答えない", "Parsing.cpp _parseForm")
+async def quoted():
+    with Device(speed=20) as d:
+        got = d.post("/speech", 'multipart/form-data; boundary="b"', form(("say", "x")))
+        return got == "" and d.said == "", (got, d.said)
+
+
+@item(AI2, "待つ間に相手が諦めた要求も、後で処理する", "main.cpp loop, WiFiClient (受信待ちに残る)")
+async def gave_up():
+    with Device() as d:
+        d.get("/speech?say=長めの話をしています")
+        d.ask("GET /speech?say=next", timeout=0.2)
+        d.wait_until(lambda s: s.last_speech == "next", timeout=5)
+        return True, d.said
+
+
+@item(AI2, "1つの接続で1つの要求に答えて切る", "ESP32WebServer.cpp _prepareHeader")
+async def one_each():
+    with Device(speed=20) as d:
+        start = time.monotonic()
+        got = d.ask("GET /inline", timeout=3)
+        took = time.monotonic() - start
+        return "connection: close" in got.lower() and took < 1, round(took, 2)
+
+
+@item(AI2, "設定のページの題名、入力欄、今の役割を出さないこと", "main.cpp APIKEY_HTML, ROLE_HTML")
+async def pages():
+    with Device(speed=20) as d:
+        d.post("/role_set", "text/plain", "ひみつの役割")
+        key, role = d.get("/apikey"), d.get("/role")
+        want = {"<title>APIキー設定</title>": key, 'id="openai"': key, 'id="voicevox"': key, 'id="sttapikey"': key,
+                "送信する": key, "<title>ロール設定</title>": role, 'id="textarea"': role}
+        missing = [text for text, page in want.items() if text not in page]
+        return not missing and "ひみつ" not in role, missing
+
+
+@item(AI2, "画面の右を押すと、音が鳴り終わる0.5秒後に表情が変わり、1秒後に話す", "main.cpp sw_tone, report_batt_level")
+async def beep():
+    with Device() as d, connect(d.dashboard_url.replace("http", "ws") + "/ws") as ws:
+        start = time.monotonic()
+        ws.send(json.dumps({"type": "press", "area": "battery"}))
+        d.wait_until(lambda s: s.expression == "happy", timeout=5)
+        face = time.monotonic() - start
+        d.wait_until(lambda s: s.speaking, timeout=5)
+        speech = time.monotonic() - start
+        return 0.45 < face < 0.75 and 1.45 < speech < 1.8, (round(face, 2), round(speech, 2))
+
+
+@item(AI2, "録音が終わると「わかりました」と出る", "main.cpp SpeechToText")
+async def understood():
+    with Device() as d, connect(d.dashboard_url.replace("http", "ws") + "/ws") as ws:
+        ws.send(json.dumps({"type": "press", "area": "listen"}))
+        d.wait_until(lambda s: s.speech_text == "御用でしょうか？", timeout=5)
+        ws.send(json.dumps({"type": "recorded"}))
+        s = d.wait_until(lambda s: s.speech_text != "御用でしょうか？", timeout=5)
+        return (s.speech_text, s.expression) == ("わかりました", "happy"), s.speech_text
+
+
+@item(AI2, "答えに片方だけのサロゲートがあっても、返事をして話す", "main.cpp chatGpt, ArduinoJson")
+async def surrogate():
+    async def backend(messages):
+        return "はい\ud83d"
+
+    with Device(speed=20, chat_backend=backend) as d:
+        got = d.get("/chat?text=x")
+        return "200 OK" in got and "<body>はい" in got and d.said.startswith("はい"), got[:20]
 
 
 SLOW = {"stiffness": 20, "damping": 9}

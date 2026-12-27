@@ -24,6 +24,7 @@ from . import params
 from .web import contract, m5stack_mcp
 from .web.ai import ChatBackend
 from .web.compat import create_compat_app
+from .web.esp32_http import DeviceHttpProtocol
 from .web.contract import Status
 from .web.device_memory import DeviceMemory
 from .web.server import ConnectionManager, create_app
@@ -99,9 +100,14 @@ class Emulator:
         self._ports = tuple(sock.getsockname()[1] for sock in sockets)
         self._servers = [
             uvicorn.Server(
-                uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=1)
+                uvicorn.Config(
+                    app,
+                    http=http,
+                    log_level="warning",
+                    timeout_graceful_shutdown=1,
+                )
             )
-            for app in self._apps
+            for app, http in zip(self._apps, ("auto", DeviceHttpProtocol))
         ]
         self._thread = threading.Thread(
             target=lambda: asyncio.run(self._serve(sockets)),

@@ -277,6 +277,7 @@ class Emu:
 
     async def silent(self, timeout=25):
         """話し終わるまで待つ。終了後の 0.2 秒の待ち (main.cpp:1319) も含める。"""
+        await asyncio.sleep(0.1)  # 直前の要求の結果が画面に届くのを待つ
         t = await self.tel.until(lambda f: not f["speaking"], timeout)
         await asyncio.sleep(0.4)
         return t

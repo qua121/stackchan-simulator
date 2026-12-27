@@ -209,7 +209,7 @@ export class FaceRenderer {
       this._nextBlink = now + 2500 + Math.random() * 2000;
     } else if (now >= this._nextBlink && this._blinkOpen === 1) {
       this._blinkOpen = 0;
-      this._blinkCloseUntil = now + 120;
+      this._blinkCloseUntil = now + 300 + Math.random() * 190;
     }
 
     // サッケード
@@ -328,11 +328,17 @@ export class FaceRenderer {
     const gx = g.x * GAZE_PX;
     const gy = g.y * GAZE_PX;
 
+    // 実機と同じく、視線の左右に合わせて顔全体が最大5度傾く
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.rotate((g.x * 5 * Math.PI) / 180);
+    ctx.translate(-W / 2, -H / 2);
     this._eye(LAYOUT.rightEye.x + gx, LAYOUT.rightEye.y + gy + eyeDY, name);
     this._eye(LAYOUT.leftEye.x + gx, LAYOUT.leftEye.y + gy + eyeDY, name);
     this._brow(LAYOUT.rightBrow.x, LAYOUT.rightBrow.y + browDY, name, false);
     this._brow(LAYOUT.leftBrow.x, LAYOUT.leftBrow.y + browDY, name, true);
     this._mouth(LAYOUT.mouth.x, LAYOUT.mouth.y + breath * 2, name);
+    ctx.restore();
   }
 
   _eye(x, y, expr) {

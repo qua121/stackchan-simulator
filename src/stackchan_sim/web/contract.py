@@ -37,6 +37,8 @@ Client -> server messages (JSON objects), discriminated by ``type``:
                                   # conversation server: the face (talk or stop)
     {"type": "mic_audio", "opus": <base64>}                     # one packet, 16 kHz mono,
                                   # 60 ms; while "conversation" is "listening"
+    {"type": "recorded"}                                        # AI_StackChan2: the mic
+                                  # stopped; the STT result follows
     {"type": "user_utterance", "text": <str>}                   # mic->STT result; ""
                                   # after "listen" if nothing was understood
     {"type": "set_battery", "level": 0-100, "charging": <bool>} # what "battery" says
@@ -113,6 +115,7 @@ MSG_REC_STOP = "rec_stop"
 MSG_PLAY = "play"
 MSG_PAUSE = "pause"
 MSG_SEEK = "seek"
+MSG_RECORDED = "recorded"
 MSG_USER_UTTERANCE = "user_utterance"
 MSG_PRESS = "press"
 MSG_SET_BATTERY = "set_battery"

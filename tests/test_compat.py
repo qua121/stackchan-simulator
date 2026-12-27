@@ -78,7 +78,7 @@ def test_any_method_and_body_arguments() -> None:
     r = client.post("/speech", files={"say": (None, "マルチパート")})
     assert r.text == "OK"
     assert sim.speech_text == "マルチパート"
-    client.put("/face?expression=1")
+    client.put("/face?expression=1", content="x")
     assert sim.expression == 1
 
 
@@ -299,3 +299,37 @@ def test_text_of_a_request_is_returned_as_it_is_but_cannot_run() -> None:
         r = client.get(path, params={name: script})
         assert script in r.text
         assert r.headers["content-security-policy"] == "sandbox"
+
+
+def test_arguments_are_read_like_the_device_does() -> None:
+    client, sim = _client()
+    client.get("/speech?say=a%26voice%3D7&voice")  # decoded before it is split
+    assert (sim.speech_text, sim.voice) == ("a", 7)
+    sim.speaking = False
+    client.post("/speech")  # without a body, those of the previous request stay
+    assert sim.speech_text == "a"
+    sim.speaking = False
+    client.post("/speech?say=url", files={"say": (None, "\r\n一\r\n\r\n二")})
+    assert sim.speech_text == "一\n\n二"  # the form comes first
+    r = client.request("HEAD", "/face?expression=3")
+    assert sim.expression == 3 and r.headers["connection"] == "close"
+    body = client.request("OPTIONS", "/a%20b?x&y=%E7%8C%AB+1&z=").text
+    assert "URI: /a%20b\nMethod: POST\nArguments: 2\n y: 猫 1\n z: \n" in body
+    quoted = 'multipart/form-data; boundary="b"'
+    form = b'--b\r\nContent-Disposition: form-data; name="say"\r\n\r\nx\r\n--b--\r\n'
+    r = client.post("/speech", content=form, headers={"Content-Type": quoted})
+    assert r.status_code == 400  # only a real server can close the connection
+
+
+def test_a_file_in_a_form_is_not_an_argument() -> None:
+    client, _sim = _client()
+    files = {"f": ("a.txt", b"1\r\n2"), "g": (None, "3")}
+    assert "Arguments: 1\n g: 3\n" in client.post("/none", files=files).text
+
+
+def test_an_answer_with_half_a_surrogate_pair_is_sent() -> None:
+    async def backend(_messages: list[dict]) -> str:
+        return "a\ud83d"
+
+    r = TestClient(create_compat_app(SimLoop(_noop), backend)).get("/chat?text=x")
+    assert r.status_code == 200 and "<body>a?</body>" in r.text

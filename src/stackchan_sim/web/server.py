@@ -264,6 +264,9 @@ def create_app(
                     with contextlib.suppress(KeyError, TypeError, ValueError):
                         sim.snapshot_taken(msg["id"], base64.b64decode(msg["jpeg"]))
                     continue
+                if msg.get("type") == contract.MSG_RECORDED:
+                    screen.recorded()
+                    continue
                 # These take a while; other messages go on meanwhile.
                 action = None
                 if msg.get("type") == contract.MSG_USER_UTTERANCE:

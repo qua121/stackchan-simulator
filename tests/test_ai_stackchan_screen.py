@@ -23,6 +23,7 @@ async def _noop(_msg: dict) -> None:
 
 @pytest.fixture(autouse=True)
 def quick(monkeypatch) -> None:
+    monkeypatch.setattr(ai_stackchan_screen, "_BEEP_S", 0.005)
     monkeypatch.setattr(ai_stackchan_screen, "_ANNOUNCE_S", 0.01)
     monkeypatch.setattr(ai_stackchan_screen, "_NOT_HEARD_S", 0.05)
 
@@ -77,11 +78,14 @@ def test_listening_leads_to_a_conversation_or_an_apology(sim) -> None:
         for text in ("やあ", ""):
             sim.show_face("neutral")
             listening = asyncio.create_task(screen.press(contract.AREA_LISTEN))
-            await asyncio.sleep(0.01)
+            assert not sim.listening  # the beep comes first
+            await asyncio.sleep(0.03)
             assert sim.listening and sim.speech_text == "御用でしょうか？"
             assert sim.monologue_at is None
             await screen.press(contract.AREA_BATTERY)  # not noticed
             assert sim.speech_text == "御用でしょうか？"
+            screen.recorded()
+            assert sim.speech_text == "わかりました"
             await screen.hear(text)
             await asyncio.sleep(0.01)
             assert not sim.listening

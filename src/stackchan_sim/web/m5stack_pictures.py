@@ -20,7 +20,6 @@ from .simloop import SimLoop
 
 # In place of the addresses that a real device has.
 MAC = "00:00:00:00:00:00"
-UUID = "00000000-0000-0000-0000-000000000000"
 
 _PHOTO_QUALITY = 80
 _TIMEOUT_S = 15.0
@@ -82,7 +81,7 @@ async def take_photo(sim: SimLoop, question: str) -> str:
     )
     headers = {
         "Device-Id": MAC,
-        "Client-Id": UUID,
+        "Client-Id": sim.memory.uuid,
         "Content-Type": f"multipart/form-data; boundary={boundary}",
     }
     if token:

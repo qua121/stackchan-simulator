@@ -49,6 +49,7 @@ export class SpeechIO {
       const text = ev.results[0][0].transcript;
       if (this.onTranscript) this.onTranscript(text);
     };
+    rec.onaudioend = () => { if (this.onRecorded) this.onRecorded(); };
     rec.onend = () => {
       this._listening = false;
       if (this.onListenEnd) this.onListenEnd();

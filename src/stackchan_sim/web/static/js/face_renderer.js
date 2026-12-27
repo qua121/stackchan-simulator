@@ -263,13 +263,16 @@ export class FaceRenderer {
     ctx.fillStyle = BG;
     ctx.fillRect(0, 0, W, H);
 
-    const place = (part, x, y, draw) => {
+    // pivot は、部品の中心から見た、回る中心の位置
+    const place = (part, x, y, draw, pivot = [0, 0]) => {
       ctx.save();
       ctx.translate(
         W / 2 + x + (part.x / 100) * PRODUCT.offset,
         H / 2 + y + (part.y / 100) * PRODUCT.offset,
       );
+      ctx.translate(pivot[0], pivot[1]);
       ctx.rotate((part.rotation / 1800) * Math.PI);
+      ctx.translate(-pivot[0], -pivot[1]);
       draw();
       ctx.restore();
     };
@@ -286,15 +289,15 @@ export class FaceRenderer {
         ctx.fillRect(-d / 2 - 1, -d / 2 - 1 - d, d + 2, d + 1 + d * (1 - eye.weight / 100));
       });
     }
+    const mouthSize = (weight) => [90 - 0.3 * weight, 6 + 0.44 * weight];
+    const [w, h] = mouthSize(mouth.weight);
+    const [turnedW, turnedH] = mouthSize(mouth.pivot); // 傾けた時の大きさ
     place(mouth, 0, PRODUCT.mouthY, () => {
-      const open = mouth.weight / 100;
-      const w = 90 - 30 * open;
-      const h = 6 + 44 * open;
       ctx.fillStyle = FG;
       ctx.beginPath();
-      ctx.roundRect(-w / 2, -h / 2, w, h, 16 * open);
+      ctx.roundRect(-w / 2, -h / 2, w, h, 0.16 * mouth.weight);
       ctx.fill();
-    });
+    }, [(turnedW - w) / 2, (turnedH - h) / 2]);
 
     if (this.setupId) this._drawSetup(); // ハートだけは、この上に重なる
 

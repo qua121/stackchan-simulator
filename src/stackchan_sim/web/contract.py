@@ -364,7 +364,8 @@ def telemetry_frame(
     ``avatar`` is the face of the official product, or None to draw the
     m5stack-avatar style face from ``expression`` and ``mouth_open``:
     ``{"left_eye" | "right_eye" | "mouth": {"x", "y": -100..100, "rotation": 0.1 deg,
-    "weight": 0..100, "size": -100..100}}``, left as seen by the viewer, plus
+    "weight": 0..100, "size": -100..100}}``, left as seen by the viewer. The mouth also has "pivot": it
+    turns about the centre of a mouth with this weight and the same upper left corner. Plus
     ``"decorations": {"heart": rotation or None, "blush": bool, "dizzy": rotation or
     None}``, where "dizzy" (spirals) replaces the eyes.
     """

@@ -24,6 +24,10 @@ ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py", "live": "ex_live_check.
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/m5stack_avatar.py", "self.pivot = self._drawn", "self.pivot = values.get('weight', self.weight)",
+     "detail", "口を傾けてから開くと、傾けた時の口の中心で回る"),
+    (f"{SRC}/m5stack_avatar.py", "if self.dizzy or t < self._next_blink:", "if t < self._next_blink:",
+     "detail", "目を回している間に来たまばたきは、治るとすぐにする"),
     (f"{SRC}/web/proxy.py", "    _ = urlsplit(url).port\n", "",
      "detail", "写真の送り先の番号 (ポート) がありえない値でも、失敗の文を返して会話を続ける"),
     (f"{SRC}/web/m5stack_agent.py", 'if self._version == 3:', 'if self._version == 4:',
@@ -130,7 +134,7 @@ MUTATIONS = [
      "setup", "つながっても番地がもらえなければ、30 秒で dhcp_timeout"),
     (f"{SRC}/web/m5stack_wifi.py", "len(ssid.encode()) <= _MAX_SSID", "len(ssid) <= _MAX_SSID",
      "setup", "ssid は 1〜32 バイト。空と 33 バイトは invalid_ssid"),
-    (f"{SRC}/m5stack_avatar.py", "            feature.set(y=feature.y + self._breath)\n            if self._blinks and name != \"mouth\":\n                feature.set", "            if self._blinks and name != \"mouth\":\n                feature.set",
+    (f"{SRC}/m5stack_avatar.py", "        self._breath = 0\n        self._next_blink = self", "        self._breathe(0)\n        self._next_blink = self",
      "setup2", "呼吸で動いた顔のずれは切れても戻らず、つなぎ直した後の呼吸はそのずれの上で動く"),
     (f"{SRC}/m5stack_avatar.py", '_LIMITS = {"weight"', '_LIMITS = {"rotation": (0, 3600), "weight"',
      "apps2", "顔の開き、大きさは範囲の端に止めるが、位置と向きは止めず、x だけの位置と文字の値は無視する"),

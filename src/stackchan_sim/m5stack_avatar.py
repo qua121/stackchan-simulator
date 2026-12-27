@@ -6,14 +6,14 @@ Independent implementation of the state behind the default face in
 (0.1 deg), a weight (0..100: how far the eyelid or the mouth is open) and a size
 (-100..100). The browser only draws them (``web/static/js/face_renderer.js``).
 
-Not modelled: the decorations of the angry and sad faces.
+The firmware also contains decorations for anger and sweat, but never shows them.
 """
 
 from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass
 
 # Emotion -> (eyelid weight, rotation of the left eye). The right eye is given the
 # opposite rotation. As negative ones count as 0, only one of the eyes ever turns.
@@ -40,6 +40,7 @@ _DIZZY_INTERVAL_S = 0.3
 
 
 _LIMITS = {"weight": (0, 100), "size": (-100, 100)}
+_POSITION_LIMIT = 100
 
 
 @dataclass
@@ -60,13 +61,41 @@ class Feature:
                 value = min(max(value, _LIMITS[name][0]), _LIMITS[name][1])
             setattr(self, name, value)
 
+    def move_down(self, distance: int) -> None:
+        """Move it from the limited position."""
+        limit = _POSITION_LIMIT
+        self.x, self.y = (min(max(value, -limit), limit) for value in (self.x, self.y))
+        self.y += distance
+
+
+@dataclass
+class Mouth(Feature):
+    """It turns about where its centre was when it was given the rotation.
+
+    That is the centre of a mouth with the weight ``pivot`` and the same upper left corner.
+    """
+
+    pivot: int = 0
+
+    def __post_init__(self) -> None:
+        self._drawn = self.weight
+
+    def set(self, **values: int) -> None:
+        if "rotation" in values:
+            self.pivot = self._drawn  # the device looks at its size on the screen
+        super().set(**values)
+
+    def draw(self) -> dict[str, int]:
+        self._drawn = self.weight
+        return asdict(self)
+
 
 class Avatar:
     def __init__(self, rng: random.Random | None = None):
         self._rng = rng or random.Random()
         self.left_eye = Feature(weight=100)
         self.right_eye = Feature(weight=100)
-        self.mouth = Feature()
+        self.mouth = Mouth()
         self.dizzy = False  # spirals instead of eyes; no blinking
         self._dizzy_since: float | None = None
         self._affection_ends = 0.0
@@ -75,8 +104,9 @@ class Avatar:
         self.talkers = 0  # callers that currently want the mouth to move
         self._idle_since: float | None = None  # None while not idle
         self._breath = 0  # how far it has moved the face
-        self._next_blink: float | None = None
-        self._blinks = False
+        self._next_blink: float | None = None  # when the eyelids move; None while not idle
+        # Weights of the eyes to go back to; None while they are open.
+        self._open_weights: tuple[int, int] | None = None
         self._next_mouth: float | None = None  # None while silent
         self._mouth_is_open = False
         self._next_idle_change: float | None = None  # None while not idle
@@ -85,16 +115,14 @@ class Avatar:
         weight, rotation = _EMOTIONS[name]
         self.left_eye.set(weight=weight, rotation=rotation)
         self.right_eye.set(weight=weight, rotation=-rotation)
+        if self._open_weights is not None:
+            self._open_weights = (weight, weight)
 
     def freeze(self) -> None:
         """Stop breathing, blinking and talking, and stay as this left the face."""
-        for name in ("left_eye", "right_eye", "mouth"):
-            feature = getattr(self, name)
-            feature.set(y=feature.y + self._breath)
-            if self._blinks and name != "mouth":
-                feature.set(weight=_BLINK_WEIGHT)
         self._idle_since = self._next_mouth = None
-        self._breath, self._blinks = 0, False
+        self._breath = 0
+        self._next_blink = self._open_weights = None
         self.talkers = 0
 
     def show_affection(self, seconds: float, *, blush: bool = True) -> None:
@@ -139,29 +167,30 @@ class Avatar:
         speaking = speaking or self.talkers > 0
         self._move_mouth(t, speaking)
         self._change_idle_face(t, idle and not speaking and not attentive)
-        if not idle:
-            self._idle_since = None
-            self._breath, self._blinks = 0, False
-            return {
-                name: dict(vars(getattr(self, name)))
-                for name in ("left_eye", "right_eye", "mouth")
-            }
-        if self._idle_since is None:
-            self._idle_since = t
-            self._next_blink = None
-        breath_t = (t - self._idle_since) // _BREATH_STEP_S * _BREATH_STEP_S
-        self._breath = int(
-            _BREATH_AMPLITUDE * math.sin(2 * math.pi * breath_t / _BREATH_CYCLE_S)
-        )
-        self._blinks = self._blinking(t) and not self.dizzy
-        result = {}
-        for name in ("left_eye", "right_eye", "mouth"):
-            feature = replace(getattr(self, name))
-            feature.set(y=feature.y + self._breath)
-            if self._blinks and name != "mouth":
-                feature.weight = _BLINK_WEIGHT
-            result[name] = vars(feature)
-        return result
+        if idle:
+            if self._idle_since is None:
+                self._idle_since = t
+            breath_t = (t - self._idle_since) // _BREATH_STEP_S * _BREATH_STEP_S
+            self._breathe(
+                int(_BREATH_AMPLITUDE * math.sin(2 * math.pi * breath_t / _BREATH_CYCLE_S))
+            )
+            self._blink(t)
+        elif self._idle_since is not None:
+            self._idle_since = self._next_blink = None
+            self._breathe(0)
+            self._open_eyes()
+        return {
+            "left_eye": asdict(self.left_eye),
+            "right_eye": asdict(self.right_eye),
+            "mouth": self.mouth.draw(),
+        }
+
+    def _breathe(self, offset: int) -> None:
+        """Move the face by the change only: what else has moved it meanwhile counts."""
+        if offset != self._breath:
+            for feature in (self.left_eye, self.right_eye, self.mouth):
+                feature.move_down(offset - self._breath)
+            self._breath = offset
 
     def _change_idle_face(self, t: float, idle: bool) -> None:
         """Now and then look aside or twist the mouth a little, or undo it."""
@@ -187,10 +216,23 @@ class Avatar:
             self.right_eye.set(x=0, y=0, size=0)
             self.mouth.set(x=0, y=0, rotation=0, weight=0)
 
-    def _blinking(self, t: float) -> bool:
-        if self._next_blink is None or t >= self._next_blink + _BLINK_CLOSED_S:
+    def _blink(self, t: float) -> None:
+        if self._next_blink is None:
+            self._next_blink = t + _BLINK_OPEN_S
+        if self.dizzy or t < self._next_blink:  # when dizzy it is late, not left out
+            return
+        if self._open_weights is None:
+            self._next_blink = t + _BLINK_CLOSED_S
+            self._open_weights = (self.left_eye.weight, self.right_eye.weight)
+            self.left_eye.weight = self.right_eye.weight = _BLINK_WEIGHT
+        else:
             self._next_blink = t + _BLINK_OPEN_S + self._rng.uniform(0.0, 0.5)
-        return t >= self._next_blink
+            self._open_eyes()
+
+    def _open_eyes(self) -> None:
+        if self._open_weights is not None:
+            self.left_eye.weight, self.right_eye.weight = self._open_weights
+            self._open_weights = None
 
     def _move_mouth(self, t: float, speaking: bool) -> None:
         if not speaking:

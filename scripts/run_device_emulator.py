@@ -6,7 +6,7 @@
 
     uv run python scripts/run_device_emulator.py [--host H] [--port P]
         [--dashboard-port P] [--firmware NAME] [--profile NAME] [--speed N]
-        [--no-idle-motion] [--no-browser] [--memory-file FILE | --no-memory]
+        [--no-idle-motion] [--camera FILE] [--no-browser] [--memory-file FILE | --no-memory]
 
 例(外部アプリからの利用):
     curl "http://127.0.0.1/speech?say=こんにちは"
@@ -27,6 +27,7 @@ from stackchan_sim import params
 from stackchan_sim.console import print_safely
 from stackchan_sim.emulator import FIRMWARES, Emulator
 from stackchan_sim.web import ai_stackchan_ex, llm
+from stackchan_sim.web.m5stack_camera import Camera
 
 
 #: Where the robot's settings are kept between runs (not under version control).
@@ -52,6 +53,8 @@ def main() -> None:
                     help="機体構成 (m5stack は M5Stack 製品版。既定は %(default)s)")
     ap.add_argument("--speed", type=int, default=1, choices=range(1, 101), metavar="N",
                     help="実際の N 倍の速さで動かす (1〜100。自動テスト用)")
+    ap.add_argument("--camera", type=Path, metavar="FILE",
+                    help="M5Stack 製品版のカメラに写る画像。動いている間に差し替えられる (既定はテスト用の画像)")
     ap.add_argument("--no-browser", action="store_true",
                     help="ブラウザを開かない (画面のない環境用)")
     ap.add_argument("--memory-file", type=Path, default=MEMORY_FILE,
@@ -60,6 +63,10 @@ def main() -> None:
     ap.add_argument("--no-memory", action="store_true",
                     help="設定を残さず、初期値で起動する")
     args = ap.parse_args()
+    try:
+        Camera(args.camera)
+    except (OSError, ValueError) as exc:
+        ap.error(f"--camera の画像を読めません: {exc}")
 
     is_ex = args.firmware == "ai-stackchan-ex"
     live_url = os.environ.get("STACKCHAN_LIVE_URL") or None
@@ -76,6 +83,7 @@ def main() -> None:
         dashboard_port=args.dashboard_port,
         chat_backend=llm.from_env(ai_stackchan_ex.DEFAULT_MODEL) if is_ex else llm.from_env(),
         live_url=live_url,
+        camera_file=args.camera,
         memory_file=None if args.no_memory else args.memory_file,
     )
     try:

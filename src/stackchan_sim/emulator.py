@@ -32,6 +32,7 @@ from .web.esp32_http import DeviceHttpProtocol
 from .web.contract import FIRMWARES, Status
 from .web.device_memory import DeviceMemory
 from .web.listening import address, listen, run_precisely
+from .web.m5stack_camera import Camera
 from .web.server import ConnectionManager, create_app
 from .web.simloop import SimLoop
 
@@ -81,7 +82,8 @@ class Emulator:
     that is open, whose radio is a WebSocket of the dashboard's server. The
     ``espnow_...`` options are what its ESPNOW.REMOTE app asks for on its screen;
     ``wifi_networks`` are those that its setup app finds, each ``(ssid, password, fault)``
-    as in ``web.m5stack_wifi.WifiNetwork``.
+    as in ``web.m5stack_wifi.WifiNetwork``. The product's camera sees the picture in
+    ``camera_file``, which may change meanwhile, or else a test picture.
     """
 
     def __init__(
@@ -102,6 +104,7 @@ class Emulator:
         espnow_channel: int = 1,
         espnow_id: int = 1,
         wifi_networks: Iterable[tuple] = (),
+        camera_file: Path | str | None = None,
     ) -> None:
         if firmware not in FIRMWARES:
             raise ValueError(f"unknown firmware: {firmware!r}")
@@ -113,6 +116,8 @@ class Emulator:
             memory=DeviceMemory(memory_file),
             firmware=firmware,
         )
+        if camera_file is not None:
+            self._sim.camera = Camera(Path(camera_file))
         if idle_motion:
             self._sim.set_mode(contract.MODE_IDLE)
         self._host = host

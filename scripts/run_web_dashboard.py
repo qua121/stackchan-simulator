@@ -5,7 +5,7 @@
         [--server-url URL | --chat-url URL | --chat-config-url URL | --app {espnow,dance,setup}]
         [--espnow-role {receiver,sender}] [--espnow-channel N] [--espnow-id N]
         [--wifi SSID [PASSWORD [FAULT]]]
-        [--chat-token TOKEN] [--no-browser]
+        [--chat-token TOKEN] [--camera FILE] [--no-browser]
         [--memory-file FILE | --no-memory]
 
 M5Stack 製品版の MCP ツールも /mcp で使えます。--server-url を付けると、製品版の本体として
@@ -31,6 +31,7 @@ from stackchan_sim.console import print_safely
 from stackchan_sim.web import contract, listening, m5stack_apps, m5stack_mcp, m5stack_radio, m5stack_wifi
 from stackchan_sim.web.device_memory import DeviceMemory
 from stackchan_sim.web.m5stack_agent import AgentClient
+from stackchan_sim.web.m5stack_camera import Camera
 from stackchan_sim.web.m5stack_remote import RemoteClient
 from stackchan_sim.web.server import ConnectionManager, create_app
 from stackchan_sim.web.simloop import SimLoop
@@ -90,6 +91,8 @@ def main() -> None:
     ap.add_argument("--chat-token", default="",
                     help="会話サーバーに送る認証の文字列 (ないときは送らない。"
                          "設定サーバーが文字列を返したら、そちらを使う)")
+    ap.add_argument("--camera", type=Path, metavar="FILE",
+                    help="M5Stack 製品版のカメラに写る画像。動いている間に差し替えられる (既定はテスト用の画像)")
     ap.add_argument("--no-browser", action="store_true",
                     help="ブラウザを開かない (画面のない環境用)")
     ap.add_argument("--memory-file", type=Path, default=MEMORY_FILE,
@@ -105,6 +108,10 @@ def main() -> None:
         networks = [m5stack_wifi.WifiNetwork("stackchan-test", "password")]
         print("つながる Wi-Fi: 名前 stackchan-test、パスワード password")
 
+    try:
+        camera = Camera(args.camera)
+    except (OSError, ValueError) as exc:
+        ap.error(f"--camera の画像を読めません: {exc}")
     try:
         sock = listening.listen(args.host, args.port)
     except OSError as exc:
@@ -124,6 +131,7 @@ def main() -> None:
     )
     memory = DeviceMemory(None if args.no_memory else args.memory_file)
     sim = SimLoop(manager.broadcast, profile=profile, memory=memory)
+    sim.camera = camera
     remote = RemoteClient(sim, args.server_url) if args.server_url else None
     agent = None
     if args.chat_url or args.chat_config_url:

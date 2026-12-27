@@ -26,7 +26,7 @@ export class SpeechIO {
     if (!this.ttsEnabled && this.ttsSupported) window.speechSynthesis.cancel();
   }
 
-  // テレメトリの speech_text を受け取り、新規発話のみ読み上げる（毎フレーム重複回避）。
+  // テレメトリの spoken_text を受け取り、新規発話のみ読み上げる（毎フレーム重複回避）。
   syncSpeech(text) {
     if (!this.ttsEnabled || !this.ttsSupported) return;
     if (!text) { this._lastSpoken = ''; return; }   // 発話終了でリセット

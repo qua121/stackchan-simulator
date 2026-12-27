@@ -2,12 +2,13 @@
 
     uv run python evaluation/compat_check.py [--json artifacts/compat.json]
 
-1項目が1つの動作で、結果は「一致」「不一致」「未対応」。点数は 一致 / 全項目。
+1項目が1つの動作で、結果は「一致」「不一致」「未対応」。点数は 一致 / 全項目で、対象ごとにも出す。
 期待値は次の版の公式コードから書いた。シミュレータのコードや tests/ からは写さない。
 
     robo8080/AI_StackChan2 3022de6   M5Unified_AI_StackChan/src/main.cpp
     m5stack/StackChan 0ba4c6b        firmware/main
     78/xiaozhi-esp32 v2.5.2          main/mcp_server.cc
+    ronron-gh/AI_StackChan_Ex 3e52c1b  firmware/src (ex_check.py)
 
 部分ごとに別のプロセスで並行に動かす。--part で一部だけ、--port で使うポートの先頭を
 変えられる。項目の決まりは evaluation/規則.md を参照。
@@ -809,8 +810,8 @@ PARTS = {"ai2": ai2, "product": product, "motion": motion_error, "pace": pace,
          "scenario3": lambda: scenario("scenario_check_3.py"),
          "scenario4": lambda: scenario("scenario_check_4.py"),
          "scenario5": lambda: scenario("scenario_check_5.py"),
-         "detail": lambda: scenario("detail_check.py")}
-ALONE = ("scenario", "scenario2", "scenario3", "scenario4", "scenario5")  # 重いので、ほかの部分が終わってから1つずつ動かす
+         "detail": lambda: scenario("detail_check.py"), "ex": lambda: scenario("ex_check.py")}
+ALONE = ("ex", "scenario", "scenario2", "scenario3", "scenario4", "scenario5")  # 重いので、ほかの部分が終わってから1つずつ動かす
 
 
 async def run_part(name, port):
@@ -837,6 +838,11 @@ async def run_all(names, port):
     }
 
 
+def target(area):
+    """点数を分けて出す対象。"""
+    return "AI_StackChan_Ex" if "AI_StackChan_Ex" in area else "AI_StackChan2 と M5Stack 製品版"
+
+
 def report(result):
     areas = {}
     for r in result["items"]:
@@ -845,8 +851,10 @@ def report(result):
     for area, count in [*areas.items(), ("合計", total)]:
         n = sum(count.values())
         print(f"{area}: 一致 {count['一致']} / 不一致 {count['不一致']} / 未対応 {count['未対応']} / 計 {n}")
-    if result["items"]:
-        print(f"点数: {100 * total['一致'] / len(result['items']):.1f}%")
+    for name in sorted({target(r["area"]) for r in result["items"]}):
+        states = [r["state"] for r in result["items"] if target(r["area"]) == name]
+        n = states.count("一致")
+        print(f"点数 ({name}): {n} / {len(states)} ({100 * n / len(states):.1f}%)")
     for state in ("不一致", "未対応"):
         for r in result["items"]:
             if r["state"] == state:

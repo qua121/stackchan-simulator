@@ -1,8 +1,9 @@
 """Settings that outlast a restart, as in the device's flash memory.
 
-AI_StackChan2 keeps the values of ``/setting`` and the role, and the official M5Stack
-product its name, volume and brightness. The devices also keep the API keys; the simulator does not,
-because the file is plain text.
+AI_StackChan2 keeps the values of ``/setting`` and the role, AI_StackChan_Ex the role,
+its long-term memory and ``/config``, and the official M5Stack product its name, volume
+and brightness. The devices also keep the API keys and the Wi-Fi password; the simulator
+does not, because the file is plain text.
 """
 
 from __future__ import annotations
@@ -25,6 +26,9 @@ _DEFAULTS: dict[str, int | bool | str] = {
     "output_volume": 70,  # 0-100; the product's own, unlike AI_StackChan2's "volume"
     "brightness": 75,  # 0-100
     "assets_url": "",
+    "ex_role": "",  # AI_StackChan_Ex; "" is its default role
+    "ex_user_info": "",
+    "ex_config": "",  # JSON without the secrets; "" until something is saved
     "uuid": "",  # random; made when it is first needed
 }
 

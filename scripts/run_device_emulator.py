@@ -1,11 +1,11 @@
 """実機互換モードで仮想スタックチャンを起動する。
 
-ダッシュボード(既定 :8000) と AI_StackChan2 互換 HTTP API(既定 :80) を、同一の
+ダッシュボード(既定 :8000) と、AI_StackChan2 か AI_StackChan_Ex の互換 HTTP API(既定 :80) を、同一の
 シミュレーションを共有して同時に起動します。互換APIに送られた /face や /speech は
 ダッシュボードの3D/顔表示にそのまま反映されます。
 
     uv run python scripts/run_device_emulator.py [--host H] [--port P]
-        [--dashboard-port P] [--profile NAME] [--speed N]
+        [--dashboard-port P] [--firmware NAME] [--profile NAME] [--speed N]
         [--no-idle-motion] [--no-browser] [--memory-file FILE | --no-memory]
 
 例(外部アプリからの利用):
@@ -23,8 +23,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from stackchan_sim import params
-from stackchan_sim.emulator import Emulator
-from stackchan_sim.web import llm
+from stackchan_sim.emulator import FIRMWARES, Emulator
+from stackchan_sim.web import ai_stackchan_ex, llm
 
 
 #: Where the robot's settings are kept between runs (not under version control).
@@ -35,9 +35,11 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=80,
-                    help="AI_StackChan2 互換 API のポート (実機は 80)")
+                    help="互換 API のポート (実機は 80)")
     ap.add_argument("--dashboard-port", type=int, default=8000,
                     help="ダッシュボードのポート")
+    ap.add_argument("--firmware", choices=FIRMWARES, default=FIRMWARES[0],
+                    help="互換 API を再現するファームウェア (既定は %(default)s)")
     ap.add_argument("--no-idle-motion", action="store_true",
                     help="待機中の首の動きを止めて起動する (手動モード)")
     ap.add_argument("--profile", choices=params.MASS_PROFILES,
@@ -54,14 +56,16 @@ def main() -> None:
                     help="設定を残さず、初期値で起動する")
     args = ap.parse_args()
 
+    is_ex = args.firmware == "ai-stackchan-ex"
     emulator = Emulator(
+        firmware=args.firmware,
         profile=args.profile,
         idle_motion=not args.no_idle_motion,
         speed=args.speed,
         host=args.host,
         port=args.port,
         dashboard_port=args.dashboard_port,
-        chat_backend=llm.from_env(),
+        chat_backend=llm.from_env(ai_stackchan_ex.DEFAULT_MODEL) if is_ex else llm.from_env(),
         memory_file=None if args.no_memory else args.memory_file,
     )
     try:

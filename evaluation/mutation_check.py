@@ -19,9 +19,17 @@ SRC = "src/stackchan_sim"
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/arduino_json.py", 'raise DeserializationError("TooDeep")', "pass",
+     "ex", "読めない JSON は、理由を付けて 400 で断る"),
+    (f"{SRC}/web/ai_stackchan_ex/config.py", "type(value) is int and", "isinstance(value, (int, float)) and",
+     "ex", "MCP サーバーの書き間違いを、決まった文で断る"),
+    (f"{SRC}/web/ai_stackchan_ex/robot.py", "_MAX_HISTORY = 20", "_MAX_HISTORY = 22",
+     "ex", "会話の履歴は20個まで。1個ずつ古い方から捨てる"),
+    (f"{SRC}/web/ai_stackchan_ex/robot.py", "                self.role,\n", "                DEFAULT_ROLE,\n",
+     "ex", "新しい役割は、再起動してから LLM に届く。会話の続きは役割を変えても残る"),
     (f"{SRC}/web/device_memory.py", "self.store(uuid=str(uuid4()))", "return str(uuid4())",
      "scenario4", "接続の見出しで名乗る内容が、つなぎ直しと再起動の後も同じ"),
-    (f"{SRC}/web/compat.py", "_BODY_WAIT_S = 1.0", "_BODY_WAIT_S = 20.0",
+    (f"{SRC}/web/device_http.py", "_BODY_WAIT_S = 1.0", "_BODY_WAIT_S = 20.0",
      "scenario4", "役割を送る途中で本文が止まる"),
     (f"{SRC}/web/esp32_http.py", "            line = b\"\".join(\n                bytes([c]) if c < 0x80 else b\"%%%02X\" % c for c in line\n            )\n", "",
      "detail", "URL に日本語をそのまま書いた要求を受ける"),
@@ -86,7 +94,7 @@ MUTATIONS = [
      "product", "リマインダーの通知音"),
     (f"{SRC}/web/simloop.py", "_SLEEP_AFTER_S = 300.0", "_SLEEP_AFTER_S = 280.0",
      "product", "300秒触らないと眠る"),
-    (f"{SRC}/web/compat.py", '  <meta charset="UTF-8">\n', '<meta charset="UTF-8">\n',
+    (f"{SRC}/web/device_http.py", '  <meta charset="UTF-8">\n', '<meta charset="UTF-8">\n',
      "ai2", "/chat の HTML の見出し部分が実機と同じ"),
     (f"{SRC}/web/simloop.py", "_PREVIEW_S = 6.0", "_PREVIEW_S = 5.0",
      "product", "利用者向けツール self.screen.preview_image"),

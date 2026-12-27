@@ -6,7 +6,8 @@ model can be swapped without code changes:
 
     STACKCHAN_LLM_BASE_URL   root URL; ``/v1/chat/completions`` is appended
     STACKCHAN_LLM_API_KEY    Bearer token
-    STACKCHAN_LLM_MODEL      model name (default: ``gpt-4o-mini``)
+    STACKCHAN_LLM_MODEL      model name (default: ``gpt-4o-mini``;
+                             ``gpt-4o`` for AI_StackChan_Ex)
 
 Works with AnythingLLM's "Generic OpenAI" wrapper, OpenAI itself, or a local
 M5 LLM Module gateway. When env vars are unset, :func:`chat_from_env` returns
@@ -60,16 +61,20 @@ class OpenAICompatChat:
     def __init__(self, base_url: str, api_key: str, model: str, *, timeout: float = 65.0):
         self._url = base_url.rstrip("/") + "/v1/chat/completions"
         self._api_key = api_key
-        self._model = model
+        self.model = model
         self._timeout = timeout
 
-    async def __call__(self, messages: list[dict[str, str]]) -> str | None:
+    async def post(self, document: dict[str, Any]) -> httpx.Response:
+        """Send a whole request, whatever the answer."""
         async with httpx.AsyncClient(timeout=self._timeout) as client:
-            resp = await client.post(
+            return await client.post(
                 self._url,
                 headers={"Authorization": f"Bearer {self._api_key}"},
-                json={"model": self._model, "messages": messages},
+                json=document,
             )
+
+    async def __call__(self, messages: list[dict[str, str]]) -> str | None:
+        resp = await self.post({"model": self.model, "messages": messages})
         # The device reads no other answers, not even other successful ones.
         if resp.status_code not in (200, 301) or not resp.content:
             raise httpx.HTTPStatusError(
@@ -88,11 +93,11 @@ def _first_value(text: str) -> object:
     return json.JSONDecoder().raw_decode(text.lstrip(" \t\r\n"))[0]
 
 
-def chat_from_env() -> OpenAICompatChat | None:
+def chat_from_env(default_model: str = "gpt-4o-mini") -> OpenAICompatChat | None:
     """Build an OpenAI-compatible chat backend from env, or None if unconfigured."""
     base = os.environ.get("STACKCHAN_LLM_BASE_URL")
     key = os.environ.get("STACKCHAN_LLM_API_KEY")
     if not base or not key:
         return None
-    model = os.environ.get("STACKCHAN_LLM_MODEL", "gpt-4o-mini")
+    model = os.environ.get("STACKCHAN_LLM_MODEL", default_model)
     return OpenAICompatChat(base, key, model)

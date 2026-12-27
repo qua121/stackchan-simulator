@@ -324,3 +324,32 @@ def test_only_some_speech_is_kept() -> None:
         assert 1.2 < left < 1.4  # 22 packets of 60 ms and the one that is played
 
     _talk(scenario)
+
+
+def test_an_alert_with_the_name_of_a_status_looks_like_it() -> None:
+    async def scenario(server: Server) -> None:
+        for status, led, mouths in (("Speaking...", (0, 0, 50), 1), ("Standby", (0, 0, 0), 0)):
+            await server.say(type="alert", status=status, message="m", emotion="neutral")
+            for _ in range(200):  # the LED fades
+                server.sim._tick(1)
+            assert server.sim.leds[0] == led
+            assert server.sim.avatar.talkers == mouths
+            assert server.sim.speech_text == "m"
+
+    _talk(scenario)
+
+
+def test_speech_that_ends_while_a_tool_runs_does_not_restart_listening() -> None:
+    async def scenario(server: Server) -> None:
+        async def tool() -> None:
+            await asyncio.sleep(0.2)
+
+        server.sim.main_task.schedule(tool)
+        await server.say(type="tts", state="start")
+        await server.say(type="llm", emotion="happy")
+        await server.say(type="tts", state="stop")
+        await asyncio.sleep(0.3)
+        assert [m["type"] for m in server.sent].count("listen") == 1
+        assert server.sim.expression == contract.EXPRESSION_NEUTRAL
+
+    _talk(scenario)

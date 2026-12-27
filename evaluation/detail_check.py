@@ -420,6 +420,66 @@ async def broken_counts():
     want = spring_at(0.7, 0, 60, 20, 9)
     return abs(r.yaw - want) < 4, (round(r.yaw, 1), round(want, 1))
 
+class Linked:
+    """サーバーにつながった遠隔操作の本体。"""
+
+    async def __aenter__(self):
+        links = asyncio.Queue()
+
+        async def server(ws):
+            links.put_nowait(ws)
+            await ws.wait_closed()
+
+        self.sim = SimLoop(ignore, profile="m5stack")
+        self.server = await serve(server, "127.0.0.1", 0)
+        port = self.server.sockets[0].getsockname()[1]
+        self.client = RemoteClient(self.sim, f"http://127.0.0.1:{port}")
+        self.task = asyncio.create_task(self.client.run())
+        self.ws = await asyncio.wait_for(links.get(), 5)
+        await self.ws.recv()  # 挨拶
+        return self
+
+    async def __aexit__(self, *_):
+        self.task.cancel()
+        await asyncio.gather(self.task, return_exceptions=True)
+        self.server.close()
+
+    async def names_after(self, *messages):
+        """続けて送ったあとの本体の名前。20ミリ秒の境目に当たることがあるので、5回試す。"""
+        names = []
+        for _ in range(5):
+            for message in messages:
+                await self.ws.send(message)
+            await asyncio.sleep(0.1)
+            names.append(self.sim.memory["device_name"])
+        return names
+
+
+@item(REMOTE, "続けて届いた命令は、16個までしかためない", "hal_ws_avatar.cpp:491-498, 598-605")
+async def queue_count():
+    async with Linked() as r:
+        names = await r.names_after(*(encode(13, b"n%d" % i) for i in range(1, 31)))
+        return "n16" in names, names
+
+
+@item(REMOTE, "続けて届いた命令は、合わせて 256 KB までしかためない", "hal_ws_avatar.cpp:491-498")
+async def queue_bytes():
+    async with Linked() as r:
+        big = encode(24, b"x" * 200_000)  # 24 は何もしない命令
+        names = await r.names_after(encode(13, b"a"), big, encode(13, b"b" + bytes(80_000)))
+        fits = await r.names_after(encode(13, b"a"), big, encode(13, b"b" + bytes(50_000)))
+        return "a" in names and set(fits) == {"b"}, (names, fits)
+
+
+@item(REMOTE, "Heartbeat Timeout の文は、押すと消える", "toast.cpp:76, hal_ws_avatar.cpp:172-175")
+async def close_toast():
+    async with Linked() as r:
+        await asyncio.sleep(10.3)
+        shown = r.sim.toast
+        await r.client.press("toast")
+        return (shown, r.sim.toast) == ("Heartbeat Timeout", ""), (shown, r.sim.toast)
+
+
 # ------------------------------------------------------------------ 会話
 class Talk:
     """会話サーバーと、つながった本体。"""
@@ -550,6 +610,36 @@ async def tool_blocks():
         late = [m["type"] for m in t.sent].count("abort")
         got = before, after, early, late
         return got == ("listening", "speaking", 0, 1), got
+
+
+@item(TALK, "写真を撮る間に発話が始まって終わると、表示は最後の状態だけに従う", "application.cc Run, HandleStateChangedEvent")
+async def merged_states():
+    async with Talk() as t, Vision(0.6) as url:
+        await t.connect()
+        t.sim.vision_service = (url, "")
+        await t.call("self.camera.take_photo", question="?")
+        for message in ({"type": "tts", "state": "start"}, {"type": "llm", "emotion": "happy"},
+                        {"type": "tts", "state": "stop"}):
+            await t.say(0, **message)
+        t.audio.clear()
+        await asyncio.sleep(0.9)
+        listens = sum(m["type"] == "listen" for m in t.sent)
+        got = t.sim.conversation, listens, t.audio, t.sim.expression
+        return got == ("listening", 1, [], 0), got
+
+
+@item(TALK, "alert の題名が状態の名前なら、LED、口、待機中の動きが変わる", "application.cc Alert, stackchan_display.cc:490-568 SetStatus")
+async def alert_status():
+    async with Talk() as t:
+        await t.connect()
+        got = []
+        for status in ("Speaking...", "Standby", "Listening...", "Speaking..", "Speaking...", "Hi"):
+            await t.say(0.4, type="alert", status=status, message="m", emotion="neutral")
+            sim = t.sim
+            got.append((sim.leds[0], sim.avatar.talkers, sim.idle_paused, sim.speech_text))
+        want = [((0, 0, 50), 1, True, "m"), ((0, 0, 0), 0, False, "m"), ((0, 50, 0), 0, True, "m"),
+                ((0, 50, 0), 0, True, "m"), ((0, 0, 50), 1, True, "m"), ((0, 0, 50), 1, True, "m")]
+        return got == want, got
 
 
 @item(TALK, "self.reboot は返事を返さず、1秒後に切断し、その1秒後に再起動する", "mcp_server.cc self.reboot, application.cc:1192-1206")

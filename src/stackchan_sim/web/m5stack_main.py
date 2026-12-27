@@ -41,8 +41,12 @@ class MainTask:
     async def settle(self, timeout: float) -> None:
         """Wait until there is nothing to do, or until ``timeout``."""
         end = asyncio.get_running_loop().time() + timeout
-        while (self.busy or self._jobs) and asyncio.get_running_loop().time() < end:
+        while self._has_work() and asyncio.get_running_loop().time() < end:
             await asyncio.sleep(0.001)
+
+    def _has_work(self) -> bool:
+        woken = self._wake is not None and self._wake.is_set()
+        return self.busy or bool(self._jobs) or woken
 
     def restart(self) -> None:
         """Forget all jobs. One that calls this itself is finished."""

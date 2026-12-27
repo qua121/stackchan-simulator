@@ -9,12 +9,14 @@ server can be tested without the robot. Written for this project from the behavi
 
 Differences from the device:
 
-* The address of the server is given directly. The device asks a configuration server
-  for it, which may also choose MQTT; activating the device there is not simulated.
+* The address of the server is given directly, or a configuration server that the user
+  names is asked for it (:mod:`.m5stack_activation`). The device uses MQTT if that server
+  offers it; here that isn't possible, and WebSocket is used if it is offered as well.
 * Audio stays Opus on its way: the dashboard's page records and plays it. While no page
   sends sound, the server hears silence.
-* Nothing wakes it by voice, characters missing from the font are not requested, and
-  notifications ("notify") are ignored.
+* Nothing wakes it by voice, and characters missing from the font are not requested.
+* Notifications ("notify") are ignored. The device plays them only while idle, when its
+  WebSocket is closed, so that they can only reach it by MQTT.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ import contextlib
 import functools
 import json
 import logging
+import struct
 import time
 from collections import deque
 from collections.abc import Callable
@@ -31,7 +34,8 @@ from collections.abc import Callable
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
-from . import cjson, contract, m5stack_firmware, m5stack_mcp
+from . import cjson, contract, m5stack_activation, m5stack_firmware, m5stack_mcp
+from .m5stack_main import current_task
 from .proxy import proxy_for
 from .simloop import SimLoop
 from .traffic import CHANNEL_AGENT
@@ -58,6 +62,22 @@ _STATUS_LEDS = {_STANDBY: (0, 0, 0), _LISTENING: (0, 50, 0), _SPEAKING: (0, 0, 5
 
 NOT_CONNECTED_TEXT = "Unable to connect to service, please try again later"
 TIMEOUT_TEXT = "Waiting for response timeout"
+NO_SERVER_TEXT = "Looking for available service"
+CHECKING_TEXT = "Checking for new version..."
+CHECK_FAILED_TEXT = "Check for new version failed, will retry in {} seconds: {}"
+ACTIVATION_TEXT = "Activation"
+LOADING_TEXT = "Logging in..."
+
+_CHECKS = 10  # of the configuration server, if it can't be reached
+_FIRST_RETRY_S = 10  # doubled each time
+_ACTIVATION_TRIES = 10
+_ACTIVATION_WAIT_S, _ACTIVATION_REFUSED_S = 3.0, 10.0
+_MAX_CHALLENGE_ROUNDS = 3
+_RETRY_STEP_S = 1.0
+
+# Headers of a packet of sound in the versions 2 and 3 of the protocol: version, type,
+# reserved, timestamp and size; type, reserved and size.
+_SOUND_HEADERS = {2: struct.Struct("!HHIII"), 3: struct.Struct("!BBH")}
 
 #: Emotions of the server -> the face; others look neutral.
 _FACES = {
@@ -79,11 +99,17 @@ class AgentClient:
     unless it is speaking already.
     """
 
-    def __init__(self, sim: SimLoop, server_url: str, token: str = ""):
+    def __init__(self, sim: SimLoop, server_url: str = "", token: str = "", config_url: str = ""):
+        """Talk with ``server_url``, or with the server that ``config_url`` names."""
         self._sim = sim
-        self._server_url = server_url
-        # Like the device, a bare token is sent as a bearer token.
-        self._token = token if not token or " " in token else f"Bearer {token}"
+        #: What the configuration server said last; the device keeps it over a restart.
+        self._settings: dict[str, str | int] = {"url": server_url, "token": token}
+        self._version = 1  # of the protocol
+        self._config_url = config_url
+        self._has_server = not config_url  # whether the device knows its server
+        self._needs_binding = False
+        self._activation: asyncio.Task | None = None
+        self._restarted = asyncio.Event()
         self._ws: ClientConnection | None = None
         self._greeted = False  # whether _ws has answered the hello in time
         self._session_id = ""
@@ -103,12 +129,22 @@ class AgentClient:
         sim.main_task.first = self._look_around
         sim.on_reset.append(self._reboot)
         sim.on_hang_up = self._hang_up
-        sim.conversation = contract.CONVERSATION_IDLE
+        sim.conversation = self._first_state
+
+    @property
+    def _first_state(self) -> str:
+        if self._config_url:
+            return contract.CONVERSATION_ACTIVATING
+        return contract.CONVERSATION_IDLE
 
     async def run(self) -> None:
         """Keep the client usable until cancelled, then hang up."""
         try:
-            await asyncio.Event().wait()
+            while True:
+                self._restarted.clear()
+                if self._config_url:
+                    self._activation = self._start(self._activate())
+                await self._restarted.wait()
         finally:
             self._sim.main_task.restart()
             ws, self._ws = self._ws, None
@@ -116,6 +152,101 @@ class AgentClient:
                 task.cancel()
             if ws is not None:
                 await ws.close()
+
+    # -- after a start ------------------------------------------------------- #
+    async def _activate(self) -> None:
+        """Ask the configuration server for the conversation server."""
+        self._has_server = self._needs_binding = False
+        config = await self._check()
+        if self._activation is not asyncio.current_task():
+            return  # restarted by an upgrade
+        if config is not None and self._needs_binding:
+            self._ask_for_binding(config.code)
+        else:
+            self._set_status(LOADING_TEXT)
+            self._has_server = True
+            if config is None or config.websocket is None:
+                self._settings["url"] = ""
+                _log.warning("設定サーバーから WebSocket の接続先を受け取れませんでした。"
+                             "シミュレータは MQTT には対応していません")
+            elif config.has_mqtt:
+                _log.warning("設定サーバーが MQTT も返しました。実機は MQTT を選びますが、"
+                             "シミュレータは WebSocket につなぎます")
+            self._sim.speech_text = ""
+        self._enter(contract.CONVERSATION_IDLE)
+        await self._sim.broadcast_state()
+
+    def _ask_for_binding(self, code: str) -> None:
+        """The device restarts into its set-up app here; the simulator tells the user."""
+        text = "設定サーバーが、この本体の登録を求めています。"
+        if code:
+            text += f"番号: {code} "
+        text += "登録したら顔を押してください"
+        _log.warning(text)
+        self._failed = True  # keeps the text on the screen
+        self._sim.speech_text = _sendable(text)
+
+    async def _check(self) -> m5stack_activation.Config | None:
+        """Ask until there is an answer and no challenge; None if there never is one."""
+        sim, failures, rounds, delay = self._sim, 0, 0, _FIRST_RETRY_S
+        while True:
+            self._set_status(CHECKING_TEXT)
+            await sim.broadcast_state()
+            try:
+                config = await m5stack_activation.fetch(sim, self._config_url)
+            except m5stack_activation.ConfigError as exc:
+                sim.traffic.add(CHANNEL_AGENT, "設定サーバー", response=str(exc), ok=False)
+                failures += 1
+                if failures >= _CHECKS:
+                    return None
+                await self._show_check_error(CHECK_FAILED_TEXT.format(delay, exc))
+                for _ in range(delay):
+                    await asyncio.sleep(_RETRY_STEP_S)
+                    if sim.conversation == contract.CONVERSATION_IDLE:
+                        break  # the face was pressed
+                delay *= 2
+                continue
+            failures, delay = 0, _FIRST_RETRY_S
+            self._accept(config)
+            if config.firmware_url:
+                await m5stack_firmware.upgrade(sim, config.firmware_url, config.firmware_version)
+                if self._activation is not asyncio.current_task():
+                    return None
+                sim.upgrading = False
+            self._needs_binding = config.needs_binding
+            if config.needs_binding or config.challenge is None:
+                return config
+            self._set_status(ACTIVATION_TEXT)
+            rounds += 1
+            if rounds > _MAX_CHALLENGE_ROUNDS:
+                self._needs_binding = True
+                return config
+            await sim.broadcast_state()
+            await self._answer_challenge()
+
+    def _accept(self, config: m5stack_activation.Config) -> None:
+        shown = dict(config.websocket or {})
+        if shown.get("token"):
+            shown["token"] = "***"  # nobody else should see it on the dashboard
+        text = json.dumps({"websocket": shown}, ensure_ascii=False)
+        self._sim.traffic.add(CHANNEL_AGENT, "設定サーバー", response=text)
+        self._settings.update(config.websocket or {})
+
+    async def _show_check_error(self, text: str) -> None:
+        self._sim.show_status()
+        self._show_face("neutral")
+        self._sim.alert(_sendable(text), contract.SOUND_ERROR)
+        await self._sim.broadcast_state()
+
+    async def _answer_challenge(self) -> None:
+        for _ in range(_ACTIVATION_TRIES):
+            result = await m5stack_activation.activate(self._sim, self._config_url)
+            if result == m5stack_activation.ACTIVATED:
+                return
+            waiting = result == m5stack_activation.WAITING
+            await asyncio.sleep(_ACTIVATION_WAIT_S if waiting else _ACTIVATION_REFUSED_S)
+            if self._sim.conversation == contract.CONVERSATION_IDLE:
+                return
 
     # -- what the user does -------------------------------------------------- #
     async def press(self) -> None:
@@ -146,12 +277,21 @@ class AgentClient:
             self._pressed = False
             await self._handle_press()
         while self._sounds:
-            await self._send_raw(self._sounds.popleft())
+            await self._send_raw(self._pack(self._sounds.popleft()))
 
     async def _handle_press(self) -> None:
         sim = self._sim
-        if sim.conversation == contract.CONVERSATION_IDLE:
+        if sim.conversation == contract.CONVERSATION_ACTIVATING:
+            if not sim.upgrading:  # the checks go on, but don't wait as long
+                self._enter(contract.CONVERSATION_IDLE)
+        elif sim.conversation == contract.CONVERSATION_IDLE:
             if sim.upgrading:
+                return
+            if not self._has_server:
+                if self._needs_binding and self._activation.done():
+                    self._failed = False
+                    self._enter(contract.CONVERSATION_ACTIVATING)
+                    self._restarted.set()
                 return
             if self._ws is not None and self._greeted:
                 self._enter(contract.CONVERSATION_LISTENING)
@@ -181,29 +321,36 @@ class AgentClient:
             return
         self._hang_up()  # a server that was too slow may still be there
         self._ws, self._greeted = None, False
+        url, token, version = (self._settings.get(name) for name in ("url", "token", "version"))
+        url = url if isinstance(url, str) else ""
+        if self._config_url and not url:
+            await self._show_error(NO_SERVER_TEXT)
+            return
+        if isinstance(version, int) and version != 0:
+            self._version = version
         headers = {
-            "Protocol-Version": "1",
+            "Protocol-Version": str(self._version),
             "Device-Id": m5stack_mcp.MAC,
             "Client-Id": self._sim.memory.uuid,
         }
-        if self._token:
-            headers["Authorization"] = self._token
+        if isinstance(token, str) and token:
+            headers["Authorization"] = token if " " in token else f"Bearer {token}"
         try:
             ws = await connect(
-                self._server_url,
+                url,
                 additional_headers=headers,
                 ping_interval=None,
                 max_size=None,
                 close_timeout=1,
-                proxy=proxy_for(self._server_url),
+                proxy=proxy_for(url),
             )
         except (OSError, ValueError, WebSocketException):  # ValueError: a bad address
-            await self._show_error(f"{NOT_CONNECTED_TEXT}\n{self._server_url}")
+            await self._show_error(f"{NOT_CONNECTED_TEXT}\n{url}")
             return
         self._ws = ws
         hello = {
             "type": "hello",
-            "version": 1,
+            "version": self._version,
             "features": {"mcp": True, "glyph_push": False},
             "transport": "websocket",
             "audio_params": {
@@ -351,7 +498,7 @@ class AgentClient:
         with contextlib.suppress(WebSocketException):
             async for message in ws:
                 if isinstance(message, bytes):
-                    await self._play(message)
+                    await self._play(self._unpack(message))
                     continue
                 try:
                     content = cjson.parse(message)
@@ -367,6 +514,23 @@ class AgentClient:
         if self._ws is ws:
             self._ws = None
         self._sim.main_task.schedule(self._notice_the_end)
+
+    def _pack(self, opus: bytes) -> bytes:
+        """Put the header of this version of the protocol before a packet of sound."""
+        if self._version == 2:
+            return _SOUND_HEADERS[2].pack(2, 0, 0, 0, len(opus)) + opus
+        if self._version == 3:
+            return _SOUND_HEADERS[3].pack(0, 0, len(opus)) + opus
+        return opus
+
+    def _unpack(self, message: bytes) -> bytes:
+        header = _SOUND_HEADERS.get(self._version)
+        if header is None:
+            return message
+        if len(message) < header.size:
+            return b""
+        size = header.unpack_from(message)[-1]
+        return message[header.size : header.size + size]
 
     async def _play(self, opus: bytes) -> None:
         if self._sim.conversation != contract.CONVERSATION_SPEAKING or not opus:
@@ -470,16 +634,19 @@ class AgentClient:
         """Start again as after switching on, without a conversation."""
         ws, self._ws = self._ws, None
         for task in self._tasks:
-            task.cancel()
+            if task is not current_task():  # an upgrade ordered by the configuration server
+                task.cancel()
         if ws is not None:
             self._start(ws.close())
+        self._activation = None
+        self._restarted.set()
         self._microphone = None
         self._sounds.clear()
         self._recording = self._hello = self._pressed = self._greeted = False
         self._failed = self._mouth_moves = self._changed = False
         self._playing_until = 0.0
         self._session_id = ""  # the device keeps it from one conversation to the next
-        self._sim.conversation = contract.CONVERSATION_IDLE
+        self._sim.conversation = self._first_state
 
 
 def _sendable(text: str) -> str:

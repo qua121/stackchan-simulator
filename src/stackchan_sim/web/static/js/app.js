@@ -158,7 +158,7 @@ function handleMessage(msg) {
 const TRAFFIC_MAX = 200;
 const TRAFFIC_CHANNELS = { http: '互換 API', mcp: 'MCP', remote: '遠隔操作', agent: '会話', radio: '無線' };
 const CONVERSATION_LABELS = {
-  idle: '待機中', connecting: '接続中', listening: '聞き取り中', speaking: '話し中',
+  activating: '接続先を確認中', idle: '待機中', connecting: '接続中', listening: '聞き取り中', speaking: '話し中',
 };
 
 function onTraffic({ all, entries }) {

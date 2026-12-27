@@ -6,10 +6,12 @@
 
 import argparse
 import asyncio
+import base64
 import json
 import math
 import re
 import socket
+import struct
 import sys
 import time
 from pathlib import Path
@@ -748,7 +750,7 @@ async def sounds():
         alert = [*t.audio]
         await t.ws.close()
         await asyncio.sleep(0.1)
-        t.client._server_url = "ws://127.0.0.1:1"
+        t.client._settings["url"] = "ws://127.0.0.1:1"
         t.audio.clear()
         await t.press()
         await asyncio.sleep(0.3)
@@ -821,6 +823,181 @@ async def upgrade_in_talk():
         took = time.monotonic() - start
         got = texts[-1], t.sim.speech_text, t.replies(), round(took, 1)
         return got[:3] == ("Upgrade failed", "", []) and 6.8 < took < 7.6, got
+
+
+class Config:
+    """設定サーバー。``answers`` を順に返し、最後の答えは繰り返す。(状態の番号, 本文)"""
+
+    def __init__(self, *answers, activate=(200,)):
+        self.answers, self.activate = list(answers), list(activate)
+        self.asked = []  # (時刻, 経路, 見出し, 本文)
+
+    async def __aenter__(self):
+        async def answer(reader, writer):
+            head = (await reader.readuntil(b"\r\n\r\n")).decode().split("\r\n")
+            headers = {k.lower(): v for k, v in (line.split(": ", 1) for line in head[1:] if line)}
+            body = await reader.readexactly(int(headers.get("content-length", 0)))
+            path = head[0].split()[1]
+            self.asked.append((time.monotonic(), path, headers, body.decode()))
+            if path.endswith("/activate"):
+                status, reply = (self.activate.pop(0) if len(self.activate) > 1 else self.activate[0]), {}
+            else:
+                status, reply = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+            data = json.dumps(reply).encode()
+            writer.write(b"HTTP/1.1 %d X\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (status, len(data)) + data)
+            await writer.drain()
+            writer.close()
+
+        self.server = await asyncio.start_server(answer, "127.0.0.1", 0)
+        self.port = self.server.sockets[0].getsockname()[1]
+        return self
+
+    async def __aexit__(self, *_):
+        self.server.close()
+
+
+class Booted:
+    """設定サーバーに接続先を聞く本体と、その接続先になる会話サーバー。"""
+
+    def __init__(self, config):
+        self.config = config
+
+    async def __aenter__(self):
+        self.links, self.heard = asyncio.Queue(), []
+
+        async def server(ws):
+            self.links.put_nowait(ws)
+            async for message in ws:
+                self.heard.append(message)
+
+        self.server = await serve(server, "127.0.0.1", 0)
+        self.url = f"ws://127.0.0.1:{self.server.sockets[0].getsockname()[1]}/talk"
+        for _, reply in self.config.answers:
+            if "websocket" in reply:
+                reply["websocket"]["url"] = self.url
+        self.audio = []
+
+        async def broadcast(message):
+            if message["type"] == "audio":
+                self.audio.append(message)
+
+        self.sim = SimLoop(broadcast, profile="m5stack")
+        self.client = AgentClient(self.sim, config_url=f"http://127.0.0.1:{self.config.port}/ota/")
+        self.tasks = [asyncio.create_task(self.client.run()), asyncio.create_task(self.sim.run())]
+        return self
+
+    async def __aexit__(self, *_):
+        self.sim.stop()
+        self.tasks[0].cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+        self.server.close()
+
+    async def wait(self, condition, seconds):
+        end = time.monotonic() + seconds
+        while not condition() and time.monotonic() < end:
+            await asyncio.sleep(0.01)
+        return condition()
+
+    async def ready(self):
+        assert await self.wait(lambda: self.sim.conversation == "idle", 5), self.sim.conversation
+
+    async def press(self):
+        self.client._last_press = -math.inf
+        await self.client.press()
+
+
+def websocket(**values):
+    return 200, {"websocket": {"url": "", **values}}
+
+
+@item(TALK, "起動時に本体の情報を設定サーバーへ送り、返った接続先と認証の文字列でつなぐ", "ota.cc SetupHttp, CheckVersion, board.cc GetSystemInfoJson")
+async def ask_config():
+    async with Config(websocket(token="abc")) as config, Booted(config) as device:
+        first = device.sim.conversation
+        await device.ready()
+        await device.press()
+        ws = await asyncio.wait_for(device.links.get(), 5)
+        _, path, headers, body = config.asked[0]
+        body = json.loads(body)
+        got = (first, len(config.asked), path, headers["activation-version"], headers["device-id"] == body["mac_address"],
+               headers["client-id"] == body["uuid"], headers["user-agent"].split("/")[0], headers["accept-language"],
+               body["version"], body["board"]["type"], ws.request.path, ws.request.headers["Authorization"],
+               ws.request.headers["Protocol-Version"])
+        return got == ("activating", 1, "/ota/", "1", True, True, "m5stack-stack-chan", "en-US", 2,
+                       "m5stack-stack-chan", "/talk", "Bearer abc", "1"), got
+
+
+@item(TALK, "設定サーバーが版を 2 か 3 にすると、音の前後に見出しが付く", "websocket_protocol.cc SendAudio, OpenAudioChannel, protocol.h:19-33")
+async def sound_versions():
+    got = []
+    for version, header in ((2, "!HHIII"), (3, "!BBH")):
+        async with Config(websocket(version=version)) as config, Booted(config) as device:
+            await device.ready()
+            await device.press()
+            ws = await asyncio.wait_for(device.links.get(), 5)
+            await ws.send(json.dumps({"type": "hello", "transport": "websocket"}))
+            await device.wait(lambda: any(isinstance(m, bytes) for m in device.heard), 5)
+            sound = next(m for m in device.heard if isinstance(m, bytes))
+            fields = struct.unpack_from(header, sound)
+            await ws.send(json.dumps({"type": "tts", "state": "start"}))
+            await asyncio.sleep(0.1)
+            values = (version, 0, 0, 0, 4) if version == 2 else (0, 0, 4)
+            await ws.send(struct.pack(header, *values) + b"opus")
+            await device.wait(lambda: device.audio, 2)
+            hello = json.loads(device.heard[0])["version"]
+            got.append((hello, ws.request.headers["Protocol-Version"], fields[:-1],
+                        fields[-1] == len(sound) - struct.calcsize(header),
+                        [base64.b64decode(m["opus"]) for m in device.audio]))
+    return got == [(2, "2", (2, 0, 0, 0), True, [b"opus"]), (3, "3", (0, 0), True, [b"opus"])], got
+
+
+@item(TALK, "設定サーバーの失敗は10秒後に聞き直す。顔を押すと待機になり、待たずに聞き直す", "application.cc CheckNewVersion, HandleToggleChatEvent")
+async def config_retry():
+    async with Config((500, {}), (500, {}), websocket()) as config, Booted(config) as device:
+        await device.wait(lambda: "10 seconds" in device.sim.speech_text, 5)
+        await device.wait(lambda: len(config.asked) == 2, 15)
+        await device.wait(lambda: "20 seconds" in device.sim.speech_text, 5)
+        text = device.sim.speech_text
+        await device.press()
+        await device.wait(lambda: len(config.asked) == 3, 5)
+        times = [entry[0] for entry in config.asked]
+        waits = [round(b - a, 1) for a, b in zip(times, times[1:])]
+        return "20 seconds" in text and len(waits) == 2 and 9.9 < waits[0] < 10.8 and waits[1] < 1.6 and \
+            device.sim.conversation == "idle", (text, waits, device.sim.conversation)
+
+
+@item(TALK, "問いが返ると /activate に {} を送り、202 なら3秒後にやり直し、200 なら設定を聞き直す", "ota.cc Activate, GetActivationPayload, application.cc CheckNewVersion")
+async def config_challenge():
+    asks = 200, {"activation": {"challenge": "x"}}
+    async with Config(asks, websocket(), activate=(202, 200)) as config, Booted(config) as device:
+        await device.wait(lambda: len(config.asked) == 4, 10)
+        await device.ready()
+        got = [(path, body if path.endswith("activate") else "") for _, path, _, body in config.asked]
+        wait = config.asked[2][0] - config.asked[1][0] if len(config.asked) > 2 else 0
+        return got == [("/ota/", ""), ("/ota/activate", "{}"), ("/ota/activate", "{}"), ("/ota/", "")] and \
+            2.9 < wait < 3.6, (got, round(wait, 1))
+
+
+@item(TALK, "登録の番号が返ると会話を始めず、/activate にも送らない", "patches/xiaozhi-esp32.patch RequiresAppBinding")
+async def config_binding():
+    asks = 200, {"activation": {"code": "123456", "challenge": "x"}, "websocket": {"url": ""}}
+    async with Config(asks) as config, Booted(config) as device:
+        await device.ready()
+        await device.press()
+        await asyncio.sleep(0.5)
+        got = {path for _, path, _, _ in config.asked}, device.links.qsize()
+        return got == ({"/ota/"}, 0), got
+
+
+@item(TALK, "接続先が返らないと、押したときに見つからないと出す", "application.cc InitializeProtocol, mqtt_protocol.cc:75-91")
+async def config_without_server():
+    async with Config((200, {})) as config, Booted(config) as device:
+        await device.ready()
+        before = device.sim.speech_text
+        await device.press()
+        await device.wait(lambda: device.sim.speech_text, 3)
+        got = before, device.sim.speech_text, device.sim.conversation, len(config.asked)
+        return got == ("", "Looking for available service", "idle", 1), got
 
 
 async def main():

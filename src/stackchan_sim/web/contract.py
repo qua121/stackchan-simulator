@@ -263,6 +263,7 @@ BLE_OPS = (BLE_READ, BLE_WRITE, BLE_SUBSCRIBE, BLE_UNSUBSCRIBE)
 BLE_NOTIFY = "notify"
 
 # --- conversation of the official product ------------------------------------ #
+CONVERSATION_ACTIVATING = "activating"  # asks where the conversation server is
 CONVERSATION_IDLE = "idle"
 CONVERSATION_CONNECTING = "connecting"
 CONVERSATION_LISTENING = "listening"

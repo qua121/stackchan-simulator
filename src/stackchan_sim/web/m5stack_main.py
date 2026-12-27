@@ -54,7 +54,7 @@ class MainTask:
         self._jobs = []
         self.busy = False
         task, self._task = self._task, None
-        if task is not None and task is not _current_task():
+        if task is not None and task is not current_task():
             task.cancel()
 
     async def _run(self, number: int) -> None:
@@ -76,7 +76,8 @@ class MainTask:
                 await self._wake.wait()
 
 
-def _current_task() -> asyncio.Task | None:
+def current_task() -> asyncio.Task | None:
+    """The task that runs now; None outside an event loop."""
     try:
         return asyncio.current_task()
     except RuntimeError:  # no event loop

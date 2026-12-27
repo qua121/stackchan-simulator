@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
+from collections.abc import Callable
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
@@ -94,9 +95,10 @@ class _Body:
 class _DeviceServer:
     """ASGI middleware serving requests like the web server in the device's main loop."""
 
-    def __init__(self, app, sim: SimLoop):
+    def __init__(self, app, sim: SimLoop, is_off: Callable[[], bool]):
         self._app = app
         self._sim = sim
+        self._is_off = is_off
         self._lock = asyncio.Lock()
         self._args: Args = []  # of the latest request
 
@@ -109,6 +111,9 @@ class _DeviceServer:
         async with self._lock:
             await self._sim.wait_until_free()
             await body.read()
+            if self._is_off():
+                await self._drop(scope, "the device is off", receive, send)
+                return
             if not body.complete:
                 await self._drop(scope, "the body is incomplete", receive, send)
                 return
@@ -162,11 +167,16 @@ class _DeviceServer:
             pass
 
 
-def create_device_app(sim: SimLoop, title: str) -> FastAPI:
-    """An app with the device's web server and the routes both firmwares share."""
+def create_device_app(
+    sim: SimLoop, title: str, is_off: Callable[[], bool] = lambda: False
+) -> FastAPI:
+    """An app with the device's web server and the routes both firmwares share.
+
+    While ``is_off()`` holds, requests get no answer.
+    """
     app = FastAPI(title=title, redirect_slashes=False)
     app.state.sim = sim
-    app.add_middleware(_DeviceServer, sim=sim)
+    app.add_middleware(_DeviceServer, sim=sim, is_off=is_off)
     # Outside of the above, so that the logged time includes the wait.
     app.add_middleware(LogHttp, log=sim.traffic, channel=CHANNEL_HTTP)
 

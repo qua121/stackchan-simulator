@@ -19,6 +19,14 @@ SRC = "src/stackchan_sim"
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/ai_stackchan_ex/robot.py", 'if m["role"] != "function"', "if True",
+     "ex", "ツールの結果を function として送り直し、会話が済むと履歴から消す"),
+    (f"{SRC}/web/ai_stackchan_ex/robot.py", "_ALARM_S = 6.0", "_ALARM_S = 3.0",
+     "ex", "タイマーの残り時間を吹き出しに出し、時間が来ると約6秒の音の間ほかの要求を待たせる"),
+    (f"{SRC}/web/ai_stackchan_ex/mcp_client.py", '.replace("inputSchema", "parameters")', "",
+     "ex", "MCP サーバーのツールを、自分のツールより前に、LLM の形に直して渡す"),
+    (f"{SRC}/web/ai_stackchan_ex/tools.py", "timedelta(hours=9)", "timedelta(hours=0)",
+     "ex", "日付、時刻、曜日を日本時間で答える"),
     (f"{SRC}/web/arduino_json.py", 'raise DeserializationError("TooDeep")', "pass",
      "ex", "読めない JSON は、理由を付けて 400 で断る"),
     (f"{SRC}/web/ai_stackchan_ex/config.py", "type(value) is int and", "isinstance(value, (int, float)) and",

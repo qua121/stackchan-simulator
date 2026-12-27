@@ -1,7 +1,24 @@
+import asyncio
+
 import httpx
 import pytest
 
 from stackchan_sim.emulator import Emulator
+from stackchan_sim.web.ai_stackchan_ex import Robot, tools
+from stackchan_sim.web.simloop import SimLoop
+
+
+async def _ignore(_message: dict) -> None:
+    pass
+
+
+async def _echo(messages: list[dict[str, str]]) -> str:
+    return messages[-1]["content"]
+
+
+@pytest.fixture
+def robot() -> Robot:
+    return Robot(SimLoop(_ignore), _echo)
 
 
 @pytest.fixture
@@ -52,3 +69,48 @@ def test_chat_without_an_llm_crashes_the_device(stackchan) -> None:
 def test_unknown_firmware() -> None:
     with pytest.raises(ValueError, match="unknown firmware"):
         Emulator(firmware="x")
+
+
+def test_functions_are_all_implemented(robot) -> None:
+    for function in tools.FUNCTIONS:
+        if not function["name"].startswith("timer"):
+            assert tools.call(robot, function["name"], {})
+    assert tools.call(robot, "unknown", {}) == ""
+
+
+def test_timer(robot) -> None:
+    with pytest.raises(tools.Crash):
+        tools.call(robot, "timer_change", {"time": 5})
+    with pytest.raises(tools.Crash):
+        tools.call(robot, "timer", {"time": 0, "action": "alarm"})
+    tools.call(robot, "timer", {"time": "90", "action": "shutdown"})
+    assert robot.timer == (90, "shutdown")
+    tools.call(robot, "timer_change", {"time": 5.9})
+    assert robot.timer == (5, "shutdown")
+    tools.call(robot, "timer_change", {"time": 0})
+    assert robot.timer is None
+
+
+def test_dark_screen_and_reset(robot) -> None:
+    tools.call(robot, "set_brightness", {"brightness": 0})
+    assert robot.sim.state_message()["brightness"] == 0
+    robot.sim.reset()
+    assert (robot.brightness, robot.sim.state_message()["brightness"]) == (127, 100)
+
+
+def test_requests_wait_for_the_mcp_servers(robot) -> None:
+    server = {"name": "m", "disabled": False, "url": "127.0.0.1", "port": 1}
+    robot.config.save({"ex": {"llm": {"mcpServers": [server]}}})
+    assert not robot.sim.occupied
+
+    async def start() -> None:
+        robot.sim.reset()
+        assert robot.sim.occupied
+        robot.sim.reset()  # again, before the connection is made
+        task = asyncio.create_task(robot.run())
+        async with asyncio.timeout(5):
+            while robot.sim.occupied:
+                await asyncio.sleep(0.01)
+        task.cancel()
+
+    asyncio.run(start())

@@ -18,6 +18,7 @@ AI_StackChan2 is ignored, as on the device.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from pathlib import Path
 
@@ -38,6 +39,7 @@ from ..device_http import (
 )
 from .config import InvalidConfig
 from .robot import Robot
+from .tools import Crash
 
 _PAGES = Path(__file__).parent / "pages"
 _RESTART_DELAY_S = 0.2
@@ -54,7 +56,19 @@ def _no_llm() -> Response:
 
 def create_ex_app(robot: Robot) -> FastAPI:
     sim = robot.sim
-    app = create_device_app(sim, "AI_StackChan_Ex compatible API")
+    app = create_device_app(sim, "AI_StackChan_Ex compatible API", lambda: robot.off)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        task = asyncio.create_task(robot.run())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    app.router.lifespan_context = lifespan
 
     def add_page(path: str, file: str, kind: str) -> None:
         content = (_PAGES / file).read_bytes()
@@ -76,10 +90,11 @@ def create_ex_app(robot: Robot) -> FastAPI:
 
     @app.api_route("/chat", methods=ANY_METHOD)
     async def chat(request: Request) -> Response:
-        if not robot.llm_ready:  # the device crashes, which restarts it
+        try:
+            await robot.chat(get_arg(request_args(request), "text"))
+        except Crash:
             await robot.restart()
             return NoAnswer()
-        await robot.chat(get_arg(request_args(request), "text"))
         return html_page(f"{HEAD}<body></body>")
 
     @app.post("/role_set")

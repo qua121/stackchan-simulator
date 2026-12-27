@@ -98,11 +98,16 @@ def test_without_a_server_it_stays_unconnected() -> None:
 
 
 def test_speech_moves_the_mouth_but_is_not_read_out(talking, server) -> None:
+    sim, seen = talking._sim, []  # the mouth and the text of each frame with speech
+    sim.watchers.append(
+        lambda: sim.speaking and seen.append((sim._mouth_open(), sim.spoken_text))
+    )
     server.send(type="session.output_audio.delta", delta=SOUND)
     talking.wait_until(lambda s: s.speaking)
-    assert talking._read(lambda: talking._sim.spoken_text) == ""
-    assert 0 < talking._read(talking._sim._mouth_open) <= 1
     talking.wait_until(lambda s: not s.speaking)
+    mouths, texts = zip(*seen)
+    assert 0 < max(mouths) <= 1
+    assert set(texts) == {""}
     assert talking.status().speech_text == "Listening..."
 
 

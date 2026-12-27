@@ -15,7 +15,8 @@ import math
 import random
 from dataclasses import dataclass, replace
 
-# Emotion -> (eyelid weight, rotation of the left eye; the right eye is mirrored).
+# Emotion -> (eyelid weight, rotation of the left eye). The right eye is given the
+# opposite rotation. As negative ones count as 0, only one of the eyes ever turns.
 _EMOTIONS = {
     "neutral": (100, 0),
     "happy": (72, 1550),
@@ -38,8 +39,7 @@ _IDLE_INTERVAL_MS = (2000, 6000)
 _DIZZY_INTERVAL_S = 0.3
 
 
-def _clamp(value: int, low: int, high: int) -> int:
-    return min(max(value, low), high)
+_LIMITS = {"rotation": (0, 3600), "weight": (0, 100), "size": (-100, 100)}
 
 
 @dataclass
@@ -51,10 +51,13 @@ class Feature:
     size: int = 0
 
     def set(self, **values: int) -> None:
-        """Set some of the values, limited to their ranges."""
+        """Set some of the values, limited to their ranges.
+
+        The firmware computes a limited position too, but does not use it.
+        """
         for name, value in values.items():
-            if name != "rotation":
-                value = _clamp(value, 0 if name == "weight" else -100, 100)
+            if name in _LIMITS:
+                value = min(max(value, _LIMITS[name][0]), _LIMITS[name][1])
             setattr(self, name, value)
 
 
@@ -157,7 +160,7 @@ class Avatar:
             self.right_eye.set(x=x, y=y)
             self.mouth.set(x=0, y=randint(0, 10))
         elif action < 80:
-            self.mouth.set(rotation=randint(-30, 30))
+            self.mouth.set(rotation=randint(-30, 30) % 3600)
         else:
             self.left_eye.set(x=0, y=0, size=0)
             self.right_eye.set(x=0, y=0, size=0)

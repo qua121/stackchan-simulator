@@ -117,6 +117,8 @@ class SimLoop:
         # Its AI agent screen, which blinks, breathes and reacts to touch; the remote
         # control screen does not.
         self.agent_screen = True
+        self.face_alive = False  # blinks and breathes on another screen too
+        self.laser = False  # of the remote control app
         self._avatar_t = 0.0  # keeps running during playback, unlike _t
         self._frame_s = 1.0 / contract.TELEMETRY_HZ  # time since the last frame
         self._clear_leds()
@@ -361,7 +363,10 @@ class SimLoop:
             return None
         self._avatar_t += self._frame_s
         return self.avatar.frame(
-            self._avatar_t, speaking, self.agent_screen, self.idle_paused
+            self._avatar_t,
+            speaking,
+            self.agent_screen or self.face_alive,
+            self.idle_paused or not self.agent_screen,
         )
 
     def _gaze_error(self, pivot: np.ndarray) -> float | None:
@@ -568,6 +573,14 @@ class SimLoop:
     ) -> None:
         """Fade to these colours from the present ones."""
         self._lights.move(left, right, self._t)
+
+    def fade_leds(self, side: int, color: tuple[int, int, int]) -> None:
+        """Fade one side, 0 for the left one, to this colour."""
+        self._lights.move_side(side, color, self._t)
+
+    def set_led_fade(self, side: int, seconds: float) -> None:
+        """How long the colour of one side takes to change from now on."""
+        self._lights.set_duration(side, seconds, self._t)
 
     def set_led(self, index: int, color: tuple[int, int, int]) -> None:
         """Change one LED at once."""
@@ -894,6 +907,7 @@ class SimLoop:
         self.vision_service = ("", "")
         self.caller = self.call_accepted_at = None
         self.toast = ""
+        self.laser = False
         self.idle_paused = self._asleep = self.upgrading = False
         self.busy_status = self.was_sleepy = False
         self.main_task.restart()
@@ -985,6 +999,7 @@ class SimLoop:
             preview_shown=self._preview_until is not None and self.is_product,
             call=self._call() if self.is_product else None,
             toast=self.toast if self.is_product else "",
+            laser=self.laser,
             conversation=(
                 self.conversation
                 if self.is_product or self.firmware == contract.FIRMWARE_EX_LIVE

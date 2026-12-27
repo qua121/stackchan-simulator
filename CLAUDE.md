@@ -42,7 +42,8 @@ section-level citations to it.
   successor's, both on `web/device_http.py`; `web/m5stack_mcp.py` serves the official
   product's MCP tools at `/mcp`; `web/m5stack_remote.py` connects to a remote
   control server as that product (`web/m5stack_relay.py` is a local one) and
-  `web/m5stack_agent.py` to a conversation server; `web/ai/` holds swappable LLM/TTS/STT
+  `web/m5stack_agent.py` to a conversation server, and `web/m5stack_radio.py` is its
+  ESP-NOW and BLE apps over WebSockets; `web/ai/` holds swappable LLM/TTS/STT
   providers. three.js is vendored (no runtime CDN). UI is Japanese.
 
 ## Automation map (what lives where)

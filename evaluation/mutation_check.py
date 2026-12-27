@@ -18,10 +18,31 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = "src/stackchan_sim"
-ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py", "live": "ex_live_check.py", "live2": "ex_live_check_2.py"}
+ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py", "live": "ex_live_check.py", "live2": "ex_live_check_2.py",
+            "apps": "apps_check.py", "apps2": "apps_check_2.py"}
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/m5stack_avatar.py", '_LIMITS = {"rotation": (0, 3600), ', "_LIMITS = {",
+     "apps2", "顔の向き、開き、大きさは範囲の端に止めるが、位置は止めず、x だけの位置と文字の値は無視する"),
+    (f"{SRC}/web/m5stack_control.py", "nesting_limit=_NESTING_LIMIT", "nesting_limit=100",
+     "apps2", "途中で切れた JSON、コメント、深すぎる入れ子、配列は、読めた所も使わずに捨てる"),
+    (f"{SRC}/web/m5stack_radio.py", "if packet[0] not in (0, self._id):", "if packet[0] != self._id:",
+     "apps", "宛先 0 は、全員に宛てたものとして受ける"),
+    (f"{SRC}/web/m5stack_radio.py", "self._control.sync_angle = False", "self._control.sync_angle = True",
+     "apps", "続けて届いても、今の角度から動き直さず勢いを保つ"),
+    (f"{SRC}/web/m5stack_radio.py", "_SEND_PERIOD_S = 0.05", "_SEND_PERIOD_S = 0.1",
+     "apps", "送信側は 50 ミリ秒ごとに、宛先、今の角度、速さ 800、レーザー 0 を送る"),
+    (f"{SRC}/web/m5stack_radio.py", "if channel == self._channel and self._is_receiver:", "if self._is_receiver:",
+     "apps", "ほかのチャンネルの電波は届かない"),
+    (f"{SRC}/web/m5stack_radio.py", "elif index != self._next or", "elif",
+     "apps", "順番が違う断片は捨て、最初から送り直せば受ける"),
+    (f"{SRC}/web/m5stack_radio.py", "_MAX_VALUE = 512", "_MAX_VALUE = 2048",
+     "apps", "512 バイトを超える書き込みは断る"),
+    (f"{SRC}/web/m5stack_radio.py", "    face_alive = True", "    face_alive = False",
+     "apps", "顔はまばたきと呼吸をし、なでても表情は変わらない"),
+    (f"{SRC}/m5stack_animation.py", "            part.teleport(value, now)\n", "",
+     "apps", "途中で長さだけを送ると、色はその場で止まる"),
     (f"{SRC}/web/ai_stackchan_ex/live.py", 'if self._window_kind in ("", kind):', "if True:",
      "live", "QR を出している間は、タイマーの残りを出さない"),
     (f"{SRC}/web/ai_stackchan_ex/robot.py", "round(100 * self.loudness)", "70",
@@ -110,7 +131,7 @@ MUTATIONS = [
      "scenario3", "長すぎる役割を設定する"),
     (f"{SRC}/web/ai/llm_openai.py", "timeout: float = 65.0", "timeout: float = 30.0",
      "scenario3", "LLM の答えに 40 秒かかる"),
-    (f"{SRC}/web/m5stack_remote.py", 'if not isinstance(value, str) or not value.startswith("#"):',
+    (f"{SRC}/web/m5stack_control.py", 'if not isinstance(value, str) or not value.startswith("#"):',
      'value = "#" + str(value).lstrip("#")\n    if len(value) == 1:',
      "scenario3", "場面の時間を書き忘れ、色の書き方も間違えたダンス"),
     (f"{SRC}/web/m5stack_agent.py", "_MAX_QUEUED_SPEECH = 22", "_MAX_QUEUED_SPEECH = 44",

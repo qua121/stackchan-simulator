@@ -30,6 +30,7 @@ CHANNEL_HTTP = "http"
 CHANNEL_MCP = "mcp"
 CHANNEL_REMOTE = "remote"
 CHANNEL_AGENT = "agent"
+CHANNEL_RADIO = "radio"
 
 
 class TrafficLog:

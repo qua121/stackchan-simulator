@@ -46,6 +46,14 @@ class Animation:
         self._elapsed = 0.0
         self._change_goal()
 
+    def teleport(self, value: float, now: float) -> None:
+        """Stay at ``value``, as if on the way from there to there."""
+        self._catch_up(now)
+        if self.done:
+            self._elapsed = 0.0
+        self.start = self.end = self.value = float(value)
+        self.done = False
+
     def _catch_up(self, now: float) -> None:
         self.advance(max(now - self._last_clock, 0.0))
         self._last_clock = now
@@ -61,9 +69,11 @@ class Animation:
 class Fade(Animation):
     """A part of a colour."""
 
+    duration = _FADE_S
+
     def _show(self, t: float) -> None:
-        self.done = t >= _FADE_S
-        progress = 1.0 if self.done else t / _FADE_S
+        self.done = t >= self.duration
+        progress = 1.0 if self.done else t / self.duration
         self.value = self.start + (self.end - self.start) * progress
 
 
@@ -81,11 +91,7 @@ class Spring(Animation):
 
     def teleport(self, value: float, now: float) -> None:
         """Continue at ``value``, but with the speed that the last goal began with."""
-        self._catch_up(now)
-        if self.done:
-            self._elapsed = 0.0
-        self.start = self.end = self.value = float(value)
-        self.done = False
+        super().teleport(value, now)
         self._prepare(self._start_velocity)
 
     def _change_goal(self) -> None:
@@ -130,11 +136,18 @@ class NeonLight:
     def __init__(self) -> None:
         self._parts = [Fade(0) for _ in range(3)]
         self._settling = False  # whether the goal is still to be shown once more
+        self._color: Rgb = (0, 0, 0)  # shown last
 
     def move(self, color: Rgb, now: float) -> None:
         for part, goal in zip(self._parts, color):
             part.move(goal, now)
         self._settling = True
+
+    def set_duration(self, seconds: float, now: float) -> None:
+        """Let changes take this long from now on; one under way ends where it is."""
+        for part, value in zip(self._parts, self._color):
+            part.duration = seconds
+            part.teleport(value, now)
 
     def update(self) -> Rgb | None:
         """The colour that all LEDs of this side get now, or None to leave them alone."""
@@ -145,7 +158,8 @@ class NeonLight:
             self._settling = False
         else:
             return None
-        return tuple(int(part.value) for part in self._parts)
+        self._color = tuple(int(part.value) for part in self._parts)
+        return self._color
 
 
 class NeonLights:
@@ -157,8 +171,15 @@ class NeonLights:
         self._next_update = now
 
     def move(self, left: Rgb, right: Rgb, now: float) -> None:
-        for side, color in zip(self._sides, (left, right)):
-            side.move(color, now)
+        for side, color in enumerate((left, right)):
+            self.move_side(side, color, now)
+
+    def move_side(self, side: int, color: Rgb, now: float) -> None:
+        """Fade one side, 0 for the left one."""
+        self._sides[side].move(color, now)
+
+    def set_duration(self, side: int, seconds: float, now: float) -> None:
+        self._sides[side].set_duration(seconds, now)
 
     def set(self, index: int, color: Rgb) -> None:
         """Change one LED at once, until the next change of its side."""

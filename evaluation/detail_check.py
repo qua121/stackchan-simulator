@@ -350,7 +350,7 @@ async def partial_color():
 async def broken_counts():
     r = Remote()
     r.send(4, {"yawServo": {"angle": 600, "spring": SLOW}})
-    r.client._last_motion -= 3  # 3秒前の命令だったことにする
+    r.client._control._last_motion -= 3  # 3秒前の命令だったことにする
     r.run(0.3)
     r.send(4, b"{")
     r.send(4, {"yawServo": {"angle": 601, "spring": SLOW}})

@@ -170,8 +170,10 @@ class SimLoop:
         self.head_fixed = False
         self.battery_level = 100
         self.battery_charging = False
-        # AI_StackChan_Ex can change the brightness (percent) and puts a small window
-        # over the face; see web/ai_stackchan_ex/robot.py.
+        # AI_StackChan_Ex can put the idle head beside the home pose (deg; to the robot's
+        # right, down), change the brightness (percent) and put a small window over the
+        # face; see web/ai_stackchan_ex/robot.py.
+        self.head_shift = (0, 0)
         self.screen_brightness = 100
         self.page: str | None = None
         self.panel = ""
@@ -323,7 +325,11 @@ class SimLoop:
             self._move_idle_head()
             gaze_err = None
         elif mode == contract.MODE_IDLE:
-            home = (self.manual_pan, self.manual_tilt)
+            right, down = self.head_shift
+            home = (
+                self.manual_pan + math.radians(right),
+                self.manual_tilt - math.radians(down),
+            )
             fixed = self.head_fixed or self.listening
             pan, tilt = self._idle.target(self._t, home, fixed)
             gaze_err = None

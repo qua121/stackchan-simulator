@@ -24,6 +24,10 @@ ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py", "live": "ex_live_check.
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/simloop.py", "self.manual_tilt - math.radians(down)", "self.manual_tilt + math.radians(down)",
+     "ex", "保存した首の中心とずれは、次の起動から効く。角度が増えると右と下を向く"),
+    (f"{SRC}/web/ai_stackchan_ex/config.py", '"M5_SCS": (150, 90),', '"M5_SCS": (150, 150),',
+     "ex", "正面になる中心の値は、サーボの種類で違う (製品版は 150 と 90、SG90 は 90 と 90)"),
     (f"{SRC}/web/m5stack_control.py", "self.sync_angle = now - self._last_motion > _ANGLE_SYNC_S", "self.sync_angle = True",
      "product", "2秒以内の次の命令は首の勢いを保つ"),
     (f"{SRC}/web/ai_stackchan_ex/screen.py", "self._qr_shown = self._qr_shown and page == contract.PAGE_TALK", "self._qr_shown = False",

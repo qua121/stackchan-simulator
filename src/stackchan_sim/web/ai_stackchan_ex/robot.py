@@ -97,6 +97,7 @@ class Robot:
         ]
         self._history: list[dict[str, str]] = []
         self.sim.head_fixed = True  # it looks around only while talking
+        self.sim.head_shift = self.config.head_shift
         self.sim.page = contract.PAGE_TALK
         self.sim.panel = ""
         self.sim.speech_text = START_TEXT

@@ -1021,6 +1021,37 @@ def head_rhythm():
         return len(starts) >= 4 and all(abs(g / 6 - round(g / 6)) < .1 and g > 5 for g in gaps), gaps
 
 
+def head_after_restart(d, home, kind, center, offset=(0, 0)):
+    """首の設定を保存して再起動し、保存した直後と起動後の、home からのずれ (右、上。度) を返す。"""
+    def shift():
+        s = d.status()
+        return round(s.pan_deg - home.pan_deg, 1), round(s.tilt_deg - home.tilt_deg, 1)
+
+    servo = {"center": dict(zip("xy", center)), "offset": dict(zip("xy", offset))}
+    send_config(d, {"basic": {"servo": servo, "servo_type": kind}})
+    time.sleep(1.5)
+    saved = shift()
+    d.post("/config/restart", "text/plain", "")
+    time.sleep(2.5)
+    return saved, shift()
+
+
+@item(SCREEN, "保存した首の中心とずれは、次の起動から効く。角度が増えると右と下を向く",
+      "Robot.cpp Robot, Stackchan_servo.cpp attachServos, moveXY, convertSCS0009Pos, StackChan hal_servo.cpp set_angle")
+def head_center():
+    with ex(idle_motion=True, speed=1) as d:
+        saved, now = head_after_restart(d, d.status(), "SCS", (170, 130), (-5, 8))
+        return max(map(abs, saved)) < 1 and abs(now[0] - 15) < 1 and abs(now[1] - 12) < 1, (saved, now)
+
+
+@item(SCREEN, "正面になる中心の値は、サーボの種類で違う (製品版は 150 と 90、SG90 は 90 と 90)", "basic_usage.md SC_BasicConfig.yaml")
+def head_center_kind():
+    with ex(idle_motion=True, speed=1) as d:
+        home = d.status()
+        got = [head_after_restart(d, home, kind, (150, 90))[1] for kind in ("M5_SCS", "PWM")]
+        return all(abs(a - b) < 1 for pair, want in zip(got, ((0, 0), (60, 0))) for a, b in zip(pair, want)), got
+
+
 # ---- MCP サーバー -----------------------------------------------------------
 class McpServer:
     """HTTP+SSE の MCP サーバー。"""

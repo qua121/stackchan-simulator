@@ -54,7 +54,7 @@ class IdleMotion:
         self._offset = (0, 0)  # whole degrees, truncated as on the device
         self._next_gaze = t + FIRST_GAZE_S
         self._start = self._goal = (pan, tilt)
-        self._t0 = t
+        self._t0 = t - timing.pause_s  # the first move starts at once
         self._duration = 0.0
 
     def target(

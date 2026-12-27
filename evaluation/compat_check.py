@@ -23,6 +23,7 @@ import hashlib
 import io
 import itertools
 import json
+import os
 import math
 import statistics as st
 import sys
@@ -39,6 +40,7 @@ from fastapi import FastAPI, Request, Response
 from PIL import Image
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
+from stackchan_sim.console import print_safely
 from stackchan_sim.m5stack_motion import read_head, spring_for_speed
 from stackchan_sim.web.compat import create_compat_app
 from stackchan_sim.web.device_memory import DeviceMemory
@@ -954,6 +956,8 @@ def report(result):
 
 def main():
     global PORT
+    print_safely()
+    os.environ["PYTHONUTF8"] = "1"  # 部分ごとの別のプロセスも、日本語を出せるようにする
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--part", action="append", choices=PARTS, help="この部分だけ照合する")
     ap.add_argument("--port", type=int, default=18000, help="使うポートの先頭 (50個使う)")

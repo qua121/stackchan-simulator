@@ -57,15 +57,17 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with: {python-version: "3.12"}
       - run: uv sync --frozen
-      - shell: pwsh
-        run: |
-          $p = Start-Process -PassThru -NoNewWindow uv "run python scripts/run_device_emulator.py --no-browser --port 8080"
-          Start-Sleep 12
-          curl.exe -s "http://127.0.0.1:8080/speech?say=こんにちは"; curl.exe -s "http://127.0.0.1:8080/face?expression=1"
-          curl.exe -s "http://127.0.0.1:8000/api/status.json"
-          curl.exe -s -H "Content-Type: text/plain" --data "あなたは猫です" "http://127.0.0.1:8080/role_set"
-          Stop-Process $p
-          Get-Process python -ErrorAction SilentlyContinue | Stop-Process
-          uv run python scripts/run_remote_relay.py --help | Out-File x.txt
-        continue-on-error: true
       - run: uv run python evaluation/compat_check.py
+
+  view:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: {python-version: "3.12"}
+      - run: uv sync --frozen
+      - timeout-minutes: 3
+        run: |
+          set +e
+          uv run mjpython evaluation/zz_view.py; echo "rc $? mjview"
+          (uv run mjpython scripts/run_gui_manual.py; echo "rc $? gui") & sleep 12; pkill -f run_gui_manual; sleep 1; true

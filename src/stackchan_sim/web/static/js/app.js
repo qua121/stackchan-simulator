@@ -4,7 +4,7 @@ import { CircularGauge, TorqueGraph } from './telemetry.js';
 import { FaceRenderer } from './face_renderer.js';
 import { SpeechIO } from './audio.js';
 import { playSound } from './sound_effects.js';
-import { OpusVoice } from './voice.js';
+import { Voice } from './voice.js';
 
 const RAD2DEG = 180 / Math.PI;
 const DEG2RAD = Math.PI / 180;
@@ -140,6 +140,7 @@ function handleMessage(msg) {
     case 'state': onState(msg); break;
     case 'traffic': onTraffic(msg); break;
     case 'audio': state.voice.play(msg); break;
+    case 'audio_pcm': state.voice.playPcm(msg); break;
     case 'stop_audio': state.voice.stopPlaying(); break;
     case 'sound': playSound(msg.name, msg.volume); break;
     case 'preview_image': state.face?.setPreviewImage(msg.image); break;
@@ -271,7 +272,12 @@ function onState(m) {
       el.hidden = el.dataset.exFirmware !== m.firmware;
     }
     // リアルタイム会話のビルドは、音声認識の結果を受け取らない
-    dom.listenBtn.hidden = m.firmware === 'ai-stackchan-ex-realtime' && m.profile !== 'm5stack';
+    const live = m.firmware === 'ai-stackchan-ex-realtime';
+    dom.listenBtn.hidden = live && m.profile !== 'm5stack';
+    dom.talkBtn.hidden = dom.talkHint.hidden = live;
+    dom.talkSoundToggle.disabled = !live && !state.voice.canPlay;
+    dom.talkMicToggle.disabled = live ? !state.voice.canCapture : !state.voice.canRecord;
+    state.live = live;
     state.scene.setBrightness(m.brightness / 100);
     if (state.face) {
       state.face.videoShown = m.video_shown;
@@ -448,7 +454,7 @@ function bindControls() {
   dom.talkMicToggle.addEventListener('change', async () => {
     if (!dom.talkMicToggle.checked) { state.voice.stopMic(); return; }
     try {
-      await state.voice.startMic();
+      await (state.live ? state.voice.startPcmMic() : state.voice.startMic());
     } catch (e) {
       state.voice.stopMic();
       dom.talkMicToggle.checked = false;
@@ -613,12 +619,13 @@ async function init() {
 
   // 音声 I/O（ブラウザ TTS / STT）
   state.audio = new SpeechIO();
-  state.voice = new OpusVoice();
+  state.voice = new Voice();
   state.voice.onPacket = (opus) => {
     if (state.conversation === 'listening') wsSend({ type: 'mic_audio', opus });
   };
-  dom.talkMicToggle.disabled = !state.voice.canRecord;
-  dom.talkSoundToggle.disabled = !state.voice.canPlay;
+  state.voice.onPcm = (pcm) => {
+    if (state.conversation === 'listening') wsSend({ type: 'mic_pcm', pcm });
+  };
   state.audio.onTranscript = (text) => {
     state.heard = true;
     wsSend({ type: 'user_utterance', text });

@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import json
 import logging
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -22,8 +23,13 @@ _log = logging.getLogger(__name__)
 
 MAX_TOOLS = 20
 _LINE_S = 0.1  # the device reads one line at a time
-# The device waits without end, which here would only look like a broken simulator.
+# One build waits without end, which here would only look like a broken simulator.
 _TIMEOUT_S = 60.0
+_POLL_S = 0.02
+TIMED_OUT = (
+    '{"error":"MCP request timed out; it is not known whether the action was done. '
+    'Do not repeat it on your own."}'
+)
 _INITIALIZE = {
     "method": "initialize",
     "params": {
@@ -37,10 +43,18 @@ _INITIALIZE = {
 _INITIALIZED = {"method": "notifications/initialized", "jsonrpc": "2.0"}
 
 
+class TimedOut(Exception):
+    """The server did not answer in time."""
+
+
 class McpClient:
     """One server; ``connect`` reads its tools."""
 
-    def __init__(self, name: str, host: str, port: int):
+    #: Seconds until a request is given up; the robot's time is then ``clock``.
+    timeout_s: float | None = None
+
+    def __init__(self, name: str, host: str, port: int, clock: Callable[[], float]):
+        self._clock = clock
         self.name = name
         self._host = host
         self._port = port
@@ -52,7 +66,10 @@ class McpClient:
         return tool in self._names
 
     async def connect(self) -> None:
-        answer = await self._request({"method": "tools/list", "jsonrpc": "2.0", "id": 1})
+        try:
+            answer = await self._request({"method": "tools/list", "jsonrpc": "2.0", "id": 1})
+        except TimedOut:
+            answer = ""
         self.connected = bool(answer)
         if not self.connected:
             _log.warning("MCP サーバー %s につながりませんでした", self.name)
@@ -75,16 +92,34 @@ class McpClient:
     async def call(self, tool: str, args: Any) -> str:
         """The server's answer as it came; empty if there is no connection."""
         params = {"name": tool, "arguments": args}
-        return await self._request(
-            {"method": "tools/call", "params": params, "jsonrpc": "2.0", "id": 1}
-        )
+        try:
+            return await self._request(
+                {"method": "tools/call", "params": params, "jsonrpc": "2.0", "id": 1}
+            )
+        except TimedOut:
+            return TIMED_OUT
 
     async def _request(self, message: dict) -> str:
+        """The answer; empty without a connection. May raise :class:`TimedOut`."""
         try:
             async with asyncio.timeout(_TIMEOUT_S):
-                return await self._exchange(message)
+                if self.timeout_s is None:
+                    return await self._exchange(message)
+                return await self._in_time(message)
         except (OSError, ValueError, asyncio.IncompleteReadError):  # also a timeout
             return ""
+
+    async def _in_time(self, message: dict) -> str:
+        end = self._clock() + self.timeout_s
+        task = asyncio.create_task(self._exchange(message))
+        try:
+            while not task.done():
+                if self._clock() >= end:
+                    raise TimedOut
+                await asyncio.wait([task], timeout=_POLL_S)
+            return task.result()
+        finally:
+            task.cancel()
 
     async def _exchange(self, message: dict) -> str:
         reader, writer = await asyncio.open_connection(

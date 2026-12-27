@@ -18,10 +18,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = "src/stackchan_sim"
-ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py", "live": "ex_live_check.py"}
+ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py", "live": "ex_live_check.py", "live2": "ex_live_check_2.py"}
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/ai_stackchan_ex/live.py", "mcp_timeout_s = 30.0", "mcp_timeout_s = 50.0",
+     "live2", "MCP サーバーが30秒答えなければ、時間切れのエラーを返す"),
+    (f"{SRC}/web/ai_stackchan_ex/live.py", "if self._audio_since is None or len(sound) != _FRAME_BYTES:", "if len(sound) != _FRAME_BYTES:",
+     "live", "会話していない間のマイクの音は送らない"),
+    (f"{SRC}/web/ai_stackchan_ex/live.py", "(self._robot.volume / 255) ** 2", "self._robot.volume / 255",
+     "live", "音量を下げると、続きの声が小さくなる"),
+    (f"{SRC}/web/ai_stackchan_ex/live.py", "            await sim.stop_audio()", "            pass",
+     "live", "会話を終えると、残りの声を鳴らさない"),
+    (f"{SRC}/web/ai_stackchan_ex/live.py", "_MAX_QUEUED_BYTES = 512 * 1024", "_MAX_QUEUED_BYTES = 2048 * 1024",
+     "live", "1回に100KB、合わせて512KBを超える声が届くと、会話を終える"),
     (f"{SRC}/web/ai_stackchan_ex/live.py", "_RECONNECT_S = 5.0", "_RECONNECT_S = 2.0",
      "live", "切れると「Connecting...」に戻り、5秒ごとにつなぎ直す"),
     (f"{SRC}/web/ai_stackchan_ex/live.py", "_IDLE_TIMEOUT_S = 60.0", "_IDLE_TIMEOUT_S = 90.0",

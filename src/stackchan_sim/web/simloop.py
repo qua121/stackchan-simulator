@@ -662,6 +662,10 @@ class SimLoop:
             contract.audio_message(opus, sample_rate, self.output_volume)
         )
 
+    async def play_pcm(self, pcm: bytes, sample_rate: int, gain: float) -> None:
+        """Let the pages play a piece of speech, made quieter by ``gain`` (0..1)."""
+        await self._broadcast(contract.pcm_message(pcm, sample_rate, gain))
+
     async def stop_audio(self) -> None:
         """Let the pages drop the speech that they have not played yet."""
         await self._broadcast({"type": contract.MSG_STOP_AUDIO})
@@ -969,7 +973,11 @@ class SimLoop:
             preview_shown=self._preview_until is not None and self.is_product,
             call=self._call() if self.is_product else None,
             toast=self.toast if self.is_product else "",
-            conversation=self.conversation if self.is_product else None,
+            conversation=(
+                self.conversation
+                if self.is_product or self.firmware == contract.FIRMWARE_EX_LIVE
+                else None
+            ),
             battery_level=self.battery_level,
             battery_charging=self.battery_charging,
         )

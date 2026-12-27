@@ -40,6 +40,8 @@ Client -> server messages (JSON objects), discriminated by ``type``:
                                   # conversation server: the face (talk or stop)
     {"type": "mic_audio", "opus": <base64>}                     # one packet, 16 kHz mono,
                                   # 60 ms; while "conversation" is "listening"
+    {"type": "mic_pcm", "pcm": <base64>}                        # the same for
+                                  # FIRMWARE_EX_LIVE: 20 ms of 16 bit PCM, 24 kHz mono
     {"type": "recorded"}                                        # AI_StackChan2: the mic
                                   # stopped; the STT result follows
     {"type": "user_utterance", "text": <str>}                   # mic->STT result; ""
@@ -82,7 +84,9 @@ Server -> client messages:
                       # "snapshot" of the screen as JPEG
     {"type": "audio", "opus": <base64>, "sample_rate": <Hz>, "volume": 0-100}
                       # official product: a packet of speech to play now, in order
-    {"type": "stop_audio"}  # official product: drop the speech not played yet
+    {"type": "audio_pcm", "pcm": <base64>, "sample_rate": <Hz>, "gain": 0-1}
+                      # FIRMWARE_EX_LIVE: the same in 16 bit PCM, mono
+    {"type": "stop_audio"}  # both: drop the speech not played yet
     {"type": "sound", "name": <one of SOUNDS>, "volume": 0-100}
                       # official product: a short sound effect to play now
     {"type": "error", "message": <str>}
@@ -130,6 +134,7 @@ MSG_TOUCH = "touch"
 MSG_SHAKE = "shake"
 MSG_CLEAR_TRAFFIC = "clear_traffic"
 MSG_MIC_AUDIO = "mic_audio"
+MSG_MIC_PCM = "mic_pcm"
 MSG_SNAPSHOT = "snapshot"
 
 # --- server -> client message types ---------------------------------------- #
@@ -141,6 +146,7 @@ MSG_VIDEO_FRAME = "video_frame"
 MSG_PREVIEW_IMAGE = "preview_image"
 MSG_TAKE_SNAPSHOT = "take_snapshot"
 MSG_AUDIO = "audio"
+MSG_AUDIO_PCM = "audio_pcm"
 MSG_STOP_AUDIO = "stop_audio"
 MSG_SOUND = "sound"
 
@@ -400,6 +406,16 @@ def audio_message(opus: bytes, sample_rate: int, volume: int) -> dict:
         "opus": base64.b64encode(opus).decode(),
         "sample_rate": sample_rate,
         "volume": volume,
+    }
+
+
+def pcm_message(pcm: bytes, sample_rate: int, gain: float) -> dict:
+    """Build a server->client message with a piece of speech in 16 bit PCM."""
+    return {
+        "type": MSG_AUDIO_PCM,
+        "pcm": base64.b64encode(pcm).decode(),
+        "sample_rate": sample_rate,
+        "gain": gain,
     }
 
 

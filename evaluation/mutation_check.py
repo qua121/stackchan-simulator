@@ -24,6 +24,8 @@ ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py", "live": "ex_live_check.
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/proxy.py", "    _ = urlsplit(url).port\n", "",
+     "detail", "写真の送り先の番号 (ポート) がありえない値でも、失敗の文を返して会話を続ける"),
     (f"{SRC}/web/m5stack_agent.py", 'if self._version == 3:', 'if self._version == 4:',
      "detail", "設定サーバーが版を 2 か 3 にすると、音の前後に見出しが付く"),
     (f"{SRC}/web/m5stack_agent.py", "if config.needs_binding or config.challenge is None:", "if config.challenge is None:",

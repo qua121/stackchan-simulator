@@ -187,6 +187,7 @@ class SimLoop:
 
         # Messages of external apps; kept over reset().
         self.traffic = TrafficLog()
+        self.watchers: list[Callable[[], None]] = []  # called after each frame, in fast motion too
 
         # Recording / playback state.
         self.rec_state = contract.REC_IDLE
@@ -236,6 +237,8 @@ class SimLoop:
                     for _ in range(self._speed):
                         playing = self.rec_state == contract.REC_PLAYING
                         frame = self._tick(substeps)
+                        for watch in tuple(self.watchers):
+                            watch()
                         if playing and self.rec_state != contract.REC_PLAYING:
                             break  # show the last frame of the recording
                     await self._broadcast(frame)

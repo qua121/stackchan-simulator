@@ -50,24 +50,12 @@ jobs:
   probe:
     strategy:
       fail-fast: false
-      matrix: {n: [1, 2]}
-    runs-on: windows-latest
+      matrix: {os: [windows-latest, macos-latest]}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with: {python-version: "3.12"}
       - run: uv sync --frozen
-      - run: uv run python evaluation/compat_check.py
-
-  view:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with: {python-version: "3.12"}
-      - run: uv sync --frozen
-      - timeout-minutes: 3
-        run: |
-          set +e
-          uv run mjpython evaluation/zz_view.py; echo "rc $? mjview"
-          (uv run mjpython scripts/run_gui_manual.py; echo "rc $? gui") & sleep 12; pkill -f run_gui_manual; sleep 1; true
+      - shell: bash
+        run: for i in 1 2 3 4 5 6 7; do uv run pytest -q 2>&1 | grep -aE "^FAILED|^E  |passed"; done

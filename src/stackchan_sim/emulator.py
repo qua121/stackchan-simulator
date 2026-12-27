@@ -14,7 +14,9 @@ import asyncio
 import socket
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from pathlib import Path
 from typing import TypeVar
 
@@ -41,6 +43,25 @@ _T = TypeVar("_T")
 
 async def _echo(messages: list[dict[str, str]]) -> str:
     return messages[-1]["content"]
+
+
+class _Changes:
+    """Collects, in the simulation's thread, each status that is new but for the motion."""
+
+    def __init__(self, sim: SimLoop) -> None:
+        self._sim = sim
+        self._last: Status | None = None
+        self._statuses: deque[Status] = deque()
+
+    def __call__(self) -> None:
+        status = self._sim.status()
+        still = replace(status, t=0.0, pan_deg=0.0, tilt_deg=0.0)
+        if still != self._last:
+            self._last = still
+            self._statuses.append(status)
+
+    def take(self) -> list[Status]:
+        return [self._statuses.popleft() for _ in range(len(self._statuses))]
 
 
 class Emulator:
@@ -237,16 +258,26 @@ class Emulator:
     ) -> Status:
         """Wait until ``condition(status)`` holds, and return that status.
 
-        Raises ``TimeoutError`` after ``timeout`` real seconds.
+        It also sees what lasts only a moment, such as a short utterance in fast motion;
+        only the head angles are not followed that closely. Raises ``TimeoutError`` after
+        ``timeout`` real seconds.
         """
         deadline = time.perf_counter() + timeout
-        while not condition(status := self.status()):
-            if time.perf_counter() > deadline:
-                raise TimeoutError(
-                    f"{timeout:g} 秒待っても条件を満たしませんでした。現在の状態: {status}"
-                )
-            time.sleep(_POLL_S)
-        return status
+        changes = _Changes(self._sim)
+        self._sim.watchers.append(changes)
+        try:
+            while True:
+                now = self.status()
+                for status in (*changes.take(), now):
+                    if condition(status):
+                        return status
+                if time.perf_counter() > deadline:
+                    raise TimeoutError(
+                        f"{timeout:g} 秒待っても条件を満たしませんでした。現在の状態: {now}"
+                    )
+                time.sleep(_POLL_S)
+        finally:
+            self._sim.watchers.remove(changes)
 
     def traffic(self) -> list[dict]:
         """The messages exchanged so far, oldest first (see ``web/contract.py``)."""

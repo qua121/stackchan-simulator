@@ -195,3 +195,41 @@ def test_requests_wait_for_the_conversation_and_the_page_stays_usable() -> None:
             httpx.get(f"{emulator.api_url}/face", params={"expression": 4})
             status = emulator.status()
             assert (status.last_speech, status.expression) == ("はい", "sad")
+
+
+def test_like_device_records_for_a_fixed_time(sim, monkeypatch) -> None:
+    monkeypatch.setattr(ai_stackchan_screen, "_RECORDING_S", 0.1)
+    states = []
+
+    async def scenario() -> None:
+        screen = Screen(sim, None)
+        sim.like_device = True
+        sim.set_role("")
+        press = asyncio.create_task(screen.press(contract.AREA_LISTEN))
+        await asyncio.sleep(0.03)
+        screen.recorded()  # the page is early
+        await screen.hear("やあ")
+        for seconds in (0.03, 0.06):
+            await asyncio.sleep(seconds)
+            states.append((sim.recording, sim.speech_text, sim.last_speech))
+        await press
+
+    run_precisely(scenario())
+    assert states[0] == (True, "御用でしょうか？", "")
+    assert states[1][2] == "やあ"
+
+
+def test_like_device_stops_the_microphone_of_the_page(monkeypatch) -> None:
+    monkeypatch.setattr(ai_stackchan_screen, "_RECORDING_S", 0.1)
+    for firmware, bubble in (("ai-stackchan2", "わかりました"), ("ai-stackchan-ex", "御用でしょうか？")):
+        with Emulator(like_device=True, firmware=firmware) as emulator:
+            url = emulator.dashboard_url.replace("http", "ws") + "/ws"
+            with connect(url) as ws:
+                ws.send(json.dumps({"type": "press", "area": "listen"}))
+                flags = []
+                while not flags or flags[-1] != (True, False):
+                    message = json.loads(ws.recv(timeout=5))
+                    if message["type"] == "state":
+                        flags.append((message["listening"], message["recording"]))
+                assert (True, True) in flags
+                assert emulator.status().speech_text == bubble

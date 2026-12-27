@@ -51,7 +51,8 @@ def main() -> None:
                     help="待機中の首の動きを止めて起動する (手動モード)")
     ap.add_argument("--like-device", action="store_true",
                     help="不便な動きも AI_StackChan2 の実機に合わせる (役割を一度も設定していないと "
-                         "会話に答えない、話す文を吹き出しに出さない、LLM に /apikey_set の鍵を使う)")
+                         "会話に答えない、話す文を吹き出しに出さない、LLM に /apikey_set の鍵を使う、"
+                         "声を必ず 3.75 秒録音する)")
     ap.add_argument("--profile", choices=params.MASS_PROFILES,
                     default=params.DEFAULT_PROFILE,
                     help="機体構成 (m5stack は M5Stack 製品版。既定は %(default)s)")

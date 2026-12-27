@@ -107,8 +107,9 @@ class ExScreen(Screen):
         self._robot.play_tone(contract.SOUND_BEEP)
         await asyncio.sleep(after)
 
-    def recorded(self) -> None:
+    def _end_recording(self) -> None:
         """It goes on showing that it listens while the speech is recognised."""
+        self._sim.recording = False
 
     async def run(self) -> None:
         """Keep the page up to date and do what the LLM asked for, until cancelled."""

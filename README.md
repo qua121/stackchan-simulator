@@ -510,7 +510,7 @@ export STACKCHAN_LLM_MODEL="gpt-4o-mini"
 
 #### 不便な動きも実機に合わせる
 
-次の3つは、開発しやすいように実機と変えています。実機に入れる前の最後の確かめには、
+次の4つは、開発しやすいように実機と変えています。実機に入れる前の最後の確かめには、
 `--like-device` を付けて起動すると、実機と同じになります。
 
 | | 付けない（既定） | `--like-device` |
@@ -518,10 +518,12 @@ export STACKCHAN_LLM_MODEL="gpt-4o-mini"
 | 役割を一度も設定していないときの会話 | 答える | 「わかりません」と答える。一度 `/role_set` を送れば（空でもよい）答える |
 | 話している文 | 吹き出しに出す | 出さない。話した文は `/api/status.json` の `last_speech` で分かる |
 | LLM に送る鍵 | 環境変数の `STACKCHAN_LLM_API_KEY` | `/apikey_set` の `openai`。送るまでは環境変数の鍵 |
+| 「マイクで話す」の録音 | 話し終わるまで（ブラウザが決める） | 必ず 3.75 秒。長い話は途中で切れ、短い話でも待つ |
 
 `/apikey_set` の鍵は、`STACKCHAN_LLM_BASE_URL` に指定したサーバーにだけ送ります。指定がなければどこにも
 送りません。このときの `STACKCHAN_LLM_API_KEY` は省けます。鍵は付けても保存しないので、起動するたびに送ってください。
-`Emulator` と `stackchan_options` では `like_device=True` です。AI_StackChan_Ex と製品版の動きは変わりません。
+`Emulator` と `stackchan_options` では `like_device=True` です。AI_StackChan_Ex で変わるのは録音の長さだけで、
+製品版の動きは変わりません。
 それでも残る違いは、鍵を保存しないこと、`/` の本文、VOICEVOX の音を鳴らさないことなどです。
 
 ### AI_StackChan_Ex の API を使う

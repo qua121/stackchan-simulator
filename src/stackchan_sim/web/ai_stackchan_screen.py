@@ -45,8 +45,10 @@ _PLAYBACK_S = 1.0  # it repeats the new wake word, however long that is
 _NOTICE_S = 1.0
 _MONOLOGUE_S = (40, 69)
 _POLL_S = 0.05
-# The device records for 3.75 s. Here the browser decides when the user has finished;
-# this only ends the wait if its answer never comes.
+# 400 times 150 samples at 16 kHz. The device never notices that the user has finished.
+# Unless the simulator is to be like the device, the browser decides that instead.
+_RECORDING_S = 3.75
+# This only ends the wait if the answer of the browser never comes.
 _LISTEN_TIMEOUT_S = 15.0
 
 _WAKE_WORD_AREAS = (
@@ -180,8 +182,12 @@ class Screen:
     # -- voice ------------------------------------------------------------- #
     def recorded(self) -> None:
         """The microphone stopped; what was said is being recognised."""
-        if self._sim.listening:
-            self._sim.speech_text = RECORDED_TEXT
+        if self._sim.listening and not self._sim.like_device:
+            self._end_recording()
+
+    def _end_recording(self) -> None:
+        self._sim.recording = False
+        self._sim.speech_text = RECORDED_TEXT
 
     def hear_pcm(self, sound: bytes) -> None:
         """Take sound of the microphone. This firmware gets only the text, by hear()."""
@@ -221,16 +227,20 @@ class Screen:
         """What the user says; empty if nothing was understood."""
         sim = self._sim
         sim.monologue_at = None
-        sim.listening = True
+        sim.listening = sim.recording = True
         sim.show_face("happy", LISTENING_TEXT)
         try:
             await sim.broadcast_state()
+            if sim.like_device:
+                await asyncio.sleep(_RECORDING_S)
+                self._end_recording()
+                await sim.broadcast_state()
             text = ""
             with contextlib.suppress(TimeoutError):
                 text = await asyncio.wait_for(self._heard, _LISTEN_TIMEOUT_S)
         finally:
             self._heard = None
-            sim.listening = False
+            sim.listening = sim.recording = False
         await sim.broadcast_state()
         return text
 

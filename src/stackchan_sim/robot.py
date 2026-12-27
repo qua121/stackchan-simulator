@@ -103,6 +103,15 @@ class StackchanRobot:
         self.data.ctrl[self.pan_aid] = pan
         self.data.ctrl[self.tilt_aid] = tilt
 
+    def place(self, pan: float | None, tilt: float | None) -> None:
+        """Put the joints at these angles and stop them there; None leaves one alone."""
+        for angle, joint, address in (
+            (pan, self.pan_jid, self.pan_qadr), (tilt, self.tilt_jid, self.tilt_qadr)
+        ):
+            if angle is not None:
+                self.data.qpos[address] = angle
+                self.data.qvel[self.model.jnt_dofadr[joint]] = 0.0
+
     def free_pan(self) -> None:
         """Let the pan joint turn on and on, beyond its range."""
         self.model.jnt_limited[self.pan_jid] = 0

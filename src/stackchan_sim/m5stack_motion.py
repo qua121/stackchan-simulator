@@ -14,8 +14,10 @@ The angle limits are physical numbers and live in :mod:`stackchan_sim.params`.
 * yaw can also turn on and on: the servo is then a motor whose speed is a share of its
   no-load speed. (Assumed: that it is in proportion, as the load is small, and that the
   release of the torque at rest does not stop it.)
-
-Not modelled: torque release at rest, stall protection.
+* a servo at rest is switched off, so that a hand can turn the head to another angle.
+  (Assumed: it is at rest once the animation has ended, and then holds by friction.)
+* pitch gives up when a hand holds it during a move, and from then on does not go beyond
+  that angle. (Assumed: a held servo pulls hard enough for the firmware to notice.)
 """
 
 from __future__ import annotations
@@ -38,6 +40,10 @@ _PWM_STEPS = 1023
 _MIN_STIFFNESS = 10.0
 _MAX_STIFFNESS = 650.0
 _STEPS_PER_UNIT = 0.32  # servo steps per 0.1 deg
+_STALL_CHECK_S = 0.05
+_STALL_LAG = 8  # servo steps between where it is and where it should be
+_STALL_MOVED = 1  # servo steps between two checks
+_STALL_CHECKS = 2  # after the first
 
 
 def spring_for_speed(speed: int) -> tuple[float, float]:
@@ -56,13 +62,20 @@ def rotation_share(velocity: int) -> float:
 class AxisMotion:
     """One servo axis. All angles are in 0.1 deg."""
 
-    def __init__(self, angle: float, minimum: int, maximum: int):
+    def __init__(
+        self, angle: float, minimum: int, maximum: int, gives_up: bool = False
+    ):
         self._min = minimum
         self._max = maximum
         self._spring = Spring(angle, DEFAULT_SPRING)
         self._settling = False  # whether the goal is still to be commanded exactly
         self._rotation = 0.0  # 0.1 deg/s
         self.command = self._quantize(angle)
+        self._gives_up = gives_up  # when it is held
+        self._held_at: float | None = None
+        self._since_check = 0.0  # s
+        self._last_check: tuple[int, bool] | None = None  # its step, whether it pulls up
+        self._stuck_checks = 0
 
     @staticmethod
     def _quantize(angle: float) -> float:
@@ -71,6 +84,10 @@ class AxisMotion:
     @property
     def limits(self) -> tuple[int, int]:
         return self._min, self._max
+
+    @limits.setter
+    def limits(self, limits: tuple[int, int]) -> None:
+        self._min, self._max = limits
 
     @property
     def goal(self) -> float:
@@ -110,8 +127,49 @@ class AxisMotion:
         """Follow a change of the measured angle that is not a movement."""
         self.command += change
 
-    def update(self) -> None:
-        """Advance the animation by one 50 Hz tick."""
+    def hold(self, angle: float | None) -> None:
+        """Tell that a hand holds the servo at an angle, or with None no longer does."""
+        self._held_at = angle
+        at_rest = self._spring.done and not self._settling and not self._rotation
+        if angle is not None and at_rest:
+            self.command = angle
+
+    def _is_stuck(self, period_s: float) -> bool:
+        """Whether the checks up to now, ``period_s`` after the last call, tell so."""
+        self._since_check += period_s
+        if self._since_check < _STALL_CHECK_S:
+            return False
+        self._since_check = 0.0
+        if self._held_at is None:
+            self._last_check = None
+            return False
+        step = round(self._held_at * _STEPS_PER_UNIT)
+        lag = round(self.command * _STEPS_PER_UNIT) - step
+        if abs(lag) < _STALL_LAG:
+            self._last_check = None
+            return False
+        last, self._last_check = self._last_check, (step, lag > 0)
+        if last is None or last[1] != (lag > 0) or abs(step - last[0]) > _STALL_MOVED:
+            self._stuck_checks = 0
+        else:
+            self._stuck_checks += 1
+        return self._stuck_checks >= _STALL_CHECKS
+
+    def _give_up(self, now: float) -> None:
+        step, upward = self._last_check
+        angle = min(max(int(step / _STEPS_PER_UNIT), self._min), self._max)
+        self.limits = (self._min, angle) if upward else (angle, self._max)
+        self._spring.teleport(angle, now)
+        self._settling = False
+        self._last_check = None
+        self.command = step / _STEPS_PER_UNIT
+
+    def update(self, period_s: float = UPDATE_PERIOD_S, now: float = 0.0) -> None:
+        """Advance the animation by one 50 Hz tick, ``period_s`` after the last one.
+
+        ``now`` (s) is the time of this one.
+        """
+        moves = not self._spring.done or self._settling
         if not self._spring.done or self._settling:
             self._rotation = 0.0
         if not self._spring.done:
@@ -122,6 +180,8 @@ class AxisMotion:
             self.command = self._quantize(self._spring.end)
         else:
             self.command += self._rotation * UPDATE_PERIOD_S
+        if moves and self._gives_up and self._is_stuck(period_s):
+            self._give_up(now)
 
 
 def to_device(pan: float, tilt: float) -> tuple[int, int]:
@@ -155,7 +215,7 @@ class HeadMotion:
         yaw_a, pitch_min = to_device(limits.pan_max, limits.tilt_min)
         yaw_b, pitch_max = to_device(limits.pan_min, limits.tilt_max)
         self.yaw = AxisMotion(yaw, yaw_a, yaw_b)
-        self.pitch = AxisMotion(pitch, pitch_min, pitch_max)
+        self.pitch = AxisMotion(pitch, pitch_min, pitch_max, gives_up=True)
         self._next_update = t
         self.period_s = UPDATE_PERIOD_S  # between updates; each moves on by one tick
 
@@ -163,10 +223,16 @@ class HeadMotion:
     def done(self) -> bool:
         return self.yaw.done and self.pitch.done
 
+    def hold(self, pan: float | None, tilt: float | None) -> None:
+        """Tell at which angles (rad) a hand holds the head; None where it does not."""
+        yaw, pitch = to_device(pan or 0, tilt or 0)
+        self.yaw.hold(None if pan is None else yaw)
+        self.pitch.hold(None if tilt is None else pitch)
+
     def target(self, t: float) -> tuple[float, float]:
         """Pan/tilt target (rad) at time ``t`` (s)."""
         while t >= self._next_update - 1e-9:
-            self.yaw.update()
-            self.pitch.update()
+            self.yaw.update(self.period_s, self._next_update)
+            self.pitch.update(self.period_s, self._next_update)
             self._next_update += self.period_s
         return from_device(self.yaw.command, self.pitch.command)

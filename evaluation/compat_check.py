@@ -38,7 +38,7 @@ from fastapi import FastAPI, Request, Response
 from PIL import Image
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
-from stackchan_sim.m5stack_motion import spring_for_speed
+from stackchan_sim.m5stack_motion import read_head, spring_for_speed
 from stackchan_sim.web.compat import create_compat_app
 from stackchan_sim.web.device_memory import DeviceMemory
 from stackchan_sim.web.m5stack_agent import AgentClient
@@ -761,8 +761,25 @@ async def product():
         sim.set_battery(50, True); woken = look(run(1)[-1]); run(310); charged = look(run(.1)[-1]); sim.set_battery(50, False); again = look(run(299)[-1]); sim.set_mode("manual")
         return awake[1] == again[1] == charged[1] == woken[1] == "" and asleep[:2] == (2, "Zzz…") and asleep[2] <= 3 and len(still) == 1 and woken[0] == 0, (awake, asleep, still, woken, charged, again)
     await item(P, "300秒触らないと眠る", "stackchan.cc:342-471, power_save_timer.cc, stackchan_display.cc:348", sleep())
-    for n, src in [("止まったあとに首の力を抜く", "servo.cpp:60-68"), ("首が押さえられたときの保護", "hal_servo.cpp")]:
-        rec(P, n, src, None, "コードを読んで判断。該当する実装なし")
+    async def let_go():
+        """止まった首を手で動かすと、放した角度に残る。次の動きは、そこから始まる。"""
+        at = lambda: read_head(*sim.head_pose()); near = lambda a, b: all(abs(x - y) <= 4 for x, y in zip(a, b)); hold = lambda y, p: sim.hold_head(-math.radians(y), math.radians(p))
+        sim.reset(); sim.move_head(200, 300, (170, 26)); run(3); start = at(); hold(-40, 60); run(.5); held = at(); sim.hold_head(None, None); run(2); left = at()
+        sim.move_head(-400, 200, (170, 26)); f = run(3); jump = max(abs(math.degrees(b["pan"] - a["pan"])) for a, b in zip(f, f[1:])); return near(start, (200, 300)) and near(held, (-400, 600)) and near(left, (-400, 600)) and near(at(), (-400, 200)) and jump < .5, (start, held, left, at(), jump)
+    await item(P, "止まったあとに首の力を抜く", "servo.cpp:58-67, servo.h setAutoAngleSyncEnabled", let_go())
+    async def protect():
+        """上下を押さえると約 0.1〜0.2 秒であきらめ、その先へは動かなくなる。左右は放すと続ける。"""
+        at = lambda: read_head(*sim.head_pose()); go = lambda y, p, s=3: (sim.move_head(y, p, (170, 26)), run(s), at())[2]
+        sim.reset(); go(0, 200); sim.move_head(300, 700, (170, 26)); run(.1); sim.hold_head(*sim.head_pose()); run(.4); y, p = at(); sim.hold_head(None, None); run(2); after = at()
+        up = go(0, 800); down = go(0, 100); up2 = go(0, 800); sim.set_mode("idle"); high = max(math.degrees(f["tilt"]) for f in run(60)) * 10; sim.set_mode("manual")
+        sim.reset(); fresh = go(0, 800); ok = 200 < p < 500 and abs(after[1] - p) <= 4 and abs(after[0] - 300) <= 4 and abs(up[1] - p) <= 4 and abs(down[1] - 100) <= 4 and abs(up2[1] - p) <= 4 and high < p + 10 and abs(fresh[1] - 800) <= 4
+        return ok, (y, p, after, up, down, up2, round(high), fresh)
+    await item(P, "首が押さえられたときの保護", "hal_servo.cpp update_stall_protection, handle_stall", protect())
+    async def brief():
+        """すぐ放したとき、目標のすぐ近くで押さえたときは、あきらめない。"""
+        at = lambda: read_head(*sim.head_pose()); sim.reset(); sim.move_head(0, 200, (170, 26)); run(3); sim.move_head(0, 700, (170, 26)); run(.1); sim.hold_head(None, sim.head_pose()[1]); run(.05); sim.hold_head(None, None); run(3); a = at()
+        sim.move_head(0, 200, (170, 26)); run(3); sim.move_head(0, 220, (170, 26)); sim.hold_head(None, math.radians(20)); run(1); sim.hold_head(None, None); sim.move_head(0, 700, (170, 26)); run(3); return abs(a[1] - 700) <= 4 and abs(at()[1] - 700) <= 4, (a, at())
+    await item(P, "短い間だけ押さえたときと、目標の近くで押さえたときは、首の保護が働かない", "hal_servo.cpp kStallConfirmSamples, kStallMinTargetDeltaRaw", brief())
     rec(P, "MCP は会話画面、遠隔操作は AVATAR 画面だけで動く", "app_ai_agent.cpp, app_avatar.cpp", False, "同時に両方使える")
 
 # ---- 3. 首の動きの数値とばらつき ------------------------------------------------

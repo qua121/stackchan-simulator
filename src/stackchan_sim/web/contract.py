@@ -51,6 +51,8 @@ Client -> server messages (JSON objects), discriminated by ``type``:
     {"type": "touch", "intensity": [0-3, 0-3, 0-3]}             # official product: head
                                                     # touch zones, until the next message
     {"type": "shake"}                                           # official product: body
+    {"type": "hold_head", "pan": <rad> | null, "tilt": <rad> | null}  # official product:
+                                  # a hand holds the head there; null lets go
     {"type": "clear_traffic"}                                   # empty the log
     {"type": "snapshot", "id": <int>, "jpeg": <base64>}         # answer to "take_snapshot"
 
@@ -133,6 +135,7 @@ MSG_SET_BATTERY = "set_battery"
 MSG_DISMISS_REMINDER = "dismiss_reminder"
 MSG_TOUCH = "touch"
 MSG_SHAKE = "shake"
+MSG_HOLD_HEAD = "hold_head"
 MSG_CLEAR_TRAFFIC = "clear_traffic"
 MSG_MIC_AUDIO = "mic_audio"
 MSG_MIC_PCM = "mic_pcm"

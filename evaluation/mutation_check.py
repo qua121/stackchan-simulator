@@ -18,10 +18,32 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = "src/stackchan_sim"
-ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py"}
+ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py", "live": "ex_live_check.py"}
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/ai_stackchan_ex/live.py", "_RECONNECT_S = 5.0", "_RECONNECT_S = 2.0",
+     "live", "切れると「Connecting...」に戻り、5秒ごとにつなぎ直す"),
+    (f"{SRC}/web/ai_stackchan_ex/live.py", "_IDLE_TIMEOUT_S = 60.0", "_IDLE_TIMEOUT_S = 90.0",
+     "live", "60秒話さないと終える。文字の届いた会話で延び、空白だけでは延びない"),
+    (f"{SRC}/web/ai_stackchan_ex/live.py", '.strip(" \\t\\n\\v\\f\\r")', "",
+     "live", "60秒話さないと終える。文字の届いた会話で延び、空白だけでは延びない"),
+    (f"{SRC}/web/ai_stackchan_ex/live.py", "if not robot.session.plays:  # else there is no beep", "if True:",
+     "live", "会話中に上を押すと、音を待たずに終え、つなぎ直して待つ"),
+    (f"{SRC}/web/ai_stackchan_ex/live.py", "response.continued = response.continued or response.completed", "pass",
+     "live", "答えはすぐ返し、続きは response.completed の後に1回だけ頼む"),
+    (f"{SRC}/web/ai_stackchan_ex/live.py", "robot.window_on = True  # with", "robot.window_on = False  # with",
+     "live", "ほかのページから戻ると、そのページの小さな画面が残る"),
+    (f"{SRC}/web/ai_stackchan_ex/live.py", "_FRAME_S = 0.02", "_FRAME_S = 0.04",
+     "live", "会話中だけ、マイクの音を20ミリ秒ずつ送る"),
+    (f"{SRC}/web/ai_stackchan_ex/live.py", "            await robot.session.pause()", "            pass",
+     "live", "ほかのページへ行くと会話を終えて切り、戻るとつなぎ直す"),
+    (f"{SRC}/web/ai_stackchan_ex/live.py", "and call_id in self._calls:", "and False:",
+     "live", "同じ call_id の呼び出しは1回だけ行う"),
+    (f"{SRC}/web/ai_stackchan_ex/live.py", 'if name == "timer_change" and self.timer is None:', "if False:",
+     "live", "引数がおかしいと、ツールを使わずに理由を返す"),
+    (f"{SRC}/web/ai_stackchan_ex/live.py", "_AUDIBLE = 100 ", "_AUDIBLE = 20000 ",
+     "live", "届いた音を、話しているように出し、終わると止まる"),
     (f"{SRC}/web/ai_stackchan_ex/robot.py", "return FAILURE_TEXT, called", 'return FAILURE_TEXT, ""',
      "ex2", "ツールの後の答えが読めないときは、それをツールの答えとして足し、もう一度聞く"),
     (f"{SRC}/web/ai_stackchan_ex/robot.py", "_BOOT_S = 4.0", "_BOOT_S = 1.0",
@@ -38,7 +60,7 @@ MUTATIONS = [
      "ex", "左右にはじくと、会話、状態、音量のページを順に回る"),
     (f"{SRC}/web/ai_stackchan_ex/robot.py", 'if m["role"] != "function"', "if True",
      "ex", "ツールの結果を function として送り直し、会話が済むと履歴から消す"),
-    (f"{SRC}/web/ai_stackchan_ex/robot.py", "_ALARM_S = 6.0", "_ALARM_S = 3.0",
+    (f"{SRC}/web/ai_stackchan_ex/robot.py", "ALARM_S = 6.0", "ALARM_S = 3.0",
      "ex", "タイマーの残り時間を吹き出しに出し、時間が来ると約6秒の音の間ほかの要求を待たせる"),
     (f"{SRC}/web/ai_stackchan_ex/mcp_client.py", '.replace("inputSchema", "parameters")', "",
      "ex", "MCP サーバーのツールを、自分のツールより前に、LLM の形に直して渡す"),

@@ -31,8 +31,9 @@ Client -> server messages (JSON objects), discriminated by ``type``:
     {"type": "seek",        "index": <int>}                     # timeline scrub
     {"type": "press", "area": "listen" | "monologue" | "battery" | "head"}
                                   # areas of the touch screen of AI_StackChan2 or,
-                                  # in EX_AREAS, of AI_StackChan_Ex, which ignores
-                                  # those that its page does not have
+                                  # in EX_AREAS and EX_LIVE_AREAS, of the builds of
+                                  # AI_StackChan_Ex, which ignore those that their
+                                  # page does not have
     {"type": "press", "area": "accept" | "decline" | "end_call" | "face"}
                                   # official product under remote control: the buttons
                                   # of a call, or the face (stops a dance); with a
@@ -165,7 +166,9 @@ REC_PAUSED = "paused"
 # --- firmware of the robot, unless it is the official product ----------------- #
 FIRMWARE_AI2 = "ai-stackchan2"
 FIRMWARE_EX = "ai-stackchan-ex"
-FIRMWARES = (FIRMWARE_AI2, FIRMWARE_EX)
+FIRMWARE_EX_LIVE = "ai-stackchan-ex-realtime"  # its default build
+FIRMWARES = (FIRMWARE_AI2, FIRMWARE_EX, FIRMWARE_EX_LIVE)
+EX_FIRMWARES = (FIRMWARE_EX, FIRMWARE_EX_LIVE)
 
 # --- touch screen of AI_StackChan2 ------------------------------------------ #
 AREA_LISTEN = "listen"  # top: start a voice conversation
@@ -196,6 +199,9 @@ EX_AREAS = {  # the pages in the order of AREA_NEXT_PAGE
     PAGE_STATUS: (AREA_TAB_SYSTEM, AREA_TAB_AI),
     PAGE_VOLUME: (AREA_VOLUME_DOWN, AREA_VOLUME_TEST, AREA_VOLUME_UP),
 }
+# With FIRMWARE_EX_LIVE, AREA_LISTEN begins and ends a conversation, and AREA_HEAD lets the
+# head move, or stops it.
+EX_LIVE_AREAS = {**EX_AREAS, PAGE_TALK: (AREA_LISTEN, AREA_HEAD, AREA_QR)}
 
 # --- touch screen of the official product under remote control --------------- #
 AREA_ACCEPT = "accept"  # answer the call

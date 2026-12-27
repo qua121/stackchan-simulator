@@ -28,12 +28,12 @@ _AI_SERVICES = {
 }
 _PAGES = list(contract.EX_AREAS)
 _FLICKS = {contract.AREA_NEXT_PAGE: 1, contract.AREA_PREVIOUS_PAGE: -1}
-_AREAS = {*_FLICKS, *(area for areas in contract.EX_AREAS.values() for area in areas)}
+_AREAS = {*contract.SCREEN_AREAS, *_FLICKS}.union(*contract.EX_AREAS.values())
 _MAX_WAKE_WORDS = 10
 _VOLUME_STEP = 10
 _MAX_VOLUME = 255
 
-_BEEP_S = 0.8
+BEEP_S = 0.8
 _NOTICE_S = 1.0
 _REGISTER_BEEPS_S = 2.0
 _PLAYBACK_S = 1.0  # it repeats the new wake word, however long that is
@@ -42,6 +42,8 @@ _POLL_S = 0.05
 
 class ExScreen(Screen):
     """Reacts to presses; :meth:`run` has to run meanwhile."""
+
+    _areas = contract.EX_AREAS
 
     def __init__(self, robot: Robot):
         super().__init__(robot.sim, None)
@@ -59,16 +61,19 @@ class ExScreen(Screen):
     async def press(self, area: str) -> None:
         """Do what the area does. A busy robot does not notice, nor one that is off."""
         sim, robot = self._sim, self._robot
-        if area not in _AREAS and area not in contract.SCREEN_AREAS:
+        if area not in _AREAS:
             raise ValueError(f"unknown screen area: {area!r}")
-        if robot.off or sim.speaking or sim.occupied:
+        if robot.off or self._is_busy():
             return
-        if area not in _FLICKS and area not in contract.EX_AREAS[sim.page]:
+        if area not in _FLICKS and area not in self._areas[sim.page]:
             return
         if area == contract.AREA_LISTEN:  # an answer may come during the beep
             self._heard = asyncio.get_running_loop().create_future()
         with contextlib.suppress(PoweredOff):
             await robot.until_off(self._do(area))
+
+    def _is_busy(self) -> bool:
+        return self._sim.speaking or self._sim.occupied
 
     async def _do(self, area: str) -> None:
         sim, robot = self._sim, self._robot
@@ -94,7 +99,7 @@ class ExScreen(Screen):
             else:
                 step = _VOLUME_STEP if area == contract.AREA_VOLUME_UP else -_VOLUME_STEP
                 robot.volume = min(max(robot.volume + step, 0), _MAX_VOLUME)
-                await asyncio.sleep(_BEEP_S)
+                await asyncio.sleep(BEEP_S)
 
     def recorded(self) -> None:
         """It goes on showing that it listens while the speech is recognised."""
@@ -105,7 +110,7 @@ class ExScreen(Screen):
         while True:
             await asyncio.sleep(_POLL_S)
             if not robot.off:
-                if sim.speaking or sim.occupied:
+                if self._is_busy():
                     continue
                 if sim.page == contract.PAGE_VOLUME:
                     sim.speech_text = "A:- B:Test C:+"
@@ -153,7 +158,7 @@ class ExScreen(Screen):
         llm = self._robot.llm
         lines = [
             "Service:",
-            f"  {_AI_SERVICES.get(llm['type'], 'Unknown')}",
+            f"  {self._service_name()}",
             f"Memory: {'Enabled' if llm['enableMemory'] else 'Disabled'}",
             "MCP Servers:",
         ]
@@ -167,10 +172,13 @@ class ExScreen(Screen):
             lines.append("  (none)")
         return "\n".join(lines) + "\n"
 
+    def _service_name(self) -> str:
+        return _AI_SERVICES.get(self._robot.llm["type"], "Unknown")
+
     # -- talking ----------------------------------------------------------- #
     async def _talk(self) -> None:
         sim = self._sim
-        await asyncio.sleep(_BEEP_S)
+        await asyncio.sleep(BEEP_S)
         text = await self._listen()
         sim.head_fixed = False  # already while it thinks
         try:
@@ -193,7 +201,7 @@ class ExScreen(Screen):
     async def _switch_wake_word(self) -> None:
         if self._registering:
             return
-        await asyncio.sleep(_BEEP_S)
+        await asyncio.sleep(BEEP_S)
         self._wake_word_on = not self._wake_word_on
         await self._notify(f"ウェイクワード{'有効' if self._wake_word_on else '無効'}")
 

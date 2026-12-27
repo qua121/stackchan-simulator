@@ -125,6 +125,7 @@ class Config:
 
     def __init__(self, memory: DeviceMemory):
         self._memory = memory
+        self.service_label = "OpenAI Realtime"  # what the settings page calls type 0
         stored = str(memory["ex_config"])
         self._secrets: dict[str, dict[str, str]] = {
             group: dict.fromkeys(names, "" if stored else _SAMPLE) for group, names in _SECRETS.items()
@@ -155,13 +156,17 @@ class Config:
         values = {"basic": self._basic, "llm": self.llm}
         self._memory.store(ex_config=json.dumps(values, ensure_ascii=False))
 
+    @property
+    def ai_service_key(self) -> str:
+        return self._secrets["apikey"]["aiservice"]
+
     def document(self) -> dict:
         """The answer to ``GET /config``."""
         return copy.deepcopy(
             {
                 "source": "spiffs" if self.saved else "none",
                 "complete": self.saved,
-                "ui": {"openaiServiceLabel": "OpenAI Realtime"},
+                "ui": {"openaiServiceLabel": self.service_label},
                 "sec": self._secrets,
                 "basic": self._basic,
                 "ex": {"llm": self.llm},

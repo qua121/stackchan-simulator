@@ -167,6 +167,9 @@ class SimLoop:
         self.screen_brightness = 100
         self.page: str | None = None
         self.panel = ""
+        # How far speech from its server opens the mouth (0..1); None without such speech.
+        # See web/ai_stackchan_ex/live.py, which then sets ``speaking`` too.
+        self.voice_level: float | None = None
         self._occupied = 0  # number of activities that keep it from noticing others
 
         # Messages of external apps; kept over reset().
@@ -332,6 +335,8 @@ class SimLoop:
         """
         if not self.speaking:
             return 0.0
+        if self.voice_level is not None:
+            return self.voice_level
         if self._t >= self._speech_until:
             self.show_face("neutral", self.speech_text if self._keeps_bubble else "")
             self._reactions.forget_expression(contract.EXPRESSION_NEUTRAL)
@@ -419,7 +424,7 @@ class SimLoop:
         self._reacting = False  # whether a reaction moves the head in another mode
         pose = (self._t, self._robot.pan, self._robot.tilt)
         limits = self._robot.limits
-        timing = AI_STACKCHAN_EX if self.firmware == contract.FIRMWARE_EX else AI_STACKCHAN2
+        timing = AI_STACKCHAN_EX if self.firmware in contract.EX_FIRMWARES else AI_STACKCHAN2
         self._idle = IdleMotion(*pose, limits=limits, timing=timing)
         profile = params.MASS_PROFILES[self.profile]
         self._motion = HeadMotion(*pose, limits) if profile.m5stack_motion else None
@@ -771,6 +776,8 @@ class SimLoop:
     @property
     def spoken_text(self) -> str:
         """What it is saying aloud, for the pages to read out."""
+        if self.voice_level is not None:
+            return ""  # unknown
         return (self._spoken_text or self.speech_text) if self.speaking else ""
 
     @property

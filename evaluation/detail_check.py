@@ -225,6 +225,17 @@ async def timers_wait():
         return 2.9 < closed < 3.7 and answer.endswith(b"well"), (round(closed, 2), answer[-10:])
 
 
+@item(AI2, "長い文も終わりまで話し、文が倍なら時間も長い", "main.cpp Voicevox_tts, 1312-1328 (mp3 が終わるまで)")
+async def long_speech():
+    with Device(speed=20) as d:
+        took = []
+        for length in (80, 160):
+            start = d.status().t
+            await asyncio.to_thread(d.get, "/speech?say=" + "あ" * length)
+            took.append(await asyncio.to_thread(lambda: d.wait_until(lambda s: not s.speaking, 10).t - start))
+        return took[1] > 1.5 * took[0], took
+
+
 @item(AI2, "話し終わってから次の要求まで 0.2 秒あく", "main.cpp:1314-1327 delay(200)")
 async def pause():
     with Device() as d:

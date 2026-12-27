@@ -56,6 +56,9 @@ _MAX_CATCH_UP_S = 0.25
 _SLEEP_AFTER_S = 300.0
 _SLEEPY_SPEED = 80
 _PREVIEW_S = 6.0
+# No sound is made; a guess, as the real length depends on the speech service.
+_SPEECH_S_PER_CHARACTER = 0.12
+_SHORTEST_SPEECH_S = 0.6
 _AFTER_SPEECH_S = 0.2  # AI_StackChan2 changes from the speaker to the microphone
 _SNAPSHOT_TIMEOUT_S = 3.0
 
@@ -820,7 +823,7 @@ class SimLoop:
     def speak(
         self, text: str, voice: int | str | None = None, *, bubble: bool = True
     ) -> float:
-        """Begin a (silent) utterance: happy face, text + lip-sync for a duration.
+        """Begin a (silent) utterance: happy face, text + lip-sync until its end.
 
         Without ``bubble`` the bubble stays as it is.
 
@@ -835,7 +838,8 @@ class SimLoop:
         self.last_speech = self._spoken_text = text
         if voice is not None:
             self.set_voice(voice)
-        duration = max(0.6, min(8.0, 0.12 * len(text)))
+        # The device speaks until the end of the sound, however long that is.
+        duration = max(_SHORTEST_SPEECH_S, _SPEECH_S_PER_CHARACTER * len(text))
         self._speech_until = self._t + duration
         return duration
 

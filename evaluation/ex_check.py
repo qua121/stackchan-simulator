@@ -120,6 +120,17 @@ def speech_waits():
         return got == (200, PLAIN, "OK") and took > .9 and not s.speaking and s.expression == "neutral", (got, took)
 
 
+@item(HTTP, "/speech は、長い文でも話し終わるまで OK を返さない", "Robot.cpp speech, PlayMP3.cpp (終わるまで再生)")
+def speech_long():
+    with ex(speed=20) as d:
+        took = []
+        for length in (80, 160):
+            start = d.status().t
+            d.get("/speech?say=" + "あ" * length)
+            took.append(d.status().t - start)
+        return took[1] > 1.5 * took[0], took
+
+
 @item(HTTP, "/speech の間は笑顔で、文の吹き出しは出さない", "Robot.cpp speech")
 def speech_face():
     with ex(speed=1) as d:

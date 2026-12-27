@@ -285,13 +285,14 @@ Ping（`0x10`）に `0x11` を返してください。
 
 ### M5Stack 製品版の無線のアプリ（ESP-NOW と BLE）
 
-製品版の ESPNOW.REMOTE（ESP-NOW の遠隔操作）と DANCE（Bluetooth で動かす）を開いた状態にできます。
+製品版の ESPNOW.REMOTE（ESP-NOW の遠隔操作）、DANCE（Bluetooth で動かす）、SETUP の Wi-Fi の設定を開いた状態にできます。
 パソコンからは同じ電波を出せないので、WebSocket が電波の代わりをします。中身のバイト列は実機と同じです。
 コントローラーやスマートフォンのアプリの、命令を作る部分を試せます。
 
 ```sh
 uv run python scripts/run_web_dashboard.py --app espnow     # 受ける側、チャンネル 1、番号 1
 uv run python scripts/run_web_dashboard.py --app dance
+uv run python scripts/run_web_dashboard.py --app setup      # Wi-Fi の設定
 ```
 
 **ESP-NOW:** `ws://127.0.0.1:8000/radio/espnow?channel=1` に、1つの電波を1つのバイナリのメッセージで送ります。
@@ -319,14 +320,50 @@ uv run python scripts/run_web_dashboard.py --app dance
 |---|---|
 | `e2e5e5e1` | 首。遠隔操作の ControlMotion と同じ JSON |
 | `e2e5e5e2` | 顔。ControlAvatar と同じ JSON |
-| `e2e5e5e3` | 設定。書けるだけで、このアプリでは何も起きない |
+| `e2e5e5e3` | 設定。SETUP だけで使う。DANCE では書けるだけ |
 | `e2e5e5e4` | LED。`leftRgbColor`、`rightRgbColor`（`"#RRGGBB"`）と、変わる秒数 `leftRgbDuration`、`rightRgbDuration` |
 | `00002a19` | 電池の残り。公式コードと同じく、いつも 96 |
 
 答えの `status` は 0 なら成功、ほかは BLE のエラー番号です。1回に書けるのは 512 バイトまでで、
 長い JSON は公式と同じ 10 バイトの見出しで分けて送ります。
 
+通知は、特性ごとに `{"op": "subscribe", "characteristic": …}` を送ると届くようになります
+（止めるときは `unsubscribe`）。`{"op": "notify", …}` の形で、ほかの答えより先に届くこともあります。
+
 自動テストでは `Emulator(profile="m5stack", product_app="dance")` のように指定します。
+
+**Wi-Fi の設定（SETUP）:** スマートフォンのアプリが、BLE で Wi-Fi の名前とパスワードを渡す部分です。
+広告するサービスは `e2e5e5ff-…` に変わり、`e2e5e5e3`（設定）に JSON を書くと、同じ特性の通知で答えます。
+
+| 命令（`cmd`） | 動作 |
+|---|---|
+| `setWifi` | `data` の `ssid` と `password` でつなぐ。`frequency` に 4900 以上（MHz）を付けると、見つからないときに 5 GHz だと説明する |
+| `getWifiStatus` | 今の状態を通知する |
+| `handshake` | 合言葉を通知する。公開コードの値で、M5Stack が配る版では違う可能性がある |
+
+通知は `{"cmd":"notifyState","data":{"type":…,"state":…}}` で、`type` は 0 接続中、1 接続ずみ、2 失敗、
+3 未接続、4 合言葉です。失敗には `errorCode`、`errorMessage`、`reason`、`sdkError`、`ssid` が付きます。
+それまでの一番長い書き込みより長い通知は、同じ 10 バイトの見出しで分けて届きます。
+
+パソコンの Wi-Fi には触れず、周りの Wi-Fi は `--wifi` で決めます。繰り返して指定でき、3つ目で不具合を
+起こせます。指定がなければ、名前 `stackchan-test`、パスワード `password` の1つだけです。
+
+```sh
+uv run python scripts/run_web_dashboard.py --app setup --wifi home secret --wifi office "" no_dhcp --wifi cafe "" 5
+```
+
+| 3つ目の値 | 起きること |
+|---|---|
+| `5ghz` | 本体から見えない |
+| `no_dhcp` | つながるが番地をもらえず、30 秒で失敗する |
+| `silent` | 返事がなく、30 秒で失敗する |
+| 1〜255 | ESP-IDF の理由の番号（`wifi_err_reason_t`）で断られる |
+
+つながると画面が 3 から数え、本体が再起動して BLE の接続が切れます（その後はアプリを開いていない状態です）。
+つながった名前は `/api/status.json` の `wifi_ssid` に出ます。パスワードは保存せず、通信ログにも残しません。
+つながるまでの時間（1回に約1秒）と、違うパスワードに返る番号は実機で確かめていません。
+
+自動テストでは `Emulator(profile="m5stack", product_app="setup", wifi_networks=[("home", "secret")])` とします。
 
 実機と違う点: 役割やチャンネルを選ぶ画面と、ペアリングはありません。電波の強さや取りこぼしは
 再現しません。レーザーは、つないだときに点くことを画面の文で知らせるだけです。
@@ -556,6 +593,7 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 | `src/stackchan_sim/web/m5stack_camera.py` | カメラの映像の代わりに送るテスト用の画像 |
 | `src/stackchan_sim/web/m5stack_control.py` | 製品版の顔、首、LED を動かす JSON の命令 |
 | `src/stackchan_sim/web/m5stack_radio.py` | 製品版の無線のアプリ（ESP-NOW、BLE） |
+| `src/stackchan_sim/web/m5stack_setup.py` / `m5stack_wifi.py` | 製品版の Wi-Fi の設定と、周りの Wi-Fi |
 | `src/stackchan_sim/web/m5stack_mcp.py` | M5Stack 製品版の MCP ツール（HTTP で提供） |
 | `src/stackchan_sim/web/m5stack_remote.py` | M5Stack 製品版の遠隔操作（本体側の接続） |
 | `src/stackchan_sim/web/ai_stackchan_screen.py` | AI_StackChan2 の画面の操作（独り言、電池残量など） |

@@ -19,10 +19,31 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SRC = "src/stackchan_sim"
 ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py", "live": "ex_live_check.py", "live2": "ex_live_check_2.py",
-            "apps": "apps_check.py", "apps2": "apps_check_2.py"}
+            "apps": "apps_check.py", "apps2": "apps_check_2.py",
+            "setup": "setup_check.py", "setup2": "setup_check_2.py"}
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/m5stack_radio.py", "self._longest = max(self._longest, len(data))", "self._longest = max(20, len(data))",
+     "setup", "通知の1つの長さは、それまでの一番長い書き込みに合わせ、短い書き込みでは縮めない"),
+    (f"{SRC}/web/m5stack_radio.py", "and name in self._subscribed:", "and name:",
+     "setup", "通知は、受け取ると頼んだ相手にだけ届く"),
+    (f"{SRC}/web/m5stack_radio.py", "            self._values[name] = part\n", "",
+     "setup", "設定の特性を読むと、最後に通知した内容が返る"),
+    (f"{SRC}/web/m5stack_setup.py", "_LOWEST_5GHZ = 4900", "_LOWEST_5GHZ = 4901",
+     "setup", "見つからず、周波数が 4900 以上の整数だったときだけ not_2g4"),
+    (f"{SRC}/web/m5stack_setup.py", "        if self._connecting:\n            await self._notify_failure", "        if False:\n            await self._notify_failure",
+     "setup", "接続中の状態は 0、接続中の setWifi は busy で断り、今の接続は続ける"),
+    (f"{SRC}/web/m5stack_setup.py", "self._timers.append((now + 6.0, self._hush))", "pass",
+     "setup", "確かめる間は「Verifying...」、失敗すると悲しい顔で「Connect Failed. Try again?」"),
+    (f"{SRC}/web/m5stack_setup.py", "        if self._is_talking_to_app:\n            self._clear()", "        if self._next_count is None:\n            self._clear()",
+     "setup", "確かめている途中で切れると、成功しても再起動しない"),
+    (f"{SRC}/web/m5stack_wifi.py", "if self._joined:\n", "if False:\n",
+     "setup", "つながっても番地がもらえなければ、30 秒で dhcp_timeout"),
+    (f"{SRC}/web/m5stack_wifi.py", "len(ssid.encode()) <= _MAX_SSID", "len(ssid) <= _MAX_SSID",
+     "setup", "ssid は 1〜32 バイト。空と 33 バイトは invalid_ssid"),
+    (f"{SRC}/m5stack_avatar.py", "            feature.set(y=feature.y + self._breath)\n            if self._blinks and name != \"mouth\":\n                feature.set", "            if self._blinks and name != \"mouth\":\n                feature.set",
+     "setup2", "呼吸で動いた顔のずれは切れても戻らず、つなぎ直した後の呼吸はそのずれの上で動く"),
     (f"{SRC}/m5stack_avatar.py", '_LIMITS = {"rotation": (0, 3600), ', "_LIMITS = {",
      "apps2", "顔の向き、開き、大きさは範囲の端に止めるが、位置は止めず、x だけの位置と文字の値は無視する"),
     (f"{SRC}/web/m5stack_control.py", "nesting_limit=_NESTING_LIMIT", "nesting_limit=100",

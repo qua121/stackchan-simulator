@@ -119,6 +119,8 @@ class SimLoop:
         self.agent_screen = True
         self.face_alive = False  # blinks and breathes on another screen too
         self.laser = False  # of the remote control app
+        self.setup_id: str | None = None  # shown by the setup app instead of the face
+        self.wifi_ssid = ""
         self._avatar_t = 0.0  # keeps running during playback, unlike _t
         self._frame_s = 1.0 / contract.TELEMETRY_HZ  # time since the last frame
         self._clear_leds()
@@ -967,6 +969,7 @@ class SimLoop:
             last_speech=self.last_speech,
             leds=[list(rgb) for rgb in self.leds],
             reminder=self._reminder_notice(),
+            wifi_ssid=self.wifi_ssid,
         )
 
     def _call(self) -> dict | None:
@@ -999,6 +1002,7 @@ class SimLoop:
             preview_shown=self._preview_until is not None and self.is_product,
             call=self._call() if self.is_product else None,
             toast=self.toast if self.is_product else "",
+            setup_id=self.setup_id if self.is_product else None,
             laser=self.laser,
             conversation=(
                 self.conversation

@@ -71,8 +71,12 @@ class Avatar:
         self._dizzy_since: float | None = None
         self._affection_ends = 0.0
         self._affection_since: float | None = None
+        self._affection_blush = True
         self.talkers = 0  # callers that currently want the mouth to move
+        self._idle_since: float | None = None  # None while not idle
+        self._breath = 0  # how far it has moved the face
         self._next_blink: float | None = None
+        self._blinks = False
         self._next_mouth: float | None = None  # None while silent
         self._mouth_is_open = False
         self._next_idle_change: float | None = None  # None while not idle
@@ -82,8 +86,20 @@ class Avatar:
         self.left_eye.set(weight=weight, rotation=rotation)
         self.right_eye.set(weight=weight, rotation=-rotation)
 
-    def show_affection(self, seconds: float) -> None:
-        """Show a heart and blushing cheeks for a while from the next frame."""
+    def freeze(self) -> None:
+        """Stop breathing, blinking and talking, and stay as this left the face."""
+        for name in ("left_eye", "right_eye", "mouth"):
+            feature = getattr(self, name)
+            feature.set(y=feature.y + self._breath)
+            if self._blinks and name != "mouth":
+                feature.set(weight=_BLINK_WEIGHT)
+        self._idle_since = self._next_mouth = None
+        self._breath, self._blinks = 0, False
+        self.talkers = 0
+
+    def show_affection(self, seconds: float, *, blush: bool = True) -> None:
+        """Show a heart, and blushing cheeks, for a while from the next frame."""
+        self._affection_blush = blush
         self._affection_ends = seconds
         self._affection_since = None
 
@@ -104,7 +120,7 @@ class Avatar:
                 self._dizzy_since = t
             turns = int((t - self._dizzy_since) / _DIZZY_INTERVAL_S)
             dizzy = -(300 * turns % 3600)
-        return {"heart": heart, "blush": affection or self.dizzy, "dizzy": dizzy}
+        return {"heart": heart, "blush": affection and self._affection_blush or self.dizzy, "dizzy": dizzy}
 
     def frame(
         self, t: float, speaking: bool, idle: bool = True, attentive: bool = False
@@ -124,20 +140,25 @@ class Avatar:
         self._move_mouth(t, speaking)
         self._change_idle_face(t, idle and not speaking and not attentive)
         if not idle:
+            self._idle_since = None
+            self._breath, self._blinks = 0, False
             return {
                 name: dict(vars(getattr(self, name)))
                 for name in ("left_eye", "right_eye", "mouth")
             }
-        breath_t = t // _BREATH_STEP_S * _BREATH_STEP_S
-        breath = int(
+        if self._idle_since is None:
+            self._idle_since = t
+            self._next_blink = None
+        breath_t = (t - self._idle_since) // _BREATH_STEP_S * _BREATH_STEP_S
+        self._breath = int(
             _BREATH_AMPLITUDE * math.sin(2 * math.pi * breath_t / _BREATH_CYCLE_S)
         )
-        blinking = self._blinking(t) and not self.dizzy
+        self._blinks = self._blinking(t) and not self.dizzy
         result = {}
         for name in ("left_eye", "right_eye", "mouth"):
             feature = replace(getattr(self, name))
-            feature.set(y=feature.y + breath)
-            if blinking and name != "mouth":
+            feature.set(y=feature.y + self._breath)
+            if self._blinks and name != "mouth":
                 feature.weight = _BLINK_WEIGHT
             result[name] = vars(feature)
         return result

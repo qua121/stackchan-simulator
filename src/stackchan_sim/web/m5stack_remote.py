@@ -36,6 +36,7 @@ from .m5stack_camera import draw_picture
 from .m5stack_control import Control, ints, parse_color, read_json
 from .m5stack_lan import LanLink, parse_endpoint, send_in_time
 from .m5stack_pictures import MAC
+from .proxy import proxy_for
 from .simloop import SimLoop
 from .traffic import CHANNEL_REMOTE, Body
 
@@ -192,11 +193,13 @@ class RemoteClient:
 
     async def _session(self) -> None:
         try:
+            url = websocket_url(self._server_url)
             connection = await connect(
-                websocket_url(self._server_url),
+                url,
                 additional_headers={"Authorization": self._make_token()},
                 ping_interval=None,  # the server checks the connection, not the device
                 max_size=None,
+                proxy=proxy_for(url),
             )
         finally:
             self._last_attempt = time.monotonic()

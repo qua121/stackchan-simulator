@@ -32,6 +32,7 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
 from . import cjson, contract, m5stack_firmware, m5stack_mcp
+from .proxy import proxy_for
 from .simloop import SimLoop
 from .traffic import CHANNEL_AGENT
 
@@ -188,6 +189,7 @@ class AgentClient:
                 ping_interval=None,
                 max_size=None,
                 close_timeout=1,
+                proxy=proxy_for(self._server_url),
             )
         except (OSError, ValueError, WebSocketException):  # ValueError: a bad address
             await self._show_error(f"{NOT_CONNECTED_TEXT}\n{self._server_url}")

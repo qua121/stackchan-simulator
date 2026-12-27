@@ -108,7 +108,8 @@ behaviour of the official firmware and server:
 - `src/stackchan_sim/web/reminders.py` (reminders)
 - `src/stackchan_sim/web/m5stack_remote.py` (remote control messages)
 - `src/stackchan_sim/web/m5stack_agent.py` (face and LED during a conversation)
-
+- `src/stackchan_sim/web/m5stack_setup.py` and `m5stack_wifi.py` (Wi-Fi setup over
+  Bluetooth, with its texts on the screen and for errors)
 - `src/stackchan_sim/web/m5stack_relay.py` (message routing and notification texts of
   the official server, `server/internal/web_socket/`)
 

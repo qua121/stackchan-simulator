@@ -87,6 +87,7 @@ const state = {
   // state メッセージ適用中はUI->WS送信を抑止 (フィードバックループ防止)
   applyingState: false,
   inputUntil: 0,
+  pressing: false, // スライダーを押している
   reconnectDelay: 500,
 };
 
@@ -225,6 +226,7 @@ function onTelemetry(m) {
       panRange: lim ? Math.max(Math.abs(lim.pan_min), Math.abs(lim.pan_max)) : null,
       tiltRange: lim ? { min: lim.tilt_min, max: lim.tilt_max } : null,
       gazeMode: state.gazeMode,
+      eyes: m.eyes,
       avatar: m.avatar,
     });
   }
@@ -310,24 +312,22 @@ function onState(m) {
 }
 
 // 本体の手動の角度と注視の目標を、スライダーに映す（リセットや外のアプリも変えるため）
-function syncTargets({ manual, gaze }) {
-  if (performance.now() < state.inputUntil) return; // 操作中。送った値がまだ届いていない
-  const show = (input, value) => {
-    const before = input.value;
-    input.value = value;
-    return input.value !== before;
-  };
-  if (!dom.handToggle.checked) {
-    const [pan, tilt] = manual.map((rad) => rad * RAD2DEG);
-    if (show(dom.panSlider, pan) | show(dom.tiltSlider, tilt)) syncManualLabels();
-  }
-  if (state.mode === 'gaze') {
-    const [x, y, z] = gaze;
-    if (show(dom.gazeX, x) | show(dom.gazeY, y) | show(dom.gazeZ, z)) {
-      syncGazeLabels();
-      state.scene.setGazeTarget(x, y, z);
-    }
-  }
+function syncTargets({ manual, gaze, hand }) {
+  // 操作中と、送った値がまだ届いていない間は映さない
+  if (state.pressing || performance.now() < state.inputUntil) return;
+  dom.handToggle.checked = hand !== null;
+  const [pan, tilt] = (hand ?? manual).map((rad) => rad * RAD2DEG);
+  if (show(dom.panSlider, pan) | show(dom.tiltSlider, tilt)) syncManualLabels();
+  const [x, y, z] = gaze;
+  if (show(dom.gazeX, x) | show(dom.gazeY, y) | show(dom.gazeZ, z)) syncGazeLabels();
+  state.scene.setGazeTarget(x, y, z);
+}
+
+// 値を入れ、表示が変わったかを返す
+function show(input, value) {
+  const before = input.value;
+  input.value = value;
+  return input.value !== before;
 }
 
 function updateLeds(leds) {
@@ -384,7 +384,6 @@ function setMode(mode, emit = true) {
   dom.manualPanel.classList.toggle('is-hidden', mode === 'gaze');
   dom.gazePanel.classList.toggle('is-hidden', mode !== 'gaze');
   state.scene.setGazeMode(mode === 'gaze');
-  if (mode === 'gaze') sendGaze();
   if (emit && !state.applyingState) wsSend({ type: 'set_mode', mode });
 }
 
@@ -453,12 +452,23 @@ function bindControls() {
     });
   }
 
+  for (const slider of [dom.panSlider, dom.tiltSlider, dom.gazeX, dom.gazeY, dom.gazeZ]) {
+    slider.addEventListener('pointerdown', () => { state.pressing = true; });
+  }
+  for (const type of ['pointerup', 'pointercancel']) {
+    window.addEventListener(type, () => { state.pressing = false; });
+  }
+
   // 手動: pan/tilt (deg -> rad)
   dom.panSlider.addEventListener('input', () => sendManual('pan'));
   dom.tiltSlider.addEventListener('input', () => sendManual('tilt'));
   dom.handToggle.addEventListener('change', () => {
-    if (dom.handToggle.checked) sendManual();
-    else wsSend({ type: 'hold_head', pan: null, tilt: null });
+    if (dom.handToggle.checked) {
+      sendManual();
+      return;
+    }
+    state.inputUntil = performance.now() + INPUT_MS;
+    wsSend({ type: 'hold_head', pan: null, tilt: null });
   });
 
   dom.reminderOkBtn.addEventListener('click', () => wsSend({ type: 'dismiss_reminder' }));

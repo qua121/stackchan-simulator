@@ -82,7 +82,7 @@ class Screen:
         if sim.occupied:
             return
         if area == contract.AREA_HEAD:
-            sim.head_fixed = not sim.head_fixed
+            sim.fix_head(not sim.head_fixed)
             self._play_tone(contract.SOUND_BEEP)
             await sim.broadcast_state()
             return

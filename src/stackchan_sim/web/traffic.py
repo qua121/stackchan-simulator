@@ -18,9 +18,11 @@ _MAX_BODY = 4000  # bytes kept of each body
 _MAX_PARSED = 200_000  # bytes of a body looked at to describe it
 
 # An API key setting, also when misspelt: the path, or an argument in a URL, a
-# urlencoded body or a multipart body.
+# urlencoded body, a multipart body, JSON or the page of an unknown path, which also
+# lists those of an earlier request.
 _API_KEY = re.compile(
-    r"api[_-]?key|(openai|voicevox|sttapikey)\s*=|name=\"?(openai|voicevox|sttapikey)\b",
+    r"api[_-]?key|(openai|voicevox|sttapikey)[\"']?\s*[=:]"
+    r"|name=\"?(openai|voicevox|sttapikey)\b",
     re.IGNORECASE,
 )
 # Settings of AI_StackChan_Ex; the answer to a GET holds the keys too.
@@ -162,6 +164,7 @@ class LogHttp:
                 scope["path"] == _SETTINGS_PATH
                 or _API_KEY.search(url)
                 or _API_KEY.search(request.text)
+                or _API_KEY.search(response.text)
             ):
                 url = re.split(r"[?&=]", url)[0]
                 sent = returned = "（API キーを含むことがあるため記録しません）"

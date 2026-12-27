@@ -347,6 +347,8 @@ def telemetry_frame(
     avatar: dict | None = None,
     manual: Sequence[float] = (),
     gaze: Sequence[float] = (),
+    hand: Sequence[float] | None = None,
+    eyes: Sequence[float] | None = None,
 ) -> dict:
     """Build a server->client telemetry message.
 
@@ -367,7 +369,11 @@ def telemetry_frame(
     the text of the reminder notice on screen, or None.
 
     ``manual`` is the target of manual mode, [pan, tilt] in rad, and ``gaze`` that of gaze
-    mode, [x, y, z] in m, whoever set them.
+    mode, [x, y, z] in m, whoever set them. ``hand`` is where a hand holds the official
+    product, [pan, tilt] in rad, or None.
+
+    ``eyes`` is where the idle AI_StackChan2 or _Ex looks on its screen, [right, down] in
+    -1..1, or None: the eyes then follow the head.
 
     While ``rec_state`` is "paused", what concerns the head is that of the recording, and
     the rest that of the present.
@@ -404,6 +410,8 @@ def telemetry_frame(
         "avatar": avatar,
         "manual": list(manual),
         "gaze": list(gaze),
+        "hand": None if hand is None else list(hand),
+        "eyes": None if eyes is None else list(eyes),
     }
 
 

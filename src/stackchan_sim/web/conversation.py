@@ -80,6 +80,7 @@ async def converse(sim: SimLoop, backend: ChatBackend | None, text: str) -> str:
         sim.chat_messages = request_messages(sim)
 
         if backend is None and sim.chat_messages is not None:
+            sim.show_face("neutral")  # as after thinking
             reply = text
         else:
             sim.show_face("doubt", THINKING_TEXT)

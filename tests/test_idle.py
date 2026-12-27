@@ -54,3 +54,21 @@ def test_idle_mode_moves_head_around_manual_target() -> None:
     for _ in range(100):
         sim._tick(8)
     assert abs(sim._robot.pan - center) < math.radians(1.0)
+
+
+def test_idle_head_and_eyes_look_the_same_way() -> None:
+    """Eyes: right and down on the screen. The device gives both the same gaze."""
+    sim = SimLoop(_noop)
+    assert sim._tick(8)["eyes"] is None
+    sim.set_mode(contract.MODE_IDLE)
+    seen = []
+    for _ in range(3000):
+        frame = sim._tick(8)
+        # Eyes jump, and the head comes after them.
+        pan, tilt = sim._idle._goal
+        if sim._idle._offset == (round(math.degrees(pan)), round(math.degrees(tilt - sim.manual_tilt))):
+            seen.append((frame["eyes"], sim._idle._offset))
+    assert len(seen) > 1000
+    for (right, down), (pan, tilt) in seen:
+        assert (pan, tilt) == (int(15 * right), -int(10 * down))
+    assert max(right for (right, _), _ in seen) > 0.9

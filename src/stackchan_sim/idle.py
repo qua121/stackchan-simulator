@@ -51,6 +51,7 @@ class IdleMotion:
         self._timing = timing
         self._limits = limits
         self._rng = rng or random.Random()
+        self.gaze = (0.0, 0.0)  # of the eyes, right and down on the screen, -1..1
         self._offset = (0, 0)  # whole degrees, truncated as on the device
         self._next_gaze = t + FIRST_GAZE_S
         self._start = self._goal = (pan, tilt)
@@ -65,11 +66,10 @@ class IdleMotion:
         If ``fixed``, the head goes to that pose after the present move and stays.
         """
         if t >= self._next_gaze:
-            pan_gaze, tilt_gaze = (self._rng.uniform(-1.0, 1.0) for _ in range(2))
-            self._offset = (
-                int(PAN_RANGE_DEG * pan_gaze),
-                int(TILT_RANGE_DEG * tilt_gaze),
-            )
+            right, down = (self._rng.uniform(-1.0, 1.0) for _ in range(2))
+            self.gaze = right, down
+            # A larger angle of the device's servos turns the head to its right and down.
+            self._offset = int(PAN_RANGE_DEG * right), -int(TILT_RANGE_DEG * down)
             self._next_gaze = t + 0.5 + 0.1 * self._rng.randrange(20)
         if t >= self._t0 + self._duration + self._timing.pause_s:
             self._begin_move(t, home, (0, 0) if fixed else self._offset)

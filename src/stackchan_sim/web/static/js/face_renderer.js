@@ -89,7 +89,7 @@ export class FaceRenderer {
   onChange(cb) { this._onChange = cb; }
 
   // app.js のテレメトリから呼ばれる
-  update({ expression, mouthOpen, pan, tilt, panRange, tiltRange, gazeMode, avatar }) {
+  update({ expression, mouthOpen, pan, tilt, panRange, tiltRange, eyes, gazeMode, avatar }) {
     this.avatar = avatar ?? null;
     if (typeof expression === 'number') this.expression = expression;
     if (typeof mouthOpen === 'number') this.mouthOpen = mouthOpen;
@@ -100,8 +100,9 @@ export class FaceRenderer {
     if (typeof tilt === 'number' && tiltRange) {
       const mid = (tiltRange.min + tiltRange.max) / 2;
       const half = (tiltRange.max - tiltRange.min) / 2 || 1;
-      this._followY = Math.max(-1, Math.min(1, (tilt - mid) / half));
+      this._followY = Math.max(-1, Math.min(1, (mid - tilt) / half)); // 上を向くと上を見る
     }
+    if (eyes) [this._followX, this._followY] = eyes; // 待機中は、首と同じ視線から動く
   }
 
   // 通話の状態。null で通話なし
@@ -257,12 +258,15 @@ export class FaceRenderer {
     ctx.fillStyle = BG;
     ctx.fillRect(0, 0, W, H);
 
+    // 公式と同じく、整数で計算する
+    const between = (percent, from, to) => from + Math.trunc((percent * (to - from)) / 100);
+    const offset = (value) => between((value + 100) / 2, -PRODUCT.offset, PRODUCT.offset);
     // pivot は、部品の中心から見た、回る中心の位置
     const place = (part, x, y, draw, pivot = [0, 0]) => {
       ctx.save();
       ctx.translate(
-        W / 2 + x + (part.x / 100) * PRODUCT.offset,
-        H / 2 + y + (part.y / 100) * PRODUCT.offset,
+        W / 2 + x + offset(part.x),
+        H / 2 + y + offset(part.y),
       );
       ctx.translate(pivot[0], pivot[1]);
       ctx.rotate((part.rotation / 1800) * Math.PI);
@@ -273,23 +277,23 @@ export class FaceRenderer {
     const { heart, blush, dizzy } = decorations;
     for (const [eye, side] of dizzy === null ? [[left, -1], [right, 1]] : []) {
       place(eye, side * PRODUCT.eyeX, PRODUCT.eyeY, () => {
-        const d = PRODUCT.eyeMin + ((eye.size + 100) / 200) * (PRODUCT.eyeMax - PRODUCT.eyeMin);
+        const d = between((eye.size + 100) / 2, PRODUCT.eyeMin, PRODUCT.eyeMax);
         ctx.fillStyle = FG;
         ctx.beginPath();
         ctx.arc(0, 0, d / 2, 0, Math.PI * 2);
         ctx.fill();
         // 縁のにじみが残らないよう、外側へ 1px 広げる
         ctx.fillStyle = BG;
-        ctx.fillRect(-d / 2 - 1, -d / 2 - 1 - d, d + 2, d + 1 + d * (1 - eye.weight / 100));
+        ctx.fillRect(-d / 2 - 1, -d / 2 - 1 - d, d + 2, 2 * d + 1 - between(eye.weight, 0, d));
       });
     }
-    const mouthSize = (weight) => [90 - 0.3 * weight, 6 + 0.44 * weight];
+    const mouthSize = (weight) => [between(weight, 90, 60), between(weight, 6, 50)];
     const [w, h] = mouthSize(mouth.weight);
     const [turnedW, turnedH] = mouthSize(mouth.pivot); // 傾けた時の大きさ
     place(mouth, 0, PRODUCT.mouthY, () => {
       ctx.fillStyle = FG;
       ctx.beginPath();
-      ctx.roundRect(-w / 2, -h / 2, w, h, 0.16 * mouth.weight);
+      ctx.roundRect(-w / 2, -h / 2, w, h, between(mouth.weight, 0, 16));
       ctx.fill();
     }, [(turnedW - w) / 2, (turnedH - h) / 2]);
 
@@ -434,7 +438,7 @@ export class FaceRenderer {
       const r = 7 + Math.floor(-1.4 * breath);
       const half = Math.trunc((Math.sqrt(3) * r) / 2);
       this._dot(290, y, r);
-      this._polygon(FG, [290, y - r * 2], [290 - half, y - r / 2], [290 + half, y - r / 2]);
+      this._polygon(FG, [290, y - r * 2], [290 - half, Math.trunc(y - r / 2)], [290 + half, Math.trunc(y - r / 2)]);
     } else if (expr === 'angry') { // 怒りの印: 十字の輪郭
       const r = Math.trunc(12 + Math.abs(4.8 * breath));
       const third = Math.trunc(r / 3);

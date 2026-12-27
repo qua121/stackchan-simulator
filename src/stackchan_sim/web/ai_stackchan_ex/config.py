@@ -29,6 +29,16 @@ _AXES = {
     "lower_limit": (0, 60),
     "upper_limit": (180, 90),
 }
+# Which servo angles make the head look straight ahead, by what "servo_type" contains; the
+# first match counts. (From the firmware's doc/basic_usage.md; the last one is "PWM".)
+_STRAIGHT = {
+    "M5_SCS": (150, 90),
+    "RT_DYN_XL330": (180, 5),
+    "DYN_XL330": (180, 270),
+    "SCS": (150, 150),
+    "": (90, 90),
+}
+_SCS_MAX_DEG = 300
 _SECRETS = {"wifi": ("ssid", "password"), "apikey": ("aiservice", "tts", "stt")}
 
 
@@ -48,6 +58,11 @@ def _is_int(value: Any) -> bool:
 
 def _int_or(value: Any, default: int) -> int:
     return value if _is_int(value) else default
+
+
+def _int16(value: int) -> int:
+    """How the servo library reads a number of the file."""
+    return value if -(2**15) <= value < 2**15 else 0
 
 
 def _stored_text(value: Any) -> str:
@@ -160,6 +175,24 @@ class Config:
     @property
     def ai_service_key(self) -> str:
         return self._secrets["apikey"]["aiservice"]
+
+    @property
+    def head_shift(self) -> tuple[int, int]:
+        """How far the servos' centre is from straight ahead (deg; robot's right, down).
+
+        The direction follows from the servo steps, which fall with the angle here and
+        rise with the yaw (to the left) and pitch in the official product's firmware.
+        (Assumed: that the other servos are mounted alike.)
+        """
+        servo, kind = self._basic["servo"], self._basic["servo_type"]
+        name = next(name for name in _STRAIGHT if name in kind)
+        shift = []
+        for axis, straight in zip("xy", _STRAIGHT[name]):
+            angle = _int16(servo["center"][axis]) + _int16(servo["offset"][axis])
+            if name.endswith("SCS"):
+                angle = min(max(angle, 0), _SCS_MAX_DEG)
+            shift.append(angle - straight)
+        return shift[0], shift[1]
 
     def document(self) -> dict:
         """The answer to ``GET /config``."""

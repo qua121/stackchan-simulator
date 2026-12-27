@@ -154,3 +154,22 @@ def test_the_code_stays_on_the_next_page(robot) -> None:
         assert screen._panel().startswith("Firmware Version")
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("kind", "center", "offset", "shift"),
+    [
+        ("PWM", (90, 90), (0, 0), (0, 0)),
+        ("RT_DYN_XL330", (180, 5), (0, 3), (0, 3)),
+        ("DYN_XL330", (190, 270), (0, 0), (10, 0)),
+        ("SCS", (400, 40000), (0, 0), (150, -150)),  # 0-300 deg; not 16 bits: 0
+    ],
+)
+def test_saved_centre_shifts_the_head_from_the_next_start(
+    robot, kind, center, offset, shift
+) -> None:
+    servo = {"center": dict(zip("xy", center)), "offset": dict(zip("xy", offset))}
+    robot.config.save({"basic": {"servo": servo, "servo_type": kind}})
+    assert robot.sim.head_shift == (0, 0)
+    robot.sim.reset()
+    assert robot.sim.head_shift == shift

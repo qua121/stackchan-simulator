@@ -38,7 +38,7 @@ class Config:
     needs_binding: bool  # the owner has to register the device first
     code: str  # for that; the device does not show it
     challenge: str | None
-    firmware_url: str  # "" unless an upgrade is ordered
+    firmware_url: str | None  # of an upgrade that is ordered
     firmware_version: str
 
 
@@ -57,7 +57,7 @@ async def _post(sim: SimLoop, url: str, body: str) -> httpx.Response:
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT_S) as http:
             return await http.post(url, headers=_headers(sim), content=body)
-    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+    except Exception as exc:  # an odd address fails in many ways; the device tries again
         raise ConfigError(type(exc).__name__) from exc
 
 
@@ -82,14 +82,14 @@ def _read(answer: object) -> Config:
     version, url = _text(firmware, "version"), _text(firmware, "url")
     # The simulator's version is no number that others could be newer than.
     forced = cjson.get(firmware, "force")
-    upgrade = None not in (version, url) and cjson.is_number(forced) and int(forced) == 1
+    upgrade = None not in (version, url) and cjson.is_number(forced) and cjson.to_int(forced) == 1
     return Config(
         websocket=websocket,
         has_mqtt=isinstance(cjson.get(answer, "mqtt"), dict),
         needs_binding=code is not None,
         code=code or "",
         challenge=_text(activation, "challenge"),
-        firmware_url=url if upgrade else "",
+        firmware_url=url if upgrade else None,
         firmware_version=version if upgrade else "",
     )
 

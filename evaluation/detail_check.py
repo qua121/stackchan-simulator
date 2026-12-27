@@ -873,13 +873,15 @@ class Booted:
         self.server = await serve(server, "127.0.0.1", 0)
         self.url = f"ws://127.0.0.1:{self.server.sockets[0].getsockname()[1]}/talk"
         for _, reply in self.config.answers:
-            if "websocket" in reply:
+            if "url" in reply.get("websocket", {}):
                 reply["websocket"]["url"] = self.url
-        self.audio = []
+        self.audio, self.sounds = [], []
 
         async def broadcast(message):
             if message["type"] == "audio":
                 self.audio.append(message)
+            elif message["type"] == "sound":
+                self.sounds.append(message["name"])
 
         self.sim = SimLoop(broadcast, profile="m5stack")
         self.client = AgentClient(self.sim, config_url=f"http://127.0.0.1:{self.config.port}/ota/")
@@ -951,7 +953,7 @@ async def sound_versions():
     return got == [(2, "2", (2, 0, 0, 0), True, [b"opus"]), (3, "3", (0, 0), True, [b"opus"])], got
 
 
-@item(TALK, "設定サーバーの失敗は10秒後に聞き直す。顔を押すと待機になり、待たずに聞き直す", "application.cc CheckNewVersion, HandleToggleChatEvent")
+@item(TALK, "設定サーバーの失敗は10秒後、次は20秒後に聞き直す。その間は顔を押しても何も起きない", "application.cc CheckNewVersion, stackchan_display.cc:256-267, 509-510")
 async def config_retry():
     async with Config((500, {}), (500, {}), websocket()) as config, Booted(config) as device:
         await device.wait(lambda: "10 seconds" in device.sim.speech_text, 5)
@@ -959,11 +961,14 @@ async def config_retry():
         await device.wait(lambda: "20 seconds" in device.sim.speech_text, 5)
         text = device.sim.speech_text
         await device.press()
-        await device.wait(lambda: len(config.asked) == 3, 5)
+        await asyncio.sleep(0.5)
+        state = device.sim.conversation
+        await device.wait(lambda: len(config.asked) == 3, 25)
+        await device.ready()
         times = [entry[0] for entry in config.asked]
         waits = [round(b - a, 1) for a, b in zip(times, times[1:])]
-        return "20 seconds" in text and len(waits) == 2 and 9.9 < waits[0] < 10.8 and waits[1] < 1.6 and \
-            device.sim.conversation == "idle", (text, waits, device.sim.conversation)
+        return "20 seconds" in text and len(waits) == 2 and 9.9 < waits[0] < 10.8 and 19.9 < waits[1] < 20.8 and \
+            state == "activating" and not device.sim.idle_paused, (text, waits, state)
 
 
 @item(TALK, "問いが返ると /activate に {} を送り、202 なら3秒後にやり直し、200 なら設定を聞き直す", "ota.cc Activate, GetActivationPayload, application.cc CheckNewVersion")
@@ -998,6 +1003,42 @@ async def config_without_server():
         await device.wait(lambda: device.sim.speech_text, 3)
         got = before, device.sim.speech_text, device.sim.conversation, len(config.asked)
         return got == ("", "Looking for available service", "idle", 1), got
+
+
+@item(TALK, "読めない答えも失敗として聞き直す (組になっていないサロゲート)", "ota.cc CheckVersion, application.cc CheckNewVersion")
+async def config_bad_text():
+    bad = 200, {"websocket": {"url": ""}, "x": "\ud800"}
+    async with Config(bad, websocket()) as config, Booted(config) as device:
+        await device.wait(lambda: "10 seconds" in device.sim.speech_text, 5)
+        text = device.sim.speech_text
+        await device.wait(lambda: len(config.asked) == 2, 15)
+        await device.ready()
+        return "10 seconds" in text, text
+
+
+@item(TALK, "websocket に url がないときの文は、websocket がないときと違う。接続先が決まると成功の音が鳴る", "application.cc:358-363, websocket_protocol.cc:166-174")
+async def config_without_url():
+    async with Config((200, {"websocket": {"token": "t"}})) as config, Booted(config) as device:
+        await device.ready()
+        await device.wait(lambda: device.sounds, 2)
+        sounds = [*device.sounds]
+        await device.press()
+        await device.wait(lambda: device.sim.speech_text, 3)
+        got = sounds, device.sim.speech_text
+        return got == (["success"], "Unable to connect to service, please try again later"), got
+
+
+@item(TALK, "設定サーバーが決めた音の形式の版は、再起動すると 1 に戻る", "websocket_protocol.h:27, websocket_protocol.cc:83-86")
+async def config_version_restart():
+    async with Config(websocket(version=3), websocket(version=0)) as config, Booted(config) as device:
+        got = []
+        for _ in range(2):
+            await device.ready()
+            await device.press()
+            ws = await asyncio.wait_for(device.links.get(), 5)
+            got.append(ws.request.headers["Protocol-Version"])
+            device.sim.reset()
+        return got == ["3", "1"], got
 
 
 async def main():

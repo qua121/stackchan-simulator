@@ -26,7 +26,7 @@ const dom = {
 
   panSlider: $('pan-slider'), panValue: $('pan-value'),
   tiltSlider: $('tilt-slider'), tiltValue: $('tilt-value'),
-  speedRow: $('speed-row'),
+  speedRow: $('speed-row'), handRow: $('hand-row'), handToggle: $('hand-toggle'),
   speedSlider: $('speed-slider'), speedValue: $('speed-value'),
   gazeX: $('gaze-x'), gazeXValue: $('gaze-x-value'),
   gazeY: $('gaze-y'), gazeYValue: $('gaze-y-value'),
@@ -377,7 +377,8 @@ function updateProfileStats(profileKey) {
   dom.panSlider.max = (lim.pan_max * RAD2DEG).toFixed(1);
   dom.tiltSlider.min = (lim.tilt_min * RAD2DEG).toFixed(1);
   dom.tiltSlider.max = (lim.tilt_max * RAD2DEG).toFixed(1);
-  dom.speedRow.hidden = !p.m5stack;
+  dom.speedRow.hidden = dom.handRow.hidden = !p.m5stack;
+  if (!p.m5stack) dom.handToggle.checked = false;
   dom.ledCard.hidden = !p.m5stack;
   dom.touchCard.hidden = !p.m5stack;
   dom.remoteScreenCard.hidden = !p.m5stack;
@@ -425,6 +426,10 @@ function bindControls() {
   // 手動: pan/tilt (deg -> rad)
   dom.panSlider.addEventListener('input', sendManual);
   dom.tiltSlider.addEventListener('input', sendManual);
+  dom.handToggle.addEventListener('change', () => {
+    if (dom.handToggle.checked) sendManual();
+    else wsSend({ type: 'hold_head', pan: null, tilt: null });
+  });
 
   dom.reminderOkBtn.addEventListener('click', () => wsSend({ type: 'dismiss_reminder' }));
 
@@ -556,7 +561,9 @@ function sendManual() {
   const tilt = parseFloat(dom.tiltSlider.value) * DEG2RAD;
   const speed = dom.speedRow.hidden ? undefined : Number(dom.speedSlider.value);
   syncManualLabels();
-  if (!state.applyingState) wsSend({ type: 'set_target', pan, tilt, speed });
+  if (state.applyingState) return;
+  if (dom.handToggle.checked) wsSend({ type: 'hold_head', pan, tilt });
+  else wsSend({ type: 'set_target', pan, tilt, speed });
 }
 
 function syncManualLabels() {

@@ -24,6 +24,14 @@ ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py", "live": "ex_live_check.
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/m5stack_motion.py", "if angle is not None and at_rest:", "if False:",
+     "product", "止まったあとに首の力を抜く"),
+    (f"{SRC}/m5stack_motion.py", "_STALL_LAG = 8", "_STALL_LAG = 3",
+     "product", "短い間だけ押さえたときと、目標の近くで押さえたときは、首の保護が働かない"),
+    (f"{SRC}/m5stack_motion.py", "_STALL_CHECKS = 2", "_STALL_CHECKS = 0",
+     "product", "短い間だけ押さえたときと、目標の近くで押さえたときは、首の保護が働かない"),
+    (f"{SRC}/web/simloop.py", "self._motion.pitch.limits = before.pitch.limits", "pass",
+     "product", "首が押さえられたときの保護"),
     (f"{SRC}/web/m5stack_remote.py", "if can_show(payload):", "if payload[:2] == b'\\xff\\xd8':",
      "scenario5", "映像モードにする前に写真が届き、映像の間に電話が来る"),
     (f"{SRC}/web/esp32_http.py", "_CLOSE_WAIT_S = 2.0", "_CLOSE_WAIT_S = 0.0",

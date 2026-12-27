@@ -112,6 +112,9 @@ def _dispatch(loop: SimLoop, msg: dict) -> bool:
     elif mtype == contract.MSG_SHAKE:
         loop.shake()
         return False
+    elif mtype == contract.MSG_HOLD_HEAD:
+        loop.hold_head(msg["pan"], msg["tilt"])
+        return False
     elif mtype == contract.MSG_SET_BATTERY:
         loop.set_battery(msg["level"], msg["charging"])
     elif mtype == contract.MSG_PAUSE:

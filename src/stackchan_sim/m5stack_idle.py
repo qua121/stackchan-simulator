@@ -29,7 +29,7 @@ class IdleHead:
         rng: random.Random | None = None,
     ):
         self._yaw_limits = yaw_limits
-        self._pitch_limits = pitch_limits
+        self.pitch_limits = pitch_limits
         self._rng = rng or random.Random()
         self.restart(t)
 
@@ -55,7 +55,7 @@ class IdleHead:
         if action < 50:  # look around, within a part of the range
             return (
                 _scale(self._rng.uniform(-0.4, 0.4), *self._yaw_limits),
-                _scale(self._rng.uniform(-0.95, 0.2), *self._pitch_limits),
+                _scale(self._rng.uniform(-0.95, 0.2), *self.pitch_limits),
                 randint(150, 300),
             )
         if action < 80:  # a small move from the present pose

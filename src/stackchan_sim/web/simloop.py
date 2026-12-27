@@ -188,6 +188,8 @@ class SimLoop:
 
         self._robot, self._controller = self._build(kp, kv)
         self._t = 0.0
+        self._motion: HeadMotion | None = None
+        self._hand: tuple[float | None, float | None] = (None, None)  # pan, tilt
         self._restart_motion()
         self._running = False
 
@@ -330,11 +332,14 @@ class SimLoop:
             turned = self._robot.unwind_pan()
             self._controller.shift_pan(turned)
             self._motion.yaw.shift(-math.degrees(turned) * 10)
+        if self._motion is not None:
+            self._motion.hold(*self._hand)
         for i in range(substeps):
             if mode != contract.MODE_GAZE and self._motion is not None:
                 pan, tilt = self._motion.target(self._t + i * self._robot.dt)
             self._controller.command(pan, tilt)
             self._robot.step()
+            self._robot.place(*self._hand)
         return gaze_err
 
     def _mouth_open(self) -> float:
@@ -440,7 +445,10 @@ class SimLoop:
         timing = AI_STACKCHAN_EX if self.firmware in contract.EX_FIRMWARES else AI_STACKCHAN2
         self._idle = IdleMotion(*pose, limits=limits, timing=timing)
         profile = params.MASS_PROFILES[self.profile]
+        before = self._motion
         self._motion = HeadMotion(*pose, limits) if profile.m5stack_motion else None
+        if self._motion is not None and before is not None:
+            self._motion.pitch.limits = before.pitch.limits  # it may have given up
         if self._motion is not None:
             self._idle_head = IdleHead(
                 self._t, self._motion.yaw.limits, self._motion.pitch.limits
@@ -511,6 +519,21 @@ class SimLoop:
         full_speed = math.degrees(self._robot.servo_spec.no_load_speed_rad_s) * 10
         self._motion.yaw.rotate(rotation_share(velocity) * full_speed)
 
+    def hold_head(self, pan: float | None, tilt: float | None) -> None:
+        """Hold the product's head with a hand at these angles (rad); None lets go.
+
+        At rest the head stays where the hand leaves it. During a move the hand is
+        stronger than the servos, and the head goes on when it is let go.
+        """
+        if not self.is_product:
+            raise ValueError("首を手で持つ操作は M5Stack 製品版の構成でだけ使えます")
+        limits = self._robot.limits
+        if pan is not None:
+            pan = min(max(float(pan), limits.pan_min), limits.pan_max)
+        if tilt is not None:
+            tilt = min(max(float(tilt), limits.tilt_min), limits.tilt_max)
+        self._hand = pan, tilt
+
     @property
     def busy(self) -> bool:
         """Whether the product updates its head and LEDs only slowly."""
@@ -580,6 +603,7 @@ class SimLoop:
         if self.speaking or self.idle_paused:
             self._idle_head.restart(self._t)
             return
+        self._idle_head.pitch_limits = self._motion.pitch.limits
         move = self._idle_head.next_move(
             self._t, self.head_angles(), self.head_is_moving
         )
@@ -900,7 +924,12 @@ class SimLoop:
         self._robot, self._controller = self._build(self.kp, self.kv)
         if self.mode == contract.MODE_MANUAL:
             self._robot.set_target(self.manual_pan, self.manual_tilt)
+        self._forget_motion()
         self._restart_motion()
+
+    def _forget_motion(self) -> None:
+        self._motion = None
+        self._hand = (None, None)
 
     def reset(self) -> None:
         self.manual_pan = 0.0
@@ -908,6 +937,7 @@ class SimLoop:
         self._robot.reset(self.manual_pan, self.manual_tilt)
         self._controller.reset_command()
         self._t = 0.0
+        self._forget_motion()
         self._restart_motion()
         self.expression = contract.EXPRESSION_NEUTRAL
         self.speech_text = ""

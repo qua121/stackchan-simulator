@@ -93,3 +93,52 @@ def test_new_move_restarts_from_standstill() -> None:
         interrupted.update()
         fresh.update()
         assert interrupted.command == fresh.command
+
+
+def _held_sim() -> SimLoop:
+    sim = SimLoop(None, profile="m5stack")
+    sim.move_head(0, 200, (170.0, 26.0))
+    _run(sim, 2)
+    return sim
+
+
+def _run(sim: SimLoop, seconds: float) -> None:
+    for _ in range(round(seconds / 0.016)):
+        sim._tick(8)
+
+
+def _pitch(sim: SimLoop) -> float:
+    return math.degrees(sim.head_pose()[1])
+
+
+def test_the_head_stays_where_a_hand_leaves_it_at_rest() -> None:
+    sim = _held_sim()
+    sim.hold_head(0.5, math.radians(60))
+    _run(sim, 0.2)
+    sim.hold_head(None, None)
+    _run(sim, 1)
+    assert sim.head_pose() == pytest.approx((0.5, math.radians(60)), abs=0.01)
+
+
+def test_pitch_gives_up_when_it_is_held_and_stays_below_until_reset() -> None:
+    sim = _held_sim()
+    sim.move_head(300, 700, (170.0, 26.0))
+    sim.hold_head(0.0, math.radians(30))
+    _run(sim, 0.5)
+    sim.hold_head(None, None)
+    _run(sim, 2)
+    assert _pitch(sim) == pytest.approx(30, abs=0.5)
+    assert math.degrees(sim.head_pose()[0]) == pytest.approx(-30, abs=0.5)  # yaw goes on
+    sim.set_mode("idle")
+    sim.move_head(0, 700, (170.0, 26.0))
+    _run(sim, 2)
+    assert _pitch(sim) == pytest.approx(30, abs=0.5)
+    sim.reset()
+    sim.move_head(0, 700, (170.0, 26.0))
+    _run(sim, 2)
+    assert _pitch(sim) == pytest.approx(70, abs=0.5)
+
+
+def test_only_the_product_can_be_held() -> None:
+    with pytest.raises(ValueError, match="製品版"):
+        SimLoop(None).hold_head(0.0, 1.0)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import threading
+import time
 
 import httpx
 import pytest
@@ -118,6 +119,32 @@ def test_old_http_versions_and_head_get_a_body(stackchan) -> None:
 def test_a_body_that_stops_is_given_up(stackchan) -> None:
     head = "POST /role_set HTTP/1.1\r\nHost: x\r\nContent-Length: 60\r\n\r\nshort"
     assert _raw_request(stackchan.api_url, head) == b""
+
+
+def test_others_wait_for_a_connection_until_it_is_closed(stackchan) -> None:
+    host, port = stackchan.api_url.removeprefix("http://").split(":")
+
+    def answer_time() -> float:
+        started = time.monotonic()
+        assert httpx.get(f"{stackchan.api_url}/inline", timeout=9).status_code == 200
+        return time.monotonic() - started
+
+    assert answer_time() < 0.5
+    with socket.create_connection((host, int(port)), timeout=5) as silent:
+        time.sleep(0.05)
+        assert 0.7 < answer_time() < 1.6
+        assert silent.recv(10) == b""
+    with socket.create_connection((host, int(port)), timeout=5) as partial:
+        partial.sendall(b"GET /inline HTTP/1.1\r\nHost: x\r\n")
+        assert 0.7 < answer_time() < 1.6
+        assert partial.recv(10) == b""
+    with socket.create_connection((host, int(port)), timeout=5) as open_after_answer:
+        open_after_answer.sendall(b"GET /inline HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert open_after_answer.recv(4096)
+        assert 1.6 < answer_time() < 2.6
+    with socket.create_connection((host, int(port)), timeout=5):
+        pass  # leaves at once
+    assert answer_time() < 0.5
 
 
 def test_a_request_is_handled_although_its_sender_gave_up(stackchan) -> None:

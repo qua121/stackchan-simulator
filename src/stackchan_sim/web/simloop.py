@@ -34,6 +34,7 @@ from ..m5stack_motion import (
     HeadMotion,
     from_device,
     read_head,
+    rotation_share,
     spring_for_speed,
     to_device,
 )
@@ -106,6 +107,7 @@ class SimLoop:
         self._spoken_text = ""
         self._keeps_bubble = False  # says it without showing it there
         self.last_speech = ""
+        self.utterances = 0  # begun so far
         # Device-compatible settings (mirror AI_StackChan2 NVS-stored values).
         self.memory = memory or DeviceMemory()
         self.volume = self.memory["volume"]
@@ -324,6 +326,10 @@ class SimLoop:
         else:
             pan, tilt = self.manual_pan, self.manual_tilt
             gaze_err = None
+        if self._motion is not None and abs(self._robot.pan) > math.pi:
+            turned = self._robot.unwind_pan()
+            self._controller.shift_pan(turned)
+            self._motion.yaw.shift(-math.degrees(turned) * 10)
         for i in range(substeps):
             if mode != contract.MODE_GAZE and self._motion is not None:
                 pan, tilt = self._motion.target(self._t + i * self._robot.dt)
@@ -493,6 +499,17 @@ class SimLoop:
         self.set_target(
             None if yaw is None else pan, None if pitch is None else tilt, spring, sync
         )
+
+    def rotate_head(self, velocity: int) -> None:
+        """Turn the product's head on and on; ``velocity`` is -1000..1000, +left."""
+        if self.mode != contract.MODE_MANUAL:
+            self.manual_pan, self.manual_tilt = self.head_pose()
+            self.set_mode(contract.MODE_MANUAL)
+        if self._motion is None:
+            return
+        self._robot.free_pan()
+        full_speed = math.degrees(self._robot.servo_spec.no_load_speed_rad_s) * 10
+        self._motion.yaw.rotate(rotation_share(velocity) * full_speed)
 
     @property
     def busy(self) -> bool:
@@ -777,6 +794,7 @@ class SimLoop:
         text = str(text)
         self.show_face("happy", text if bubble else self.speech_text)
         self.speaking = True
+        self.utterances += 1
         self._keeps_bubble = not bubble
         self.last_speech = self._spoken_text = text
         if voice is not None:

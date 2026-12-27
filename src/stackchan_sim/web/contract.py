@@ -183,13 +183,16 @@ AREA_LISTEN = "listen"  # top: start a voice conversation
 AREA_MONOLOGUE = "monologue"  # left: talk to itself every 40-69 s, or stop
 AREA_BATTERY = "battery"  # right: say the battery level
 AREA_HEAD = "head"  # middle: keep the idle head facing forward, or stop
-SCREEN_AREAS = (AREA_LISTEN, AREA_MONOLOGUE, AREA_BATTERY, AREA_HEAD)
-
-# --- touch screen and buttons of AI_StackChan_Ex, by page --------------------- #
-AREA_QR = "qr"  # right: show or hide the QR code of its address
 AREA_WAKEWORD = "wakeword"  # button A: use the wake word, or stop
 AREA_WAKEWORD_NEW = "wakeword_new"  # button B, held: register a wake word
 AREA_WAKEWORD_VOICE = "wakeword_voice"  # no button: the user says the wake word
+SCREEN_AREAS = (
+    AREA_LISTEN, AREA_MONOLOGUE, AREA_BATTERY, AREA_HEAD,
+    AREA_WAKEWORD, AREA_WAKEWORD_NEW, AREA_WAKEWORD_VOICE,
+)
+
+# --- touch screen and buttons of AI_StackChan_Ex, by page --------------------- #
+AREA_QR = "qr"  # right: show or hide the QR code of its address
 AREA_TAB_SYSTEM = "tab_system"
 AREA_TAB_AI = "tab_ai"
 AREA_VOLUME_DOWN = "volume_down"

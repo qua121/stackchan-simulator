@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import json
 import math
+import re
 import socket
 import sys
 import time
@@ -75,7 +76,8 @@ def spring_at(t, start, goal, k, c):
 class Device(Emulator):
     """AI_StackChan2 互換の本体。HTTP の要求は、送るバイト列をそのまま書く。"""
 
-    def ask(self, line, *headers, body=b"", timeout=8):
+    def ask(self, line, *headers, body=b"", timeout=8, stay=False):
+        """答えを受け取る。curl などと同じく、答えの終わりで切る。stay なら本体が切るまで待つ。"""
         host, port = self.api_url.removeprefix("http://").split(":")
         text = "\r\n".join([f"{line} HTTP/1.1", "Host: x", *headers, "", ""]).encode()
         with socket.create_connection((host, int(port)), timeout=timeout) as sock:
@@ -84,6 +86,10 @@ class Device(Emulator):
             try:
                 while part := sock.recv(4096):
                     answer += part
+                    head, blank, content = answer.partition(b"\r\n\r\n")
+                    length = re.search(rb"(?i)\r\ncontent-length: *(\d+)", head)
+                    if not stay and blank and length and len(content) >= int(length[1]):
+                        break
             except TimeoutError:
                 pass
             return answer.decode()
@@ -184,13 +190,13 @@ async def gave_up():
         return True, d.said
 
 
-@item(AI2, "1つの接続で1つの要求に答えて切る", "ESP32WebServer.cpp _prepareHeader")
+@item(AI2, "1つの接続で1つの要求に答えて切る", "ESP32WebServer.cpp _prepareHeader, handleClient (相手が切るのを2秒待つ)")
 async def one_each():
     with Device(speed=20) as d:
         start = time.monotonic()
-        got = d.ask("GET /inline", timeout=3)
+        got = d.ask("GET /inline", timeout=3, stay=True)
         took = time.monotonic() - start
-        return "connection: close" in got.lower() and took < 1, round(took, 2)
+        return "connection: close" in got.lower() and 1.9 < took < 2.5, round(took, 2)
 
 
 @item(AI2, "設定のページの題名、入力欄、今の役割を出さないこと", "main.cpp APIKEY_HTML, ROLE_HTML")

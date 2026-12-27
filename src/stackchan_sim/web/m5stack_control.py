@@ -3,7 +3,6 @@
 The product's apps take the same JSON from a remote control server and over Bluetooth.
 Written for this project from the behaviour of ``m5stack/StackChan`` (0ba4c6b,
 ``firmware/main/stackchan/json`` and the apps' ``check_auto_angle_sync_mode``).
-Not simulated: continuous rotation of the yaw servo.
 """
 
 from __future__ import annotations
@@ -106,7 +105,11 @@ class Control:
             return
         for axis, name in (("yaw", "yawServo"), ("pitch", "pitchServo")):
             servo = ints(content.get(name), "rotate", "angle", "speed")
-            if "rotate" in servo or "angle" not in servo:
+            if "rotate" in servo:
+                if axis == "yaw":  # the other servo can't
+                    self._rotate(servo["rotate"])
+                continue
+            if "angle" not in servo:
                 continue
             spring = content[name].get("spring")
             if "speed" in servo:
@@ -126,6 +129,12 @@ class Control:
     ) -> None:
         mode = self._sim.mode
         self._sim.move_head(yaw, pitch, spring, sync=self.sync_angle)
+        if self._sim.mode != mode:
+            self._changed()
+
+    def _rotate(self, velocity: int) -> None:
+        mode = self._sim.mode
+        self._sim.rotate_head(velocity)
         if self._sim.mode != mode:
             self._changed()
 

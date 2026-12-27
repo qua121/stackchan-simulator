@@ -11,7 +11,11 @@ Independent implementation of the behaviour in ``m5stack/StackChan``
 * the servo position has a resolution of 5/16 deg.
 
 The angle limits are physical numbers and live in :mod:`stackchan_sim.params`.
-Not modelled: torque release at rest, stall protection, continuous rotation.
+* yaw can also turn on and on: the servo is then a motor whose speed is a share of its
+  no-load speed. (Assumed: that it is in proportion, as the load is small, and that the
+  release of the torque at rest does not stop it.)
+
+Not modelled: torque release at rest, stall protection.
 """
 
 from __future__ import annotations
@@ -29,6 +33,8 @@ DEFAULT_STIFFNESS = 170.0
 DEFAULT_DAMPING = 26.0
 DEFAULT_SPRING = (DEFAULT_STIFFNESS, DEFAULT_DAMPING)
 MAX_SPEED = 1000
+MAX_ROTATION = 1000
+_PWM_STEPS = 1023
 _MIN_STIFFNESS = 10.0
 _MAX_STIFFNESS = 650.0
 _STEPS_PER_UNIT = 0.32  # servo steps per 0.1 deg
@@ -41,6 +47,12 @@ def spring_for_speed(speed: int) -> tuple[float, float]:
     return stiffness, 2.0 * math.sqrt(stiffness)
 
 
+def rotation_share(velocity: int) -> float:
+    """The share (-1..1) of the no-load speed with which ``rotate`` turns the servo."""
+    velocity = min(max(velocity, -MAX_ROTATION), MAX_ROTATION)
+    return int(velocity * _PWM_STEPS / MAX_ROTATION) / _PWM_STEPS
+
+
 class AxisMotion:
     """One servo axis. All angles are in 0.1 deg."""
 
@@ -49,6 +61,7 @@ class AxisMotion:
         self._max = maximum
         self._spring = Spring(angle, DEFAULT_SPRING)
         self._settling = False  # whether the goal is still to be commanded exactly
+        self._rotation = 0.0  # 0.1 deg/s
         self.command = self._quantize(angle)
 
     @staticmethod
@@ -86,14 +99,29 @@ class AxisMotion:
         self._spring.move(min(max(int(angle), self._min), self._max), now)
         self._settling = True
 
+    def rotate(self, speed: float) -> None:
+        """Turn on and on with ``speed`` (0.1 deg/s), until 0 or the next move.
+
+        During a move it has no effect, as that commands an angle again.
+        """
+        self._rotation = speed
+
+    def shift(self, change: float) -> None:
+        """Follow a change of the measured angle that is not a movement."""
+        self.command += change
+
     def update(self) -> None:
         """Advance the animation by one 50 Hz tick."""
+        if not self._spring.done or self._settling:
+            self._rotation = 0.0
         if not self._spring.done:
             self._spring.advance(UPDATE_PERIOD_S)
             self.command = self._quantize(self._spring.value)
         elif self._settling:
             self._settling = False
             self.command = self._quantize(self._spring.end)
+        else:
+            self.command += self._rotation * UPDATE_PERIOD_S
 
 
 def to_device(pan: float, tilt: float) -> tuple[int, int]:
@@ -107,11 +135,16 @@ def from_device(yaw: float, pitch: float) -> tuple[float, float]:
 
 
 def read_head(pan: float, tilt: float) -> tuple[int, int]:
-    """(yaw, pitch) in 0.1 deg as read back from the servos (5/16 deg steps)."""
-    yaw, pitch = to_device(pan, tilt)
-    return tuple(
-        int(round(angle * _STEPS_PER_UNIT) / _STEPS_PER_UNIT) for angle in (yaw, pitch)
+    """(yaw, pitch) in 0.1 deg as read back from the servos (5/16 deg steps).
+
+    The firmware limits the yaw, which can be out of its range while turning.
+    """
+    yaw, pitch = (
+        int(round(angle * _STEPS_PER_UNIT) / _STEPS_PER_UNIT)
+        for angle in to_device(pan, tilt)
     )
+    limit, _ = to_device(params.M5STACK_LIMITS.pan_min, 0)
+    return min(max(yaw, -limit), limit), pitch
 
 
 class HeadMotion:

@@ -26,6 +26,8 @@ def quick(monkeypatch) -> None:
     monkeypatch.setattr(ai_stackchan_screen, "_BEEP_S", 0.005)
     monkeypatch.setattr(ai_stackchan_screen, "_ANNOUNCE_S", 0.01)
     monkeypatch.setattr(ai_stackchan_screen, "_NOT_HEARD_S", 0.05)
+    for name in ("_REGISTER_BEEPS_S", "_TURN_FORWARD_S", "_PLAYBACK_S", "_NOTICE_S"):
+        monkeypatch.setattr(ai_stackchan_screen, name, 0.01)
 
 
 @pytest.fixture
@@ -92,6 +94,50 @@ def test_listening_leads_to_a_conversation_or_an_apology(sim) -> None:
             assert sim.speech_text == (text or "聞き取れませんでした")
             await listening
         assert sim.expression == 0 and not sim.occupied
+
+    asyncio.run(scenario())
+
+
+def test_the_wake_word_starts_a_conversation_once_registered_and_on(sim) -> None:
+    async def scenario() -> None:
+        screen = Screen(sim, None)
+
+        async def starts_talking() -> bool:
+            press = asyncio.create_task(screen.press(contract.AREA_WAKEWORD_VOICE))
+            await asyncio.sleep(0.03)
+            listening = sim.listening
+            if listening:
+                await screen.hear("やあ")
+            await press
+            sim.show_face("neutral")
+            return listening
+
+        await screen.press(contract.AREA_WAKEWORD)
+        assert not await starts_talking()  # none is registered
+        sim.monologue_at = 50.0
+        await screen.press(contract.AREA_WAKEWORD_NEW)
+        assert sim.speech_text == "ウェイクワード登録開始"
+        assert sim.head_fixed and sim.monologue_at is None
+        await screen.press(contract.AREA_WAKEWORD)  # not noticed
+        await screen.press(contract.AREA_WAKEWORD_VOICE)
+        assert sim.memory["wake_word"] and not sim.head_fixed and not sim.speech_text
+        assert not await starts_talking()  # registering switched it off
+        await screen.press(contract.AREA_WAKEWORD)
+        assert await starts_talking()
+        sim.reset()
+        assert not await starts_talking()
+
+    asyncio.run(scenario())
+
+
+def test_an_utterance_cancels_registering_a_wake_word(sim) -> None:
+    async def scenario() -> None:
+        screen = Screen(sim, None)
+        await screen.press(contract.AREA_WAKEWORD_NEW)
+        await screen.press(contract.AREA_BATTERY)
+        sim.show_face("neutral")
+        await screen.press(contract.AREA_WAKEWORD_VOICE)
+        assert not sim.memory["wake_word"] and sim.head_fixed
 
     asyncio.run(scenario())
 

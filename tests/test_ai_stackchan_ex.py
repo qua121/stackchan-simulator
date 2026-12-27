@@ -139,3 +139,18 @@ def test_reset_returns_to_the_first_page(robot) -> None:
     assert robot.sim.state_message()["page"] == contract.PAGE_STATUS
     robot.sim.reset()
     assert robot.sim.state_message()["page"] == contract.PAGE_TALK
+
+
+def test_the_code_stays_on_the_next_page(robot) -> None:
+    async def scenario() -> None:
+        screen = ExScreen(robot)
+        robot.url = "http://x"
+        await screen.press(contract.AREA_QR)
+        await screen.press(contract.AREA_NEXT_PAGE)
+        assert screen._panel() == "http://x"
+        await screen.press(contract.AREA_PREVIOUS_PAGE)
+        assert screen._panel() == ""
+        await screen.press(contract.AREA_NEXT_PAGE)
+        assert screen._panel().startswith("Firmware Version")
+
+    asyncio.run(scenario())

@@ -33,9 +33,9 @@ _MAX_WAKE_WORDS = 10
 _VOLUME_STEP = 10
 _MAX_VOLUME = 255
 
-BEEP_S = 0.8
+_BEEP_S = (0.3, 0.5)  # before and after a beep begins
 _NOTICE_S = 1.0
-_REGISTER_BEEPS_S = 2.0
+_REGISTER_BEEPS_S = (0.5, 1.5)  # after each of its two beeps begins
 _PLAYBACK_S = 1.0  # it repeats the new wake word, however long that is
 _POLL_S = 0.05
 
@@ -99,7 +99,13 @@ class ExScreen(Screen):
             else:
                 step = _VOLUME_STEP if area == contract.AREA_VOLUME_UP else -_VOLUME_STEP
                 robot.volume = min(max(robot.volume + step, 0), _MAX_VOLUME)
-                await asyncio.sleep(BEEP_S)
+                await self._beep()
+
+    async def _beep(self) -> None:
+        before, after = _BEEP_S
+        await asyncio.sleep(before)
+        self._robot.play_tone(contract.SOUND_BEEP)
+        await asyncio.sleep(after)
 
     def recorded(self) -> None:
         """It goes on showing that it listens while the speech is recognised."""
@@ -126,10 +132,11 @@ class ExScreen(Screen):
 
     # -- pages ------------------------------------------------------------- #
     async def _turn_page(self, step: int) -> None:
-        sim = self._sim
+        sim, page = self._sim, self._sim.page
         sim.page = _PAGES[(_PAGES.index(sim.page) + step) % len(_PAGES)]
-        sim.panel = ""
-        self._qr_shown = False
+        # Its window stays open, so that the next page cannot use it.
+        self._qr_shown = self._qr_shown and page == contract.PAGE_TALK
+        sim.panel = self._robot.url if self._qr_shown else ""
         if sim.page == contract.PAGE_TALK:
             sim.speech_text = START_TEXT
         elif sim.page == contract.PAGE_VOLUME:
@@ -141,11 +148,13 @@ class ExScreen(Screen):
     def _panel(self) -> str:
         """The text of the window over the face; empty if there is none."""
         page = self._sim.page
+        if self._qr_shown:
+            return self._robot.url
         if page == contract.PAGE_VOLUME:
             return f"Volume: {self._robot.volume}"
         if page == contract.PAGE_STATUS:
             return self._ai_status() if self._shows_ai_tab else self._system_status()
-        return self._robot.url if self._qr_shown else ""
+        return ""
 
     def _system_status(self) -> str:
         address = self._robot.url.removeprefix("http://")
@@ -178,7 +187,7 @@ class ExScreen(Screen):
     # -- talking ----------------------------------------------------------- #
     async def _talk(self) -> None:
         sim = self._sim
-        await asyncio.sleep(BEEP_S)
+        await self._beep()
         text = await self._listen()
         sim.head_fixed = False  # already while it thinks
         try:
@@ -201,12 +210,14 @@ class ExScreen(Screen):
     async def _switch_wake_word(self) -> None:
         if self._registering:
             return
-        await asyncio.sleep(BEEP_S)
+        await self._beep()
         self._wake_word_on = not self._wake_word_on
         await self._notify(f"ウェイクワード{'有効' if self._wake_word_on else '無効'}")
 
     async def _begin_registering(self) -> None:
-        await asyncio.sleep(_REGISTER_BEEPS_S)
+        for name, seconds in zip((contract.SOUND_BEEP, contract.SOUND_LOW_BEEP), _REGISTER_BEEPS_S):
+            self._robot.play_tone(name)
+            await asyncio.sleep(seconds)
         self._registering = True
         self._sim.speech_text = "ウェイクワード登録開始"
 

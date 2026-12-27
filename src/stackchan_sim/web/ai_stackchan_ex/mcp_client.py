@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -22,7 +21,7 @@ from .. import arduino_json
 _log = logging.getLogger(__name__)
 
 MAX_TOOLS = 20
-_LINE_S = 0.1  # the device reads one line at a time
+_LINE_S = 0.1  # the device waits this long after each line
 # One build waits without end, which here would only look like a broken simulator.
 _TIMEOUT_S = 60.0
 _POLL_S = 0.02
@@ -41,6 +40,7 @@ _INITIALIZE = {
     "id": 0,
 }
 _INITIALIZED = {"method": "notifications/initialized", "jsonrpc": "2.0"}
+_LIST_TOOLS = '{"method":"tools/list","jsonrpc":"2.0","id":1}'
 
 
 class TimedOut(Exception):
@@ -50,7 +50,7 @@ class TimedOut(Exception):
 class McpClient:
     """One server; ``connect`` reads its tools."""
 
-    #: Seconds until a request is given up; the robot's time is then ``clock``.
+    #: Seconds in the robot's time, ``clock``, until a request is given up.
     timeout_s: float | None = None
 
     def __init__(self, name: str, host: str, port: int, clock: Callable[[], float]):
@@ -67,7 +67,7 @@ class McpClient:
 
     async def connect(self) -> None:
         try:
-            answer = await self._request({"method": "tools/list", "jsonrpc": "2.0", "id": 1})
+            answer = await self._request(_LIST_TOOLS)
         except TimedOut:
             answer = ""
         self.connected = bool(answer)
@@ -93,25 +93,24 @@ class McpClient:
         """The server's answer as it came; empty if there is no connection."""
         params = {"name": tool, "arguments": args}
         try:
-            return await self._request(
-                {"method": "tools/call", "params": params, "jsonrpc": "2.0", "id": 1}
-            )
+            message = {"method": "tools/call", "params": params, "jsonrpc": "2.0", "id": 1}
+            return await self._request(arduino_json.dumps(message, pretty=True))
         except TimedOut:
             return TIMED_OUT
 
-    async def _request(self, message: dict) -> str:
+    async def _request(self, request: str) -> str:
         """The answer; empty without a connection. May raise :class:`TimedOut`."""
         try:
             async with asyncio.timeout(_TIMEOUT_S):
                 if self.timeout_s is None:
-                    return await self._exchange(message)
-                return await self._in_time(message)
-        except (OSError, ValueError, asyncio.IncompleteReadError):  # also a timeout
+                    return await self._exchange(request)
+                return await self._in_time(request)
+        except (OSError, ValueError):  # also a timeout
             return ""
 
-    async def _in_time(self, message: dict) -> str:
+    async def _in_time(self, request: str) -> str:
         end = self._clock() + self.timeout_s
-        task = asyncio.create_task(self._exchange(message))
+        task = asyncio.create_task(self._exchange(request))
         try:
             while not task.done():
                 if self._clock() >= end:
@@ -121,7 +120,7 @@ class McpClient:
         finally:
             task.cancel()
 
-    async def _exchange(self, message: dict) -> str:
+    async def _exchange(self, request: str) -> str:
         reader, writer = await asyncio.open_connection(
             self._host, self._port, limit=2**20
         )
@@ -131,31 +130,39 @@ class McpClient:
                 "Accept: text/event-stream\r\nConnection: keep-alive\r\n\r\n".encode()
             )
             async with httpx.AsyncClient(timeout=_TIMEOUT_S) as client:
-                path = await self._next_data(reader)
-                url = f"http://{self._host}:{self._port}{path}"
-                await self._post(client, url, _INITIALIZE)
-                await self._next_data(reader)
-                await self._post(client, url, _INITIALIZED)
-                await self._post(client, url, message)
-                while "result" not in (data := await self._next_data(reader)):
-                    pass
-                return data
+                url = ""
+                initialized = False
+                while True:
+                    line = await reader.readline()
+                    if not line:  # the device does not notice, and waits for a result
+                        await asyncio.Event().wait()
+                    text = line.decode(errors="replace")
+                    data = text[6:].strip()
+                    if not text.startswith("data: "):
+                        pass
+                    elif not url:
+                        url = f"http://{self._host}:{self._port}{data}"
+                        await self._post(client, url, arduino_json.dumps(_INITIALIZE))
+                    elif not initialized:
+                        initialized = True
+                        await self._post(client, url, arduino_json.dumps(_INITIALIZED))
+                        await self._post(client, url, request)
+                    elif "result" in data:
+                        return data
+                    start = self._clock()  # a reset puts it back
+                    while start <= self._clock() < start + _LINE_S:
+                        await asyncio.sleep(_POLL_S / 4)
         finally:
             writer.close()
             with contextlib.suppress(OSError):
                 await writer.wait_closed()
 
     @staticmethod
-    async def _post(client: httpx.AsyncClient, url: str, message: dict) -> None:
+    async def _post(client: httpx.AsyncClient, url: str, text: str) -> None:
         # The answers come over the other connection; the device ignores errors here.
         with contextlib.suppress(httpx.HTTPError, httpx.InvalidURL):
-            await client.post(url, json=message)
-
-    @staticmethod
-    async def _next_data(reader: asyncio.StreamReader) -> str:
-        while line := await reader.readline():
-            text = line.decode(errors="replace")
-            if text.startswith("data: "):
-                return text[6:].strip()
-            await asyncio.sleep(_LINE_S)
-        raise asyncio.IncompleteReadError(b"", None)
+            await client.post(
+                url,
+                content=text.encode(errors="replace"),
+                headers={"Content-Type": "application/json"},
+            )

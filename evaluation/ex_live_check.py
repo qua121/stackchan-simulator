@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -732,6 +733,50 @@ def areas():
         dash.press("qr")
         wait(lambda: not dash.panel)
         return took < .4, took
+
+
+@item(HTTP, "Gemini を選んだ本体でも、役割と記憶の入口は使える", "Robot.cpp:193-195 initRtLLM, GeminiLive.cpp:346-375 load_role")
+def gemini_role():
+    with live() as (d, _, _server):
+        send_config(d, config(type=3))
+        d.post("/config/restart", "text/plain", "")
+        time.sleep(.5)
+        saved = parts(d.post("/role_set", "text/plain", "猫"))[0]
+        got = saved, parts(d.get("/role_get"))[::2], parts(d.get("/memory_get"))[0], d.status().speech_text
+        return got == (200, (200, "猫"), 200, "Connecting..."), got
+
+
+@item(SESSION, "声の知らせに delta がなければ、会話を終える。空の文字なら続ける", "GPTLive.cpp:116, 355-372 enqueueAudioDelta")
+def no_delta():
+    with live(talking=True) as (d, _, server):
+        server.send(type="session.output_audio.delta", delta="")
+        time.sleep(.5)
+        before = len(server.of("session.close"))
+        server.send(type="session.output_audio.delta")
+        wait(lambda: server.of("session.close"), 1)  # 60秒話さなくても終わるので、その前に
+        return before == 0, before
+
+
+@item(SESSION, "MCP サーバーが結果を送らずに切っても気づかず、30秒待ってから起動を続ける", "MCPClient.cpp:149-161, GPTLive.cpp:478 initTools")
+def mcp_closes():
+    class Closes(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_error(404)
+
+        def log_message(self, *args):
+            pass
+
+    mcp = ThreadingHTTPServer(("127.0.0.1", 0), Closes)
+    threading.Thread(target=mcp.serve_forever, daemon=True).start()
+    with live(speed=10) as (d, _, _server):
+        send_config(d, config(mcpServers=[{"name": "m", "disabled": False, "url": "127.0.0.1", "port": mcp.server_port}]))
+        d.post("/config/restart", "text/plain", "")
+        time.sleep(.3)
+        start = time.monotonic()
+        code = parts(d.get("/inline"))[0]
+        took = (time.monotonic() - start + .3) * 10
+        mcp.shutdown()
+        return code == 200 and 32 < took < 42, (code, took)
 
 
 if __name__ == "__main__":

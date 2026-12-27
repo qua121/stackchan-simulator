@@ -1,6 +1,7 @@
-// sound_effects.js — M5Stack 製品版の効果音の代わり。
+// sound_effects.js — 本体の効果音の代わり。
 //
-// 公式の音は写さず、近い長さの音をその場で作る。ブラウザは、ページが一度操作されるまで
+// M5Stack 製品版の音は写さず、近い長さの音をその場で作る。AI_StackChan の「ピッ」という音は、
+// 高さと長さが公式コードのとおり。ブラウザは、ページが一度操作されるまで
 // 音を鳴らさせないので、それまでの音は捨てる。
 let context = null;
 
@@ -18,6 +19,10 @@ const SOUNDS = {
   alert: tones([[660, 0, 0.15], [660, 0.2, 0.15]]),
   error: tones([[440, 0, 0.25], [330, 0.2, 0.4]]),
   upgrade: tones([[523.3, 0, 0.2], [659.3, 0.15, 0.2], [784, 0.3, 0.4]]),
+  beep: tones([[1000, 0, 0.1]]),
+  low_beep: tones([[600, 0, 0.1]]),
+  // 3回の短い音を、1.2秒おきに5組
+  alarm: tones([0, 1, 2, 3, 4].flatMap((i) => [0, 0.1, 0.2].map((delay) => [1200, 1.2 * i + delay, 0.05]))),
   shutter(out, t) {
     const noise = context.createBuffer(1, context.sampleRate * 0.05, context.sampleRate);
     const samples = noise.getChannelData(0);

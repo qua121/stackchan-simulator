@@ -718,6 +718,7 @@ class Dash:
     def __init__(self, d):
         self.device = d
         self.state = {}
+        self.sounds = []  # 効果音の (名前, 音量)
         self.ws = connect(d.dashboard_url.replace("http", "ws") + "/ws")
         threading.Thread(target=self.read, daemon=True).start()
         self.wait(lambda: self.state)
@@ -727,6 +728,8 @@ class Dash:
             message = json.loads(text)
             if message["type"] == "state":
                 self.state = message
+            elif message["type"] == "sound":
+                self.sounds.append((message["name"], message["volume"]))
 
     def press(self, area):
         self.ws.send(json.dumps({"type": "press", "area": area}))
@@ -1025,6 +1028,8 @@ class McpServer:
     def __init__(self, tools):
         self.messages = []
         self.connections = 0
+        self.times = []  # 届いた時刻。つないだときは "sse"
+        self.raw = []  # 届いた本文
         outboxes = []  # つなぐたびに新しくなる
         mcp = self
         results = {"initialize": {"capabilities": {}}, "tools/list": {"tools": tools},
@@ -1033,6 +1038,7 @@ class McpServer:
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 mcp.connections += 1
+                mcp.times.append(("sse", time.monotonic()))
                 outbox = queue.Queue()
                 outboxes.append(outbox)
                 self.send_response(200)
@@ -1047,7 +1053,10 @@ class McpServer:
                     pass
 
             def do_POST(self):
-                message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                message = json.loads(body)
+                mcp.raw.append(body.decode())
+                mcp.times.append((message["method"], time.monotonic()))
                 mcp.messages.append((self.path, message))
                 self.send_response(202)
                 self.send_header("Content-Length", "0")
@@ -1122,6 +1131,86 @@ def mcp_many():
         chat(d)
         got = [f["name"] for f in llm.bodies[0]["functions"]]
         return got == [f"t{i}" for i in range(20)] + NAMES, got
+
+
+@item(MCP, "ツールを呼ぶ本文は改行と字下げのある形で、小数は6桁か9桁までに丸める", "MCPClient.cpp:187-190 serializeJsonPretty, ArduinoJson TextFormatter.hpp writeFloat")
+def mcp_pretty():
+    llm, mcp = LLM(call("weather", a=5.0, b=0.1234567, c=35.123456789012, d=[], e=1e7), say("はい")), McpServer([tool("weather")])
+    with ex(llm) as d:
+        with_servers(d, mcp.entry())
+        chat(d)
+        want = """{
+  "method": "tools/call",
+  "params": {
+    "name": "weather",
+    "arguments": {
+      "a": 5,
+      "b": 0.123457,
+      "c": 35.12345679,
+      "d": [],
+      "e": 1e7
+    }
+  },
+  "jsonrpc": "2.0",
+  "id": 1
+}""".replace("\n", "\r\n")
+        return mcp.raw[-1] == want, mcp.raw[-1]
+
+
+@item(MCP, "起動時は1秒後に MCP サーバーへつなぎ、1行ごとに0.1秒待ち、一覧を受け取った3秒後から要求に答える",
+      "main.cpp:676-705 setup, MCPClient.cpp:51-74 initMcpClientList, 151-158")
+def mcp_timing():
+    mcp = McpServer([tool("weather")])
+    with ex(speed=1) as d:
+        send_config(d, config(mcpServers=[mcp.entry()]))
+        d.post("/config/restart", "text/plain", "")
+        start = time.monotonic()
+        Dash.wait(lambda: len(mcp.times) == 4, 6)
+        d.get("/role_get")
+        ready = time.monotonic()
+        at = dict(mcp.times)
+        got = [at["sse"] - start, at["notifications/initialized"] - at["initialize"], ready - at["tools/list"]]
+        return .8 < got[0] < 2 and .28 < got[1] < .45 and 3.1 < got[2] < 4.3, [round(x, 2) for x in got]
+
+
+@item(SCREEN, "QR を出したままページをめくると、次のページにも QR が出る。その先のページからは普通に戻る",
+      "AiStackChanMod.cpp:150-157 pause, SubWindow.cpp updateDrawContentCustom, StatusMonitorMod.cpp pause")
+def qr_stays():
+    with screen() as (d, dash):
+        dash.press("qr")
+        dash.wait(lambda: "http://" in dash.panel)
+        seen = []
+        for page in ("status", "volume", "talk"):
+            dash.press("next_page")
+            dash.wait(lambda: dash.state.get("page") == page)
+            time.sleep(1.5)
+            seen.append(dash.panel.split(":")[0])
+        dash.press("previous_page")
+        dash.wait(lambda: dash.state.get("page") == "volume")
+        time.sleep(1.5)
+        seen.append(dash.panel.split(":")[0])
+        return seen == ["http", "Volume", "", "Volume"], seen
+
+
+@item(SCREEN, "押すと 1000 Hz の音が今の音量で鳴り、ウェイクワードの登録では低い音が続く", "main.cpp:445-464 sw_tone, AiStackChanMod.cpp:193-201")
+def beeps():
+    with screen(speed=5) as (d, dash):
+        for area in ("wakeword", "wakeword_new"):
+            before = len(dash.sounds)
+            dash.press(area)
+            dash.wait(lambda: len(dash.sounds) >= before + 1 + (area == "wakeword_new"))
+            time.sleep(2)
+        loud = round(100 * (120 / 255) ** 2)
+        return dash.sounds == [("beep", loud), ("beep", loud), ("low_beep", loud)], dash.sounds
+
+
+@item(TOOL, "アラームは 1200 Hz の短い音の繰り返しで、鳴るのは1回", "main.cpp:466-492 alarm_tone")
+def alarm_sound():
+    with screen(LLM(call("timer", time=2, action="alarm"), say(""))) as (d, dash):
+        chat(d)
+        dash.wait(lambda: dash.sounds, 8)
+        time.sleep(1)
+        return [name for name, _ in dash.sounds] == ["alarm"], dash.sounds
 
 
 def run_item(entry):

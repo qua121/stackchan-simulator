@@ -18,7 +18,10 @@ _T = TypeVar("_T")
 def listen(host: str, port: int) -> socket.socket:
     """Open the port before anything else, so that a taken port is reported in time."""
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    return socket.create_server((host, port), family=family)
+    try:
+        return socket.create_server((host, port), family=family)
+    except OverflowError as exc:  # no such port
+        raise OSError(str(exc)) from exc
 
 
 def address(host: str, port: int) -> str:
@@ -36,6 +39,8 @@ def run(app: Any, sock: socket.socket, **options: Any) -> None:
             run_precisely(server.serve(sockets=[sock]))
         else:
             server.run(sockets=[sock])
+    if not server.started:
+        sys.exit("サーバーを始められませんでした")
 
 
 def run_precisely(work: Coroutine[Any, Any, _T]) -> _T:

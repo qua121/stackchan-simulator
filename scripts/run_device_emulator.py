@@ -89,7 +89,7 @@ def main() -> None:
     try:
         emulator.start()
     except OSError as exc:
-        sys.exit(f"ポートを開けませんでした。--port と --dashboard-port で変更できます: {exc}")
+        sys.exit(f"ポートを開けませんでした。--host、--port、--dashboard-port を確かめてください: {exc}")
     try:
         api_url = emulator.api_url
         print(f"ダッシュボード:   {emulator.dashboard_url}")

@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import codecs
 import sys
+
+#: Encodings with all the letters that the scripts print. Those of other East Asian
+#: languages have only some of them.
+_JAPANESE = ("utf", "cp932", "shift_jis", "euc_jis", "euc_jp", "iso2022_jp", "gb18030")
 
 
 def print_safely() -> None:
@@ -12,9 +17,7 @@ def print_safely() -> None:
     to another program. It is UTF-8 then.
     """
     for stream in (sys.stdout, sys.stderr):
-        try:
-            "あ".encode(stream.encoding or "utf-8")
-        except UnicodeEncodeError:
+        if stream is None or not hasattr(stream, "reconfigure"):
+            continue  # there is no output, or not to a file
+        if not codecs.lookup(stream.encoding).name.startswith(_JAPANESE):
             stream.reconfigure(encoding="utf-8")
-        except AttributeError:  # there is no output
-            pass

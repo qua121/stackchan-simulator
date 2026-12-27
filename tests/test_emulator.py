@@ -165,3 +165,14 @@ def test_wait_until_sees_what_is_over_before_the_next_look(monkeypatch):
         assert stackchan.wait_until(lambda status: status.speaking, 2).last_speech == "あ"
         talk.join()
     assert not stackchan._sim.watchers
+
+
+def test_wait_until_looks_in_the_order_of_time():
+    times = []
+    with Emulator(speed=100) as stackchan:
+        sim = stackchan._sim
+        sim.watchers.append(  # changes in every frame
+            lambda: sim.show_face("neutral" if sim.expression else "sad")
+        )
+        stackchan.wait_until(lambda status: times.append(status.t) or status.t > 60)
+    assert times == sorted(times)

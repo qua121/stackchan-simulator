@@ -37,3 +37,32 @@ def test_taken_port_is_reported_in_japanese(script):
 )
 def test_address_can_be_connected_to(host, shown):
     assert listening.address(host, 80) == shown
+
+
+@pytest.mark.parametrize("port", [-1, 99999])
+def test_an_impossible_port_is_an_error_of_the_system(port):
+    with pytest.raises(OSError):
+        listening.listen("127.0.0.1", port)
+
+
+def test_the_port_that_was_found_is_shown():
+    process = subprocess.Popen(
+        [sys.executable, "-u", SCRIPTS / "run_remote_relay.py", "--port", "0"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8",
+        env={**os.environ, "PYTHONUTF8": "1"},
+    )
+    try:
+        shown = process.stdout.readline()
+        assert "ws://127.0.0.1:" in shown and "ws://127.0.0.1:0/" not in shown
+    finally:
+        process.kill()
+        process.communicate()
+
+
+def test_a_server_that_cannot_start_is_a_failure():
+    async def broken(_scope, _receive, _send):
+        raise RuntimeError
+
+    with listening.listen("127.0.0.1", 0) as sock, pytest.raises(SystemExit) as end:
+        listening.run(broken, sock, lifespan="on")
+    assert end.value.code

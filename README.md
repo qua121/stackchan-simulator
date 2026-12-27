@@ -185,7 +185,7 @@ claude mcp add --transport http stackchan http://127.0.0.1:8000/mcp   # Claude C
 uv run python scripts/run_web_dashboard.py --server-url http://127.0.0.1:12800 --camera face.jpg
 ```
 
-JPEG や PNG などを読めます。中央を 4:3 に切り取り、実機と同じ 320×240 の JPEG にして送ります。動いている間に
+JPEG や PNG などを読めます（PNG は 2,500 万画素まで、16ビットの白黒は不可）。中央を 4:3 に切り取り、実機と同じ 320×240 の JPEG にして送ります。動いている間に
 ファイルを差し替えると、次の1枚から変わります。首を動かしても、写る範囲は変わりません。自動テストでは
 `Emulator(profile="m5stack", camera_file="face.jpg")` とします。
 

@@ -216,7 +216,7 @@ async def timers_wait():
         start = time.perf_counter()
         with socket.create_connection((host, int(port)), timeout=9) as stays:
             stays.sendall("GET /speech?say={} HTTP/1.1\r\nHost: x\r\n\r\n".format("あ" * 25).encode())  # 3 秒
-            while b"OK" not in stays.recv(4096)[-2:]:
+            while (part := stays.recv(4096)) and not part.endswith(b"OK"):
                 pass
             stays.recv(1)
             closed = time.perf_counter() - start

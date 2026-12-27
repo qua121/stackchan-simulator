@@ -115,8 +115,8 @@ def main() -> None:
     try:
         sock = listening.listen(args.host, args.port)
     except OSError as exc:
-        sys.exit(f"ポートを開けませんでした。--port で変更できます: {exc}")
-    address = listening.address(args.host, args.port)
+        sys.exit(f"ポートを開けませんでした。--host と --port を確かめてください: {exc}")
+    address = listening.address(args.host, sock.getsockname()[1])
     url = f"http://{address}"
     print(f"ダッシュボード: {url}")
     print(f"MCP ツール:     {url}{m5stack_mcp.PATH}")

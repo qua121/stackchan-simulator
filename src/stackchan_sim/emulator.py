@@ -14,7 +14,6 @@ import asyncio
 import socket
 import threading
 import time
-from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
@@ -52,7 +51,7 @@ class _Changes:
     def __init__(self, sim: SimLoop) -> None:
         self._sim = sim
         self._last: Status | None = None
-        self._statuses: deque[Status] = deque()
+        self._statuses: list[Status] = []
 
     def __call__(self) -> None:
         status = self._sim.status()
@@ -62,7 +61,9 @@ class _Changes:
             self._statuses.append(status)
 
     def take(self) -> list[Status]:
-        return [self._statuses.popleft() for _ in range(len(self._statuses))]
+        """Those since the last call, in order, and the present one."""
+        statuses, self._statuses = self._statuses, []
+        return [*statuses, self._sim.status()]
 
 
 class Emulator:
@@ -272,13 +273,13 @@ class Emulator:
         self._sim.watchers.append(changes)
         try:
             while True:
-                now = self.status()
-                for status in (*changes.take(), now):
+                seen = self._read(changes.take)
+                for status in seen:
                     if condition(status):
                         return status
                 if time.perf_counter() > deadline:
                     raise TimeoutError(
-                        f"{timeout:g} 秒待っても条件を満たしませんでした。現在の状態: {now}"
+                        f"{timeout:g} 秒待っても条件を満たしませんでした。現在の状態: {seen[-1]}"
                     )
                 time.sleep(_POLL_S)
         finally:

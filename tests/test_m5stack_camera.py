@@ -114,3 +114,22 @@ def test_the_photo_and_the_video_are_the_file(tmp_path) -> None:
                 task.cancel()
 
     assert _is(Image.open(io.BytesIO(run_precisely(scenario())[5:])), (255, 0, 0))
+
+
+def test_what_cannot_be_read_is_refused(tmp_path, monkeypatch) -> None:
+    grey = tmp_path / "grey.png"
+    Image.new("I;16", (32, 24), 32768).save(grey)
+    for path in (grey, tmp_path):
+        with pytest.raises((OSError, ValueError)):
+            Camera(path)
+    file = _save(tmp_path / "a.png", "red")
+    camera = Camera(file)
+    _save(file, "blue", (320, 200))
+
+    def fail(*_args, **_options):
+        raise RuntimeError("Failed to decode image")  # as for a broken AVIF
+
+    monkeypatch.setattr(Image, "open", fail)
+    jpeg = camera.take(0.0, 0.0, 0.0)
+    monkeypatch.undo()
+    assert _is(Image.open(io.BytesIO(jpeg)), (255, 0, 0))

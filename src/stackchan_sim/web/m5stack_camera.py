@@ -20,7 +20,7 @@ _STREAM_QUALITY = 20
 _BARS = ("#c0c0c0", "#c0c000", "#00c0c0", "#00c000", "#c000c0", "#c00000", "#0000c0")
 _MARK_PX_PER_S = 40
 _MAX_PIXELS = 4_000_000  # a limit of this simulator, not of the device
-_MAX_SCENE_PIXELS = 60_000_000  # likewise, for a file of the user
+_MAX_SCENE_PIXELS = 25_000_000  # likewise, for a file of the user
 
 
 def can_show(jpeg: bytes) -> bool:
@@ -79,14 +79,18 @@ def _version(path: Path) -> tuple[int, int]:
 
 def _read_scene(path: Path) -> Image.Image:
     """The middle of the picture, in the size of the camera."""
+    if not path.is_file():
+        raise ValueError(f"ファイルではありません: {path}")
     try:
         with Image.open(path) as picture:
-            if picture.width * picture.height > _MAX_SCENE_PIXELS:
-                raise ValueError(f"画像が大きすぎます: {path}")
             picture.draft("RGB", (640, 640))  # a large JPEG is read faster
+            if picture.width * picture.height > _MAX_SCENE_PIXELS:
+                raise ValueError("画像が大きすぎます")
+            if picture.mode.startswith(("I", "F")):
+                raise ValueError("1色が8ビットより細かい白黒の画像は使えません")
             upright = ImageOps.exif_transpose(picture).convert("RGBA")
-    except (SyntaxError, Image.DecompressionBombError) as exc:
-        raise ValueError(f"画像を読めません: {path}") from exc
+    except Exception as exc:  # Pillow raises many kinds for a broken file
+        raise ValueError(f"{path}: {exc}") from exc
     scene = Image.new("RGBA", upright.size, "white")
     scene.alpha_composite(upright)
     return ImageOps.fit(scene.convert("RGB"), SIZE)

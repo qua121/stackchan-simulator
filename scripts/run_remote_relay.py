@@ -34,8 +34,8 @@ def main() -> None:
     try:
         sock = listening.listen(args.host, args.port)
     except OSError as exc:
-        sys.exit(f"ポートを開けませんでした。--port で変更できます: {exc}")
-    base = f"ws://{listening.address(args.host, args.port)}{m5stack_relay.PATH}"
+        sys.exit(f"ポートを開けませんでした。--host と --port を確かめてください: {exc}")
+    base = f"ws://{listening.address(args.host, sock.getsockname()[1])}{m5stack_relay.PATH}"
     print(f"本体の接続先:   {base}?deviceType=StackChan")
     print(f"アプリの接続先: {base}?deviceType=App&deviceId=好きな名前")
     print("終了するには Ctrl+C を押してください", flush=True)

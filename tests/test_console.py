@@ -7,11 +7,18 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "run_remote_relay.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "run_web_dashboard.py"
 
 
 @pytest.mark.parametrize(
-    ("encoding", "expected"), [("cp1252", "utf-8"), ("cp932", "cp932"), ("utf-8", "utf-8")]
+    ("encoding", "expected"), [
+        ("cp1252", "utf-8"),
+        ("cp949", "utf-8"),
+        ("cp950", "utf-8"),
+        ("cp936", "utf-8"),
+        ("cp932", "cp932"),
+        ("utf-8", "utf-8"),
+    ]
 )
 def test_help_can_be_sent_to_a_file(encoding, expected):
     environment = {**os.environ, "PYTHONIOENCODING": encoding, "PYTHONUTF8": "0"}
@@ -19,4 +26,4 @@ def test_help_can_be_sent_to_a_file(encoding, expected):
         [sys.executable, SCRIPT, "--help"], capture_output=True, timeout=60, env=environment
     )
     assert result.returncode == 0, result.stderr
-    assert "中継サーバー" in result.stdout.decode(expected)
+    assert "ダッシュボードを起動する" in result.stdout.decode(expected)

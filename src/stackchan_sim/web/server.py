@@ -22,6 +22,7 @@ import asyncio
 import base64
 import contextlib
 import dataclasses
+import json
 import math
 from collections.abc import Coroutine
 from pathlib import Path
@@ -29,7 +30,6 @@ from pathlib import Path
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from starlette.websockets import WebSocketState
 
 from ..m5stack_motion import DEFAULT_SPRING, spring_for_speed
 from . import ai, contract, m5stack_mcp
@@ -45,32 +45,64 @@ _PROJECT_ROOT = _HERE.parents[2]
 _MESH_DIR = _PROJECT_ROOT / "models" / "stackchan" / "meshes"
 _STATIC_DIR = _HERE / "static"
 
+_MAX_WAITING = 600  # messages for one page, about 10 s of telemetry
+_TRY_AGAIN_LATER = 1013  # a WebSocket close code
+
 
 class ConnectionManager:
-    """Tracks live WebSocket connections and broadcasts JSON to all of them."""
+    """Tracks live WebSocket connections and sends JSON to one or all of them.
+
+    Each has a queue of its own, so that a page that does not take its messages, such as
+    one on a computer that sleeps, holds up neither the robot nor the other pages.
+    """
 
     def __init__(self) -> None:
-        self._connections: set[WebSocket] = set()
+        self._queues: dict[WebSocket, asyncio.Queue[str | None]] = {}
+        self._senders: set[asyncio.Task] = set()
 
     async def connect(self, ws: WebSocket) -> None:
         await ws.accept()
-        self._connections.add(ws)
+        self._queues[ws] = queue = asyncio.Queue()
+        sender = asyncio.create_task(self._send(ws, queue))
+        self._senders.add(sender)
+        sender.add_done_callback(self._senders.discard)
 
     def disconnect(self, ws: WebSocket) -> None:
-        self._connections.discard(ws)
+        if queue := self._queues.pop(ws, None):
+            queue.put_nowait(None)
+
+    def send(self, ws: WebSocket, message: dict) -> None:
+        self._put(ws, _to_text(message))
 
     async def broadcast(self, message: dict) -> None:
-        dead: list[WebSocket] = []
-        for ws in list(self._connections):
-            if ws.application_state != WebSocketState.CONNECTED:
-                dead.append(ws)
-                continue
-            try:
-                await ws.send_json(message)
-            except Exception:
-                dead.append(ws)
-        for ws in dead:
-            self._connections.discard(ws)
+        if self._queues:
+            text = _to_text(message)
+            for ws in list(self._queues):
+                self._put(ws, text)
+
+    def _put(self, ws: WebSocket, text: str) -> None:
+        queue = self._queues.get(ws)
+        if queue is None:
+            return
+        if queue.qsize() >= _MAX_WAITING:
+            while not queue.empty():
+                queue.get_nowait()
+            self.disconnect(ws)  # the page connects again when it can
+            return
+        queue.put_nowait(text)
+
+    async def _send(self, ws: WebSocket, queue: asyncio.Queue[str | None]) -> None:
+        with contextlib.suppress(Exception):  # the page is gone
+            while (text := await queue.get()) is not None:
+                await ws.send_text(text)
+            await ws.close(code=_TRY_AGAIN_LATER)
+        self._queues.pop(ws, None)
+
+
+def _to_text(message: dict) -> str:
+    """JSON. Half a surrogate pair, which could not be sent, becomes a "?"."""
+    text = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+    return text.encode(errors="replace").decode()
 
 
 def _dispatch(loop: SimLoop, msg: dict) -> bool:
@@ -174,8 +206,7 @@ def create_app(
         try:
             await action
         except Exception as exc:
-            with contextlib.suppress(Exception):  # the page may be gone
-                await ws.send_json({"type": contract.MSG_ERROR, "message": str(exc)})
+            manager.send(ws, {"type": contract.MSG_ERROR, "message": str(exc)})
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -272,14 +303,13 @@ def create_app(
         await manager.connect(ws)
         touching = False
         try:
-            await ws.send_json(sim.state_message())
-            await ws.send_json(
-                contract.traffic_message(sim.traffic.entries, everything=True)
-            )
+            manager.send(ws, sim.state_message())
+            traffic = contract.traffic_message(sim.traffic.entries, everything=True)
+            manager.send(ws, traffic)
             if sim.preview_message:
-                await ws.send_json(sim.preview_message)
+                manager.send(ws, sim.preview_message)
             if sim.video_frame:
-                await ws.send_json(contract.video_frame(sim.video_frame))
+                manager.send(ws, contract.video_frame(sim.video_frame))
             while True:
                 msg = await ws.receive_json()
                 if msg.get("type") == contract.MSG_CLEAR_TRAFFIC:
@@ -326,9 +356,7 @@ def create_app(
                     if msg.get("type") == contract.MSG_TOUCH:
                         touching = any(msg["intensity"])
                 except Exception as exc:
-                    await ws.send_json(
-                        {"type": contract.MSG_ERROR, "message": str(exc)}
-                    )
+                    manager.send(ws, {"type": contract.MSG_ERROR, "message": str(exc)})
                     continue
                 if changed:
                     await manager.broadcast(sim.state_message())

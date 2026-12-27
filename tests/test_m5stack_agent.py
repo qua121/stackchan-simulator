@@ -11,6 +11,7 @@ import pytest
 from websockets.asyncio.server import serve
 
 from stackchan_sim.web import contract, m5stack_agent, m5stack_firmware, m5stack_mcp
+from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.simloop import SimLoop
 
@@ -59,7 +60,7 @@ def _talk(scenario: Callable[[Server], Awaitable[None]]) -> None:
             running.cancel()
             await asyncio.gather(running, return_exceptions=True)
 
-    asyncio.run(main())
+    run_precisely(main())
 
 
 def test_server_can_call_the_mcp_tools() -> None:
@@ -202,7 +203,7 @@ def test_errors_are_shown(monkeypatch: pytest.MonkeyPatch) -> None:
             await asyncio.sleep(0.1)
             assert (sim.conversation, sim.speech_text) == (contract.CONVERSATION_IDLE, "")
 
-    asyncio.run(main())
+    run_precisely(main())
 
 
 def test_a_press_while_connecting_is_handled_afterwards(
@@ -236,7 +237,7 @@ def test_a_press_while_connecting_is_handled_afterwards(
             assert states == ["start"]
             assert agent._session_id == "s"  # kept for the next conversation
 
-    asyncio.run(main())
+    run_precisely(main())
 
 
 def test_the_head_is_slow_during_a_conversation() -> None:
@@ -311,7 +312,7 @@ def test_a_late_server_can_still_make_it_speak(monkeypatch: pytest.MonkeyPatch) 
             await asyncio.sleep(0.05)
             assert sim.avatar.talkers == 0
 
-    asyncio.run(main())
+    run_precisely(main())
 
 
 def test_only_some_speech_is_kept() -> None:

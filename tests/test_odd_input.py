@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import math
 
@@ -10,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from stackchan_sim.web import contract, m5stack_mcp
+from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.server import _dispatch, create_app
 from stackchan_sim.web.simloop import SimLoop
@@ -48,4 +48,4 @@ def test_hello_of_the_conversation_server_with_a_huge_rate() -> None:
         await agent._on_hello({"transport": "websocket", "audio_params": audio})
         assert agent._hello
 
-    asyncio.run(main())
+    run_precisely(main())

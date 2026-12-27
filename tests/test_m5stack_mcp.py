@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from stackchan_sim.web import contract, m5stack_mcp, m5stack_pictures
+from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.server import _dispatch
 from stackchan_sim.web.simloop import SimLoop
 
@@ -242,7 +243,7 @@ def _with_page(
             port = server.sockets[0].getsockname()[1]
             await scenario(sim, f"http://127.0.0.1:{port}")
 
-    asyncio.run(main())
+    run_precisely(main())
     return shown
 
 
@@ -340,7 +341,7 @@ def test_pages_play_sound_effects() -> None:
         await asyncio.sleep(0.2)
         running.cancel()
 
-    asyncio.run(main())
+    run_precisely(main())
     sounds = [m for m in messages if m["type"] == contract.MSG_SOUND]
     assert sounds == [
         {"type": "sound", "name": "shutter", "volume": 70},

@@ -8,9 +8,11 @@ import socket
 import sys
 import time
 from collections.abc import Coroutine, Iterator
-from typing import Any
+from typing import Any, TypeVar
 
 import uvicorn
+
+_T = TypeVar("_T")
 
 
 def listen(host: str, port: int) -> socket.socket:
@@ -36,17 +38,16 @@ def run(app: Any, sock: socket.socket, **options: Any) -> None:
             server.run(sockets=[sock])
 
 
-def run_precisely(work: Coroutine[Any, Any, Any]) -> None:
+def run_precisely(work: Coroutine[Any, Any, _T]) -> _T:
     """``asyncio.run``, with sleeps that are exact to about a millisecond.
 
     The robot does its work every 20 ms. On Windows, a sleep ends at a tick of 16 ms, and
     so does the clock of asyncio up to Python 3.12, unless told otherwise.
     """
     if sys.platform != "win32":
-        asyncio.run(work)
-        return
+        return asyncio.run(work)
     with _fine_ticks():
-        asyncio.run(work, loop_factory=_precise_loop)
+        return asyncio.run(work, loop_factory=_precise_loop)
 
 
 if sys.platform == "win32":

@@ -48,39 +48,11 @@ jobs:
         run: uv run pytest -q
 
   probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with: {python-version: "3.12"}
       - run: uv sync --frozen
-      - run: uv run python evaluation/zz_probe.py
-      - if: always()
-        shell: bash
-        run: |
-          for s in run_pd_demo.py\ --no-show run_gaze_demo.py\ --headless run_web_dashboard.py\ --help; do uv run python scripts/$s > out.txt; echo "rc $? $s"; tail -2 out.txt; done
-          uv run python evaluation/zz_view.py; echo "rc $? view"
-          uv run mjpython evaluation/zz_view.py; echo "rc $? mjview"
-          uv run mjpython scripts/run_gui_manual.py & sleep 10; kill $!; true
-        continue-on-error: true
-        timeout-minutes: 3
-      - if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $p = Start-Process -PassThru -NoNewWindow uv "run python scripts/run_device_emulator.py --no-browser"
-          Start-Sleep 12
-          curl.exe -s "http://127.0.0.1/speech?say=こんにちは"; curl.exe -s "http://127.0.0.1/face?expression=1"
-          curl.exe -s "http://127.0.0.1:8000/api/status.json"
-          curl.exe -s -H "Content-Type: text/plain" --data "あなたは猫です" "http://127.0.0.1/role_set"
-          curl.exe -s "http://127.0.0.1/role_get"
-          Stop-Process $p
-        continue-on-error: true
-        timeout-minutes: 3
-      - if: always()
-        env: {PYTHONUTF8: "1"}
-        run: uv run python evaluation/compat_check.py
+      - shell: bash
+        run: for i in 1 2 3 4 5 6; do uv run pytest -q 2>&1 | grep -E "^FAILED|passed"; done

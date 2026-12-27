@@ -22,6 +22,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from stackchan_sim import controller, params, sim
 from stackchan_sim.robot import StackchanRobot
 
+#: Windows、macOS、Linux によくある日本語フォント
+JAPANESE_FONTS = ("Yu Gothic", "Meiryo", "MS Gothic", "Hiragino Sans", "Noto Sans CJK JP",
+                  "Noto Sans JP", "IPAexGothic", "IPAPGothic", "IPAGothic", "TakaoPGothic", "VL PGothic")
+
 
 def run(servo: str, kp: float, kv: float, t_from: float, t_to: float, dur: float):
     robot = StackchanRobot(servo=servo)
@@ -35,7 +39,9 @@ def run(servo: str, kp: float, kv: float, t_from: float, t_to: float, dur: float
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--servo", default=params.DEFAULT_SERVO, choices=params.SERVOS,
                     help="使用するサーボモデル")
     ap.add_argument("--no-show", action="store_true",
@@ -55,9 +61,13 @@ def main() -> None:
     }
 
     import matplotlib
-    # 日本語ラベルを豆腐(□)にせず描画するため、Windows標準の日本語フォントを
-    # 優先して設定する(見つからない場合はsans-serifにフォールバック)。
-    matplotlib.rcParams["font.family"] = ["Yu Gothic", "Meiryo", "MS Gothic", "sans-serif"]
+    from matplotlib import font_manager
+    # 日本語ラベルを豆腐(□)にせず描画するため、入っている日本語フォントを使う。
+    installed = {font.name for font in font_manager.fontManager.ttflist}
+    fonts = [name for name in JAPANESE_FONTS if name in installed]
+    if not fonts:
+        print("日本語のフォントが見つからないため、グラフの文字が □ になります。")
+    matplotlib.rcParams["font.family"] = [*fonts, "sans-serif"]
     matplotlib.rcParams["axes.unicode_minus"] = False
     if args.no_show:
         matplotlib.use("Agg")

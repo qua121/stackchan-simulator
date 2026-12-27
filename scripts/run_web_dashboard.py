@@ -1,4 +1,4 @@
-"""Launch the Stack-chan web dashboard (FastAPI + three.js frontend).
+"""Web ダッシュボードを起動する。
 
     uv run python scripts/run_web_dashboard.py [--host H] [--port P]
         [--profile {report,m5stack,rt,cad}]
@@ -26,10 +26,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import uvicorn
-
 from stackchan_sim import params
-from stackchan_sim.web import contract, m5stack_apps, m5stack_mcp, m5stack_radio, m5stack_wifi
+from stackchan_sim.web import contract, listening, m5stack_apps, m5stack_mcp, m5stack_radio, m5stack_wifi
 from stackchan_sim.web.device_memory import DeviceMemory
 from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.m5stack_remote import RemoteClient
@@ -53,7 +51,9 @@ def _wifi_network(
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--profile", choices=params.MASS_PROFILES,
@@ -88,7 +88,8 @@ def main() -> None:
     ap.add_argument("--chat-token", default="",
                     help="会話サーバーに送る認証の文字列 (ないときは送らない。"
                          "設定サーバーが文字列を返したら、そちらを使う)")
-    ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--no-browser", action="store_true",
+                    help="ブラウザを開かない (画面のない環境用)")
     ap.add_argument("--memory-file", type=Path, default=MEMORY_FILE,
                     help="音量、声、役割、本体の名前を次の起動まで残すファイル "
                          "(既定は artifacts/device_memory.json)")
@@ -102,9 +103,15 @@ def main() -> None:
         networks = [m5stack_wifi.WifiNetwork("stackchan-test", "password")]
         print("つながる Wi-Fi: 名前 stackchan-test、パスワード password")
 
-    url = f"http://{args.host}:{args.port}"
+    try:
+        sock = listening.listen(args.host, args.port)
+    except OSError as exc:
+        sys.exit(f"ポートを開けませんでした。--port で変更できます: {exc}")
+    address = listening.address(args.host, args.port)
+    url = f"http://{address}"
     print(f"ダッシュボード: {url}")
     print(f"MCP ツール:     {url}{m5stack_mcp.PATH}")
+    print("終了するには Ctrl+C を押してください", flush=True)
 
     if not args.no_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
@@ -125,9 +132,9 @@ def main() -> None:
                                          channel=args.espnow_channel, robot_id=args.espnow_id,
                                         networks=networks)
         path = contract.ESPNOW_PATH if args.app == contract.APP_ESPNOW else contract.BLE_PATH
-        print(f"電波の代わり:   ws://{args.host}:{args.port}{path}")
+        print(f"電波の代わり:   ws://{address}{path}")
     app = create_app(sim, manager, remote, agent=agent, radio=radio)
-    uvicorn.run(app, host=args.host, port=args.port)
+    listening.run(app, sock, host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

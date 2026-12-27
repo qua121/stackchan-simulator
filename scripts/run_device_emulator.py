@@ -33,7 +33,9 @@ MEMORY_FILE = Path(__file__).resolve().parents[1] / "artifacts" / "device_memory
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=80,
                     help="互換 API のポート (実機は 80)")

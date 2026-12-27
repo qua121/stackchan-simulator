@@ -9,8 +9,8 @@ The address of the server has to be given: unlike the device, the simulator neve
 connects to OpenAI, which costs money, on its own. Without an address it goes on showing
 that it connects.
 
-Not modelled: a page's microphone (the server hears silence) and the sound of the speech
-(its loudness moves the mouth). The build for Gemini differs, and with that or another
+The dashboard's page records and plays the sound. While no page sends any, the server hears
+silence. Not modelled: that the robot hears itself. The build for Gemini differs, and with that or another
 service chosen this one does not connect.
 """
 
@@ -23,6 +23,7 @@ import contextlib
 import json
 import logging
 import math
+import time
 from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -66,7 +67,8 @@ _BACKEND_TEXT = (
 _SAMPLE_RATE = 24000  # 16 bit, mono, in both directions
 _FRAME_S = 0.02
 _FRAME_BYTES = int(_SAMPLE_RATE * _FRAME_S) * 2
-_SILENCE = base64.b64encode(bytes(_FRAME_BYTES)).decode()
+_SILENCE = bytes(_FRAME_BYTES)
+_MIC_GAP_S = 0.5  # without sound from a page for this long, silence is sent
 _MAX_WAITING_FRAMES = 8  # of the microphone
 _MAX_QUEUED_BYTES = 512 * 1024  # of speech
 _MAX_DELTA_BYTES = 100 * 1024
@@ -97,6 +99,13 @@ class _State(Enum):
     STARTING = "Starting..."
     ACTIVE = "Listening..."
     CLOSING = "Stopping..."
+
+
+#: What the pages are told about it; the others are "connecting".
+_CONVERSATIONS = {
+    _State.IDLE: contract.CONVERSATION_IDLE,
+    _State.ACTIVE: contract.CONVERSATION_LISTENING,
+}
 
 
 @dataclass
@@ -140,6 +149,7 @@ class LiveRobot(Robot):
 
     functions = tools.LIVE_FUNCTIONS
     can_speak = False
+    mcp_timeout_s = 30.0
 
     def __init__(self, sim: SimLoop, server_url: str | None = None):
         # What is in the window over the face, which may stay there unseen.
@@ -356,6 +366,14 @@ class LiveSession:
     def resume(self) -> None:
         self._paused = False
 
+    def hear(self, sound: bytes) -> None:
+        """Take one frame of sound from a page's microphone; others are ignored."""
+        if self._audio_since is None or len(sound) != _FRAME_BYTES:
+            return
+        self._last_sound = time.monotonic()
+        if len(self._heard) < _MAX_WAITING_FRAMES:
+            self._heard.append(sound)
+
     # -- the connection ------------------------------------------------------ #
     async def run(self) -> None:
         """Keep up the connection and the conversation until cancelled."""
@@ -373,6 +391,7 @@ class LiveSession:
                         await self._go_on()
                         await asyncio.sleep(0.001)  # like the device, for the tools
                     await self._go_on()
+                await self._tell_the_pages()
         finally:
             self.reset()
 
@@ -471,6 +490,16 @@ class LiveSession:
             await self._exchange_audio()
         sim.speech_text = self._state.value
 
+    async def _tell_the_pages(self) -> None:
+        sim = self._sim
+        if self._cut_off:
+            self._cut_off = False
+            await sim.stop_audio()
+        conversation = _CONVERSATIONS.get(self._state, contract.CONVERSATION_CONNECTING)
+        if conversation != sim.conversation:
+            sim.conversation = conversation
+            await sim.broadcast_state()
+
     def _worker_is_free(self) -> bool:
         return self._jobs.empty() and not self._working
 
@@ -529,7 +558,7 @@ class LiveSession:
             return
         kind = _text(message, "type")
         if kind == "session.output_audio.delta":
-            self._play(_text(message, "delta"))
+            await self._play(_text(message, "delta"))
             return
         self._sim.traffic.add(CHANNEL_AGENT, f"受信 {kind or '?'}", request=text)
         if kind == "session.started":
@@ -659,15 +688,18 @@ class LiveSession:
     # -- sound --------------------------------------------------------------- #
     def _stop_audio(self) -> None:
         self._audio_since: float | None = None
-        self._heard_frames = self._played_frames = 0
+        self._heard: deque[bytes] = deque()
+        self._last_sound = float("-inf")
+        self._frames = 0  # since then, heard and played
         self._speech = bytearray()
+        self._cut_off = True  # what the pages have not played yet
         self._show_loudness(0)
 
     def _show_loudness(self, peak: int) -> None:
         self._sim.speaking = peak >= _AUDIBLE
         self._sim.voice_level = min(peak, _LOUDEST) / _LOUDEST if self._sim.speaking else 0.0
 
-    def _play(self, delta: str) -> None:
+    async def _play(self, delta: str) -> None:
         """Queue a piece of speech."""
         if not self._talking or self._audio_since is None or not delta:
             return
@@ -680,6 +712,7 @@ class LiveSession:
             self._failed = True
             return
         self._speech += sound
+        await self._sim.play_pcm(sound, _SAMPLE_RATE, (self._robot.volume / 255) ** 2)
 
     async def _exchange_audio(self) -> None:
         """Send what was heard and play what was said since the last time."""
@@ -689,15 +722,15 @@ class LiveSession:
                 self._failed = True
                 return
             self._audio_since = sim.t
-        frames = int((sim.t - self._audio_since) / _FRAME_S)
-        # The microphone's queue holds only the latest frames.
-        first = max(self._heard_frames, frames - _MAX_WAITING_FRAMES)
-        self._heard_frames = frames
-        for _ in range(first, frames):
-            await self._send({"type": "session.input_audio.append", "audio": _SILENCE})
-        if frames > self._played_frames:
-            size = (frames - self._played_frames) * _FRAME_BYTES
-            self._played_frames = frames
+        frames = int((sim.t - self._audio_since) / _FRAME_S) - self._frames
+        self._frames += frames
+        if time.monotonic() - self._last_sound > _MIC_GAP_S:
+            self._heard.extend([_SILENCE] * min(frames, _MAX_WAITING_FRAMES - len(self._heard)))
+        while self._heard and not self._failed:
+            audio = base64.b64encode(self._heard.popleft()).decode()
+            await self._send({"type": "session.input_audio.append", "audio": audio})
+        if frames > 0:
+            size = frames * _FRAME_BYTES
             played = bytes(self._speech[:size][-_FRAME_BYTES:])
             del self._speech[:size]
             samples = np.abs(np.frombuffer(played, "<i2").astype(int))
@@ -732,6 +765,9 @@ class LiveScreen(ExScreen):
                 await sim.broadcast_state()
             else:
                 robot.session.toggle()
+
+    def hear_pcm(self, sound: bytes) -> None:
+        self._robot.session.hear(sound)
 
     async def _turn_page(self, step: int) -> None:
         robot = self._robot

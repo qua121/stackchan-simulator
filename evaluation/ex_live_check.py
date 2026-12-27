@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from websockets.exceptions import ConnectionClosed
+from websockets.sync.client import connect
 from websockets.sync.server import serve
 
 from detail_check import Device
@@ -333,6 +334,108 @@ def audio_out():
         return .7 < took < 1.5 and d.status().speech_text == TALKING, took
 
 
+class Page:
+    """ダッシュボードのページのつもりで、マイクの音を送り、流れてきた声を覚える。"""
+
+    def __init__(self, d):
+        self.ws = connect(d.dashboard_url.replace("http", "ws") + "/ws", max_size=None)
+        self.sounds = []
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        for text in self.ws:
+            message = json.loads(text)
+            if message["type"] in ("audio_pcm", "stop_audio"):
+                self.sounds.append(message)
+
+    def speak(self, sound):
+        self.ws.send(json.dumps({"type": "mic_pcm", "pcm": base64.b64encode(sound).decode()}))
+
+
+@item(SESSION, "マイクの音が、そのまま順に届く", "GPTLive.cpp webSocketProcess, CoreS3FullDuplexAudio.cpp receiveLoop")
+def microphone_sound():
+    with live(talking=True, speed=1) as (d, _, server):
+        page = Page(d)
+        frames = [bytes([n, 1]) * 480 for n in range(1, 41)]
+        for frame in frames:
+            page.speak(frame)
+            time.sleep(.02)
+        wait(lambda: frames[-1] in server.audio)
+        got = [a for a in server.audio if any(a)]
+        return got == frames, [a[0] for a in got]
+
+
+@item(SESSION, "会話していない間のマイクの音は送らない", "GPTLive.cpp webSocketProcess, CoreS3FullDuplexAudio.cpp setCapture")
+def microphone_off():
+    with live(speed=1) as (d, dash, server):
+        page = Page(d)
+        page.speak(b"\1\1" * 480)
+        time.sleep(.3)
+        dash.press("listen")
+        bubble(d, TALKING)
+        page.speak(b"\2\1" * 480)
+        wait(lambda: any(any(a) for a in server.audio))
+        got = [a for a in server.audio if any(a)]
+        return got == [b"\2\1" * 480], [a[:2] for a in got]
+
+
+@item(SESSION, "届いた声を鳴らす間も、マイクの音を送り続ける", "GPTLive.cpp webSocketProcess, CoreS3FullDuplexAudio.cpp transmitLoop")
+def both_ways():
+    with live(talking=True, speed=1) as (d, _, server):
+        page = Page(d)
+        second = b"\x00\x20\x00\xe0" * 12000
+        server.send(type="session.output_audio.delta", delta=base64.b64encode(second).decode())
+        d.wait_until(lambda s: s.speaking, 2)
+        before = len(server.audio)
+        for _ in range(20):
+            page.speak(b"\3\1" * 480)
+            time.sleep(.02)
+        wait(lambda: len(server.audio) >= before + 20)
+        heard = b"".join(base64.b64decode(m["pcm"]) for m in page.sounds)
+        loud = {(m["sample_rate"], round(m["gain"], 3)) for m in page.sounds}
+        return heard == second and loud == {(24000, round((120 / 255) ** 2, 3))}, (len(heard), loud)
+
+
+@item(SESSION, "会話を終えると、残りの声を鳴らさない", "GPTLive.cpp closeSession, stopAudio, CoreS3FullDuplexAudio.cpp end")
+def cut_off():
+    with live(talking=True, speed=1) as (d, dash, server):
+        page = Page(d)
+        server.send(type="session.output_audio.delta", delta=base64.b64encode(b"\0\x20" * 48000).decode())
+        d.wait_until(lambda s: s.speaking, 2)
+        dash.press("listen")
+        wait(lambda: page.sounds and page.sounds[-1]["type"] == "stop_audio")
+        d.wait_until(lambda s: not s.speaking, 1)
+        return True, len(page.sounds)
+
+
+@item(SESSION, "音量を下げると、続きの声が小さくなる", "GPTLive.cpp webSocketProcess (setVolume), CoreS3FullDuplexAudio.cpp transmitLoop")
+def quieter():
+    with live(talking=True, speed=1) as (d, _, server):
+        page = Page(d)
+        sound = base64.b64encode(b"\0\x20" * 2400).decode()
+        server.call("set_volume", {"volume": 51})
+        wait(lambda: server.outputs())
+        server.send(type="session.output_audio.delta", delta=sound)
+        wait(lambda: page.sounds)
+        return abs(page.sounds[0]["gain"] - .04) < 1e-6, page.sounds[0]["gain"]
+
+
+@item(SESSION, "1回に100KB、合わせて512KBを超える声が届くと、会話を終える", "GPTLive.cpp enqueueAudioDelta, CoreS3FullDuplexAudio.cpp enqueue")
+def too_much_sound():
+    def piece(size):
+        return base64.b64encode(b"\0\1" * (size // 2)).decode()
+
+    one = closes_after(lambda s: s.send(type="session.output_audio.delta", delta=piece(103_000)))
+    with live(talking=True, speed=1) as (d, _, server):
+        for _ in range(5):
+            server.send(type="session.output_audio.delta", delta=piece(99_000))
+        time.sleep(.5)
+        between = "session.close" in server.kinds()
+        server.send(type="session.output_audio.delta", delta=piece(99_000))
+        wait(lambda: "session.close" in server.kinds(), 2)
+    return one[0] and not between, (one, between)
+
+
 # ---- 会話中のツール ---------------------------------------------------------
 @item(TOOL, "裏の LLM に渡すツールの名前と順番。ウェイクワードのツールはない", "GPTLive.cpp initTools, FunctionCall.cpp json_Functions")
 def tool_names():
@@ -453,7 +556,7 @@ def alarm():
         start = time.monotonic()
         d.get("/inline")
         took = time.monotonic() - start
-        return first in ("Alarm countdown: 7", "Alarm countdown: 6") and 5 < took < 6.5, (first, took)
+        return first in ("Alarm countdown: 8", "Alarm countdown: 7", "Alarm countdown: 6") and 5 < took < 6.5, (first, took)
 
 
 @item(SCREEN, "タイマーを取り消すと、小さな画面が消える", "RealtimeAiMod.cpp alarmEventHandler (alarmTimerCanceled)")

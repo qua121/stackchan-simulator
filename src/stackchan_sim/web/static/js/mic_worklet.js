@@ -1,8 +1,8 @@
-// mic_worklet.js — マイクの音を 60 ms ずつまとめて voice.js に渡す。
+// mic_worklet.js — マイクの音を frameSeconds ずつまとめて voice.js に渡す。
 class Mic extends AudioWorkletProcessor {
-  constructor() {
+  constructor({ processorOptions }) {
     super();
-    this._samples = new Float32Array(sampleRate * 0.06);
+    this._samples = new Float32Array(Math.round(sampleRate * processorOptions.frameSeconds));
     this._length = 0;
   }
 

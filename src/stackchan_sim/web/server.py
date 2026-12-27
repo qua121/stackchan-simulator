@@ -260,6 +260,10 @@ def create_app(
                         with contextlib.suppress(KeyError, TypeError, ValueError):
                             await agent.hear(base64.b64decode(msg["opus"]))
                     continue
+                if msg.get("type") == contract.MSG_MIC_PCM:
+                    with contextlib.suppress(KeyError, TypeError, ValueError):
+                        screen.hear_pcm(base64.b64decode(msg["pcm"]))
+                    continue
                 if msg.get("type") == contract.MSG_SNAPSHOT:
                     with contextlib.suppress(KeyError, TypeError, ValueError):
                         sim.snapshot_taken(msg["id"], base64.b64decode(msg["jpeg"]))

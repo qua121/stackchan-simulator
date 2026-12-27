@@ -68,6 +68,7 @@ class Robot:
 
     functions = tools.FUNCTIONS  # what the LLM can call
     can_speak = True  # what others want it to say
+    mcp_timeout_s: float | None = None
 
     def __init__(self, sim: SimLoop, backend: ChatBackend | None):
         self.sim = sim
@@ -105,10 +106,12 @@ class Robot:
         self.off = False  # until a reset
         self.set_brightness(_BRIGHTNESS)
         self._servers = [
-            McpClient(server["name"], server["url"], server["port"])
+            McpClient(server["name"], server["url"], server["port"], lambda: self.sim.t)
             for server in llm["mcpServers"]
             if not server["disabled"]
         ]
+        for client in self._servers:
+            client.timeout_s = self.mcp_timeout_s
         self._start_count = getattr(self, "_start_count", 0) + 1
         self._booted_at = self.sim.t + boot_s
         if (self._servers or boot_s) and self._starting is None:  # requests wait for run()

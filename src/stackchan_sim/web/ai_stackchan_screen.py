@@ -96,6 +96,9 @@ class Screen:
         if self._sim.listening:
             self._sim.speech_text = RECORDED_TEXT
 
+    def hear_pcm(self, sound: bytes) -> None:
+        """Take sound of the microphone. This firmware gets only the text, by hear()."""
+
     async def hear(self, text: str) -> None:
         """Take the result of the speech recognition; empty if nothing was understood."""
         if self._heard is not None:

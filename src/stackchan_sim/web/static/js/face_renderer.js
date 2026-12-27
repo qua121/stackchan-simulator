@@ -48,6 +48,9 @@ const CALL = {
   red: '#eb5545', green: '#67ce67',
 };
 
+// 製品版の初期設定の色
+const SETUP = { background: '#edf4ff', button: '#b8d3fd', text: '#26206a' };
+
 export class FaceRenderer {
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -63,6 +66,7 @@ export class FaceRenderer {
     this.previewShown = false;      // MCP ツールの画像を顔の上に出すか
     this._preview = null;           // その画像 (Image)
     this.toast = '';                // 画面の上に出すエラーの文
+    this.setupId = null;            // 製品版の初期設定が、顔の代わりに出す本体の番号
     this.panel = '';                // AI_StackChan_Ex が顔に重ねる小さな画面の文
     this._call = null;              // 通話の相手と状態
     this._callStart = 0;            // 出た時刻 (performance.now)
@@ -292,6 +296,8 @@ export class FaceRenderer {
       ctx.fill();
     });
 
+    if (this.setupId) this._drawSetup(); // ハートだけは、この上に重なる
+
     // 飾り。形は公式の画像を写さず、同じ位置と色、近い大きさで描き起こしたもの
     const decorate = (x, y, rotation, draw) => place({ x: 0, y: 0, rotation }, x, y, draw);
     if (dizzy !== null) {
@@ -318,6 +324,24 @@ export class FaceRenderer {
         ctx.fill();
       });
     }
+  }
+
+  // 初期設定で、スマートフォンのアプリを待つ画面
+  _drawSetup() {
+    const ctx = this.ctx;
+    ctx.fillStyle = SETUP.background;
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = SETUP.button;
+    ctx.beginPath();
+    ctx.roundRect(W / 2 - 131, H / 2 - 46, 262, 52, 18);
+    ctx.fill();
+    ctx.fillStyle = SETUP.text;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '22px sans-serif';
+    ctx.fillText(`ID: ${this.setupId}`, W / 2, H / 2 - 20);
+    ctx.fillText('Look for me in the app', W / 2, 174);
+    ctx.fillText('to start setup.', W / 2, 201);
   }
 
   _spiral() {

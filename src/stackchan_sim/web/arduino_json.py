@@ -7,6 +7,7 @@ value, and it names one of a few errors, which AI_StackChan_Ex shows to its clie
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -17,6 +18,8 @@ _ESCAPES = {
 _NAME = re.compile(r"[0-9_`A-Za-z]+")
 _NUMBER_CHARS = re.compile(r"[-+.0-9eE]{0,63}")
 _NUMBER = re.compile(r"[-+]?(?:\d+(\.\d*)?|(\.\d*))([eE][-+]?\d*)?")
+# Of the control characters without a short notation, only the zero byte is escaped.
+_WRITTEN_ESCAPE = re.compile(r"\\(?:u(?!0000)([0-9a-f]{4})|.)")
 _KEYWORDS: dict[str, tuple[str, Any]] = {
     "t": ("true", True), "f": ("false", False), "n": ("null", None),
 }
@@ -33,6 +36,12 @@ def loads(text: str, nesting_limit: int = 100) -> Any:
     if isinstance(value, float) and parser.current:
         raise DeserializationError("InvalidInput")
     return value
+
+
+def dumps(value: Any) -> str:
+    """Written like the library: compact, and with few characters escaped."""
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return _WRITTEN_ESCAPE.sub(lambda m: chr(int(m[1], 16)) if m[1] else m[0], text)
 
 
 class _Parser:

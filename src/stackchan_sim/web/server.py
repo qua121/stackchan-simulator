@@ -34,7 +34,7 @@ from ..m5stack_motion import DEFAULT_SPRING, spring_for_speed
 from . import ai, contract, m5stack_mcp
 from .ai_stackchan_screen import Screen
 from .m5stack_agent import AgentClient
-from .m5stack_radio import CHANNELS, DanceApp, EspNowApp, RadioApp
+from .m5stack_radio import CHANNELS, BleApp, EspNowApp, RadioApp
 from .m5stack_remote import RemoteClient
 from .simloop import SimLoop
 from .traffic import CHANNEL_MCP, LogHttp
@@ -249,7 +249,7 @@ def create_app(
                 return
             await radio.serve(ws, channel)
 
-    if isinstance(radio, DanceApp):
+    if isinstance(radio, BleApp):
 
         @app.websocket(contract.BLE_PATH)
         async def ble_endpoint(ws: WebSocket) -> None:

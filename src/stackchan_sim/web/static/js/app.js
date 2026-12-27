@@ -284,6 +284,7 @@ function onState(m) {
       state.face.videoShown = m.video_shown;
       state.face.previewShown = m.preview_shown;
       state.face.toast = m.toast;
+      state.face.setupId = m.setup_id;
       dom.laserNote.hidden = !m.laser;
       state.face.panel = m.panel;
       state.face.setCall(m.call);

@@ -1,5 +1,7 @@
 """The official M5Stack StackChan's apps for wireless control: ESPNOW.REMOTE and DANCE.
 
+The setup app, in ``m5stack_setup.py``, uses the same Bluetooth peripheral.
+
 Written for this project from the behaviour of ``m5stack/StackChan`` (0ba4c6b,
 ``firmware/main/apps/app_espnow_ctrl``, ``app_dance``, ``hal/hal_espnow.cpp``,
 ``hal/hal_ble.cpp`` and ``hal/utils/bleprph``). A computer has no such radio for a
@@ -15,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import logging
 import uuid
 from typing import Any
@@ -45,6 +48,7 @@ _ATTRIBUTE_NOT_FOUND = 0x0A
 _INVALID_VALUE_LENGTH = 0x0D
 
 _MAX_VALUE = 512  # longest attribute value
+_MIN_PART = 20  # bytes of a notification if no longer write has come
 _BATTERY_LEVEL = 96  # what the product reports, whatever its battery
 _DEVICE_NAME = "StackChan"
 _MAKER = b"\xe5\x02"
@@ -185,6 +189,20 @@ class Fragments:
     _HEADER = 10
     _MAX_TOTAL = 2048
 
+    @classmethod
+    def split(cls, data: bytes, longest: int) -> list[bytes]:
+        """The parts of ``data``, each of at most ``longest`` bytes; itself if short."""
+        if len(data) <= longest:
+            return [data]
+        size = longest - cls._HEADER
+        parts = [data[i : i + size] for i in range(0, len(data), size)]
+        return [
+            cls._MAGIC
+            + b"".join(n.to_bytes(2, "big") for n in (index, len(parts), len(data)))
+            + part
+            for index, part in enumerate(parts)
+        ]
+
     def __init__(self) -> None:
         self._forget()
 
@@ -229,41 +247,72 @@ def _characteristic(number: int) -> str:
 
 
 SERVICE = _characteristic(0)
+SETUP_SERVICE = "e2e5e5ff-1234-5678-1234-56789abcdef0"
 MOTION, AVATAR, CONFIG, RGB = (_characteristic(number) for number in range(1, 5))
 BATTERY = "00002a19-0000-1000-8000-00805f9b34fb"
 _NAMES = {MOTION: "Motion", AVATAR: "Avatar", CONFIG: "Config", RGB: "RGB", BATTERY: "Battery"}
 
 
-class DanceApp(RadioApp):
-    """DANCE: a Bluetooth peripheral whose characteristics take the commands."""
+class BleApp(RadioApp):
+    """An app that is a Bluetooth peripheral; :meth:`_obey` gets what is written."""
+
+    #: The service that is advertised.
+    service = SERVICE
 
     def __init__(self, sim: SimLoop):
         super().__init__(sim)
         self._values = dict.fromkeys((MOTION, AVATAR, CONFIG, RGB), b"{}")
         self._fragments = {name: Fragments() for name in self._values}
-        self._connected = False
+        self._central: WebSocket | None = None
+        self._subscribed: set[str] = set()
+        self._is_on = True
+        # Notifications are as long as the longest write so far, whoever wrote it.
+        self._longest = _MIN_PART
+
+    @property
+    def is_connected(self) -> bool:
+        return self._central is not None
 
     async def serve(self, ws: WebSocket) -> None:
         """Be connected to a central, unless there is one already."""
-        if self._connected:  # it does not advertise then
+        if self.is_connected or not self._is_on:  # it does not advertise then
             await ws.close(code=1013)
             return
-        self._connected = True
+        self._central = ws
         try:
             await ws.accept()
             await ws.send_json(
                 contract.ble_advertisement(
-                    _DEVICE_NAME, [SERVICE], _MAKER + bytes.fromhex(MAC.replace(":", ""))
+                    _DEVICE_NAME, [self.service], _MAKER + bytes.fromhex(MAC.replace(":", ""))
                 )
             )
             while True:
                 await ws.send_json(self._answer(await ws.receive_json()))
-        except WebSocketDisconnect:
+        except (WebSocketDisconnect, RuntimeError):  # RuntimeError: closed from here
             pass
         except (KeyError, ValueError):  # binary, or not JSON
             await ws.close(code=1003)
         finally:
-            self._connected = False
+            self._central = None
+            self._subscribed.clear()
+
+    async def _switch_off(self) -> None:
+        """End the connection, and take no other."""
+        self._is_on = False
+        if self._central is not None:
+            with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+                await self._central.close(code=1012)
+
+    async def _notify(self, name: str, data: bytes) -> None:
+        """Change the value and tell the central, if it asked for that."""
+        for part in Fragments.split(data, self._longest):
+            self._values[name] = part
+            if self._central is not None and name in self._subscribed:
+                with contextlib.suppress(RuntimeError, WebSocketDisconnect):  # leaving
+                    await self._central.send_json(contract.ble_notification(name, part))
+        self._sim.traffic.add(
+            CHANNEL_RADIO, f"BLE {_NAMES[name]} の通知", response=str(Body(data))
+        )
 
     def _answer(self, request: Any) -> dict:
         request = request if isinstance(request, dict) else {}
@@ -284,12 +333,20 @@ class DanceApp(RadioApp):
             self._sim.traffic.add(
                 CHANNEL_RADIO,
                 f"BLE {_NAMES.get(name, name)}",
-                request=str(Body(data)),
+                # Settings hold the Wi-Fi password.
+                request=f"{len(data)} バイト" if name == CONFIG else str(Body(data)),
                 result="" if status == _OK else f"エラー 0x{status:02x}",
                 ok=status == _OK,
             )
+        elif op in (contract.BLE_SUBSCRIBE, contract.BLE_UNSUBSCRIBE):
+            status = _OK if name in _NAMES else _ATTRIBUTE_NOT_FOUND
+            if op == contract.BLE_UNSUBSCRIBE:
+                self._subscribed.discard(name)
+            elif status == _OK:
+                self._subscribed.add(name)
         else:
-            return contract.ble_error("op は read か write にしてください")
+            names = "、".join(contract.BLE_OPS)
+            return contract.ble_error(f"op は {names} のどれかにしてください")
         return contract.ble_answer(op, name, status, value)
 
     def _read(self, name: str) -> tuple[int, bytes | None]:
@@ -307,9 +364,17 @@ class DanceApp(RadioApp):
         if len(data) > _MAX_VALUE:
             return _INVALID_VALUE_LENGTH
         self._values[name] = data
+        self._longest = max(self._longest, len(data))
         if message := self._fragments[name].add(data):
             self._obey(name, message)
         return _OK
+
+    def _obey(self, name: str, message: bytes) -> None:
+        raise NotImplementedError
+
+
+class DanceApp(BleApp):
+    """DANCE: the characteristics take commands for the face, head and LEDs."""
 
     def _obey(self, name: str, message: bytes) -> None:
         if name == CONFIG:  # only the setup app listens to it
@@ -327,14 +392,3 @@ class DanceApp(RadioApp):
             RGB: self._control.light,
         }
         act[name](content)
-
-
-def create_app(
-    sim: SimLoop, name: str, *, role: str, channel: int, robot_id: int
-) -> EspNowApp | DanceApp:
-    """The app called ``name``, one of ``contract.PRODUCT_APPS``."""
-    if name == contract.APP_ESPNOW:
-        return EspNowApp(sim, role, channel, robot_id)
-    if name == contract.APP_DANCE:
-        return DanceApp(sim)
-    raise ValueError(f"unknown app: {name!r}")

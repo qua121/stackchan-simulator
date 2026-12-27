@@ -29,13 +29,13 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
-from urllib.parse import urlsplit
 
 import numpy as np
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
 from .. import arduino_json, contract
+from ..proxy import proxy_for
 from ..simloop import SimLoop
 from ..traffic import CHANNEL_AGENT
 from . import tools
@@ -325,8 +325,6 @@ class LiveSession:
         self._robot = robot
         self._sim = robot.sim
         self._url = server_url.rstrip("/") + _PATH if server_url else None
-        host = urlsplit(server_url).hostname if server_url else None
-        self._is_local = host in ("localhost", "127.0.0.1", "::1")  # needs no proxy
         self._ws: ClientConnection | None = None
         self._closing: set[asyncio.Task] = set()
         self._reader: asyncio.Task | None = None
@@ -437,7 +435,7 @@ class LiveSession:
             ws = await connect(
                 self._url,
                 additional_headers={"Authorization": f"Bearer {self._robot.api_key}"},
-                proxy=None if self._is_local else True,
+                proxy=proxy_for(self._url),
                 ping_interval=None,
                 max_size=None,
                 close_timeout=1,

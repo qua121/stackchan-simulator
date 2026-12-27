@@ -14,14 +14,14 @@ import asyncio
 import socket
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import TypeVar
 
 import uvicorn
 
 from . import params
-from .web import contract, m5stack_mcp, m5stack_radio
+from .web import contract, m5stack_apps, m5stack_mcp
 from .web.ai import ChatBackend
 from .web.ai_stackchan_ex import ExScreen, LiveRobot, LiveScreen, Robot, create_ex_app
 from .web.ai_stackchan_screen import Screen
@@ -57,7 +57,9 @@ class Emulator:
     ``ws://localhost:9000``; without it, it never gets connected. ``product_app`` is one
     of ``contract.PRODUCT_APPS``: the app of the official product (``profile="m5stack"``)
     that is open, whose radio is a WebSocket of the dashboard's server. The
-    ``espnow_...`` options are what its ESPNOW.REMOTE app asks for on its screen.
+    ``espnow_...`` options are what its ESPNOW.REMOTE app asks for on its screen;
+    ``wifi_networks`` are those that its setup app finds, each ``(ssid, password, fault)``
+    as in ``web.m5stack_wifi.WifiNetwork``.
     """
 
     def __init__(
@@ -77,6 +79,7 @@ class Emulator:
         espnow_role: str = contract.ESPNOW_RECEIVER,
         espnow_channel: int = 1,
         espnow_id: int = 1,
+        wifi_networks: Iterable[tuple] = (),
     ) -> None:
         if firmware not in FIRMWARES:
             raise ValueError(f"unknown firmware: {firmware!r}")
@@ -108,12 +111,13 @@ class Emulator:
             device = create_compat_app(self._sim, chat)
         radio = None
         if product_app is not None:
-            radio = m5stack_radio.create_app(
+            radio = m5stack_apps.create_app(
                 self._sim,
                 product_app,
                 role=espnow_role,
                 channel=espnow_channel,
                 robot_id=espnow_id,
+                networks=wifi_networks,
             )
         dashboard = create_app(sim=self._sim, manager=manager, screen=screen, radio=radio)
         self._apps = (dashboard, device)

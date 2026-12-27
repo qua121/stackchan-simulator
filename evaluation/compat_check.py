@@ -820,8 +820,10 @@ PARTS = {"ai2": ai2, "product": product, "motion": motion_error, "pace": pace,
          "detail": lambda: scenario("detail_check.py"), "ex": lambda: scenario("ex_check.py"),
          "ex2": lambda: scenario("ex_check_2.py"), "live": lambda: scenario("ex_live_check.py"),
          "live2": lambda: scenario("ex_live_check_2.py"), "apps": lambda: scenario("apps_check.py"),
-         "apps2": lambda: scenario("apps_check_2.py")}
-ALONE = ("apps", "apps2", "ex", "ex2", "live", "live2", "scenario", "scenario2", "scenario3", "scenario4", "scenario5")  # 重いので、ほかの部分が終わってから1つずつ動かす
+         "apps2": lambda: scenario("apps_check_2.py"),
+         "setup": lambda: scenario("setup_check.py"), "setup2": lambda: scenario("setup_check_2.py")}
+ALONE = ("apps", "apps2", "ex", "ex2", "live", "live2", "scenario", "scenario2", "scenario3", "scenario4", "scenario5",
+         "setup", "setup2")  # 重いので、ほかの部分が終わってから1つずつ動かす
 
 
 async def run_part(name, port):
@@ -852,6 +854,8 @@ def target(area):
     """点数を分けて出す対象。"""
     if "無線アプリ" in area:
         return "M5Stack 製品版の無線アプリ"
+    if "初期設定" in area:
+        return "M5Stack 製品版の Wi-Fi の設定"
     if "既定ビルド" in area:
         return "AI_StackChan_Ex 既定ビルド"
     return "AI_StackChan_Ex" if "AI_StackChan_Ex" in area else "AI_StackChan2 と M5Stack 製品版"

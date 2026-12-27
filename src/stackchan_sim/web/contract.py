@@ -229,9 +229,12 @@ REMOTE_AREAS = (AREA_ACCEPT, AREA_DECLINE, AREA_END_CALL, AREA_FACE)
 #     {"op": "read", "characteristic": <uuid>}
 #     {"op": "write", "characteristic": <uuid>, "value": <base64>}
 # gets a ``ble_answer`` whose "status" is 0 or an error of the attribute protocol.
+# "subscribe" and "unsubscribe" ask for the notifications of a characteristic, or end
+# them; a ``ble_notification`` can come at any time, also before an answer.
 APP_ESPNOW = "espnow"
 APP_DANCE = "dance"
-PRODUCT_APPS = (APP_ESPNOW, APP_DANCE)
+APP_SETUP = "setup"
+PRODUCT_APPS = (APP_ESPNOW, APP_DANCE, APP_SETUP)
 ESPNOW_RECEIVER = "receiver"
 ESPNOW_SENDER = "sender"
 ESPNOW_ROLES = (ESPNOW_RECEIVER, ESPNOW_SENDER)
@@ -239,6 +242,10 @@ ESPNOW_PATH = "/radio/espnow"
 BLE_PATH = "/radio/ble"
 BLE_READ = "read"
 BLE_WRITE = "write"
+BLE_SUBSCRIBE = "subscribe"
+BLE_UNSUBSCRIBE = "unsubscribe"
+BLE_OPS = (BLE_READ, BLE_WRITE, BLE_SUBSCRIBE, BLE_UNSUBSCRIBE)
+BLE_NOTIFY = "notify"
 
 # --- conversation of the official product ------------------------------------ #
 CONVERSATION_IDLE = "idle"
@@ -292,6 +299,7 @@ class Status:
     last_speech: str  # the latest utterance, kept after it ends; empty before any
     leds: list[list[int]]  # [r, g, b] (0-255) of each body LED
     reminder: str | None  # the notice on screen
+    wifi_ssid: str = ""  # the network that the product's setup app joined
 
 
 def telemetry_frame(
@@ -372,10 +380,13 @@ def state_frame(
     page: str | None, panel: str, kp: float, kv: float,
     rec_state: str, rec_len: int, listening: bool, monologue: bool,
     head_fixed: bool, brightness: int, video_shown: bool, preview_shown: bool,
-    call: dict | None, toast: str, laser: bool, conversation: str | None,
+    call: dict | None, toast: str, setup_id: str | None, laser: bool, conversation: str | None,
     battery_level: int, battery_charging: bool,
 ) -> dict:
-    """Build a server->client state message (sent on connect and on change)."""
+    """Build a server->client state message (sent on connect and on change).
+
+    ``setup_id`` is what the product's setup app shows while it waits for a phone.
+    """
     return {
         "type": MSG_STATE,
         "mode": mode,
@@ -396,6 +407,7 @@ def state_frame(
         "preview_shown": preview_shown,
         "call": call,
         "toast": toast,
+        "setup_id": setup_id,
         "laser": laser,
         "conversation": conversation,
         "battery_level": battery_level,
@@ -420,8 +432,17 @@ def ble_answer(op: str, characteristic: str, status: int, value: bytes | None) -
     return answer
 
 
+def ble_notification(characteristic: str, value: bytes) -> dict:
+    """Build the message with the new value of a characteristic."""
+    return {
+        "op": BLE_NOTIFY,
+        "characteristic": characteristic,
+        "value": base64.b64encode(value).decode(),
+    }
+
+
 def ble_error(message: str) -> dict:
-    """Build the answer to a request that is not a read or write."""
+    """Build the answer to a request that is none of ``BLE_OPS``."""
     return {"op": "error", "message": message}
 
 

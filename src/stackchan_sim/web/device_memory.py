@@ -23,6 +23,7 @@ _DEFAULTS: dict[str, int | bool | str] = {
     "speaker": 3,
     "led": True,
     "role": "",
+    "role_saved": False,  # AI_StackChan2; whether one was ever set, if only to ""
     "wake_word": False,  # AI_StackChan2; whether one is registered
     "device_name": "StackChan",
     "output_volume": 70,  # 0-100; the product's own, unlike AI_StackChan2's "volume"

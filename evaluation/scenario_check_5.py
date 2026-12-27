@@ -34,6 +34,7 @@ from websockets.exceptions import ConnectionClosed
 
 ROOT = Path(os.environ.get("STACKCHAN_ROOT") or Path(__file__).parents[1]).resolve()
 now = time.perf_counter
+LIKE_DEVICE = ["--like-device"] if os.environ.get("CHECK_LIKE_DEVICE") else []  # compat_check.py が決める
 PROCS: list[subprocess.Popen] = []
 TMP = tempfile.TemporaryDirectory(prefix="stackchan-final5-")
 
@@ -286,7 +287,7 @@ class Emu:
         env.update(STACKCHAN_LLM_BASE_URL=f"http://127.0.0.1:{self.llm.port}",
                    STACKCHAN_LLM_API_KEY="dummy", STACKCHAN_LLM_MODEL="gpt-4o-mini")
         self.proc = launch("run_device_emulator.py", self.name, "--port", self.api,
-                           "--dashboard-port", self.dash, env=env)
+                           "--dashboard-port", self.dash, *LIKE_DEVICE, env=env)
         self.tel = Telemetry(self.dash)
         await self.tel.start()
         for _ in range(200):

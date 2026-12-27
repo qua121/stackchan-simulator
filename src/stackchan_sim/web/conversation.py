@@ -12,6 +12,7 @@ import json
 
 from . import contract
 from .ai.base import ChatBackend, UnreadableReply
+from .ai.llm_openai import OpenAICompatChat
 from .simloop import SimLoop
 
 MAX_TURNS = 5
@@ -19,18 +20,24 @@ MAX_TURNS = 5
 _DOCUMENT_BYTES = 10240
 _HEADER_BYTES = 3 * 16 + 45  # "model", its value, "messages" and the keys of a message
 _MESSAGE_BYTES = 3 * 16  # an element with two members; the names are not copied
+#: What /role_get shows on a new device.
+FIRST_MESSAGES = [{"role": "user", "content": ""}]
 THINKING_TEXT = "考え中…"
 FAILURE_TEXT = "わかりません"
 UNREADABLE_TEXT = "エラーです"  # the reply of the LLM server is not JSON or too long
 FAILURE_SECONDS = 1.0
 
 
-def request_messages(sim: SimLoop) -> list[dict[str, str | None]]:
+def request_messages(sim: SimLoop) -> list[dict[str, str | None]] | None:
     """The device's chat ``messages``: role header, then the history.
 
-    A text that no longer fits into the device's memory is None.
+    A text that no longer fits into the device's memory is None. A new device has nothing
+    to begin the request with until a role is set, not even an empty one: its request is
+    then ``null``. That is None here, and only if ``sim.like_device``.
     """
-    messages = [{"role": "user", "content": ""}]
+    if sim.like_device and not sim.role_saved:
+        return None
+    messages = list(FIRST_MESSAGES)
     if sim.role:
         messages.append({"role": "system", "content": sim.role})
     messages += sim.chat_history
@@ -49,6 +56,16 @@ def request_messages(sim: SimLoop) -> list[dict[str, str | None]]:
     return result
 
 
+async def _ask(sim: SimLoop, backend: ChatBackend) -> str | None:
+    messages = sim.chat_messages
+    if isinstance(backend, OpenAICompatChat):
+        key = sim.api_keys.get("openai") if sim.like_device else None
+        return await backend(messages, api_key=key)
+    if messages is None:
+        raise ValueError("no LLM server answers a request without messages")
+    return await backend(list(messages))
+
+
 async def converse(sim: SimLoop, backend: ChatBackend | None, text: str) -> str:
     """Answer ``text``, start speaking the answer and return it.
 
@@ -62,12 +79,12 @@ async def converse(sim: SimLoop, backend: ChatBackend | None, text: str) -> str:
         history = sim.chat_history  # replaced, not mutated, when the role changes
         sim.chat_messages = request_messages(sim)
 
-        if backend is None:
+        if backend is None and sim.chat_messages is not None:
             reply = text
         else:
             sim.show_face("doubt", THINKING_TEXT)
             try:
-                reply = await backend(list(sim.chat_messages)) or ""
+                reply = await _ask(sim, backend) or ""
             except Exception as exc:
                 unreadable = isinstance(
                     exc, (json.JSONDecodeError, UnreadableReply)

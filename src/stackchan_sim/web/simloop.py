@@ -127,7 +127,7 @@ class SimLoop:
         self.video_frame = b""  # JPEG
         # A picture on top of the face until this time (sim time), or None.
         self._preview_until: float | None = None
-        self._sounds: list[str] = []  # not sent to the pages yet
+        self._sounds: list[tuple[str, int | None]] = []  # not sent to the pages yet
         self.preview_message: dict | None = None  # with the latest such picture
         self._snapshots: dict[int, asyncio.Future[bytes]] = {}  # asked of the pages
         self._snapshot_ids = itertools.count(1)
@@ -225,10 +225,10 @@ class SimLoop:
                             break  # show the last frame of the recording
                     await self._broadcast(frame)
                     sounds, self._sounds = self._sounds, []
-                    for name in sounds:
-                        await self._broadcast(
-                            contract.sound_message(name, self.output_volume)
-                        )
+                    for name, volume in sounds:
+                        if volume is None:
+                            volume = self.output_volume
+                        await self._broadcast(contract.sound_message(name, volume))
                     if self._preview_until is not None and self._t >= self._preview_until:
                         self._preview_until = None
                         await self.broadcast_state()
@@ -666,13 +666,20 @@ class SimLoop:
         """Let the pages play a piece of speech, made quieter by ``gain`` (0..1)."""
         await self._broadcast(contract.pcm_message(pcm, sample_rate, gain))
 
+    async def change_gain(self, gain: float) -> None:
+        """Change the gain of the speech that the pages have got by :meth:`play_pcm`."""
+        await self._broadcast({"type": contract.MSG_AUDIO_GAIN, "gain": gain})
+
     async def stop_audio(self) -> None:
         """Let the pages drop the speech that they have not played yet."""
         await self._broadcast({"type": contract.MSG_STOP_AUDIO})
 
-    def play_sound(self, name: str) -> None:
-        """Let the pages play a sound effect with the next frame."""
-        self._sounds.append(name)
+    def play_sound(self, name: str, volume: int | None = None) -> None:
+        """Let the pages play a sound effect with the next frame.
+
+        Without a ``volume`` (0-100), that of the official product counts.
+        """
+        self._sounds.append((name, volume))
 
     async def show_video(self, shown: bool) -> None:
         """Show or hide the pictures from the remote control app."""
@@ -809,8 +816,13 @@ class SimLoop:
             await asyncio.sleep(1.0 / contract.TELEMETRY_HZ)
 
     async def wait_until_free(self) -> None:
-        """Wait until it is silent and not occupied (or the loop is stopped)."""
-        while (self.speaking or self.occupied) and self._running:
+        """Wait until it is silent and not occupied (or the loop is stopped).
+
+        Speech from the server of a conversation does not keep it from anything.
+        """
+        while self._running and (
+            self.occupied or (self.speaking and self.voice_level is None)
+        ):
             await asyncio.sleep(1.0 / contract.TELEMETRY_HZ)
 
     def set_expression(self, index: int) -> None:

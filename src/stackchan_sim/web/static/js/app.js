@@ -141,6 +141,7 @@ function handleMessage(msg) {
     case 'traffic': onTraffic(msg); break;
     case 'audio': state.voice.play(msg); break;
     case 'audio_pcm': state.voice.playPcm(msg); break;
+    case 'audio_gain': state.voice.setGain(msg.gain); break;
     case 'stop_audio': state.voice.stopPlaying(); break;
     case 'sound': playSound(msg.name, msg.volume); break;
     case 'preview_image': state.face?.setPreviewImage(msg.image); break;

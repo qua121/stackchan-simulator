@@ -47,6 +47,7 @@ POLL_S = 1 / 60
 # Its waits: 1 s with Wi-Fi and 3 s for the list of MCP servers, even an empty one. The
 # time to connect to Wi-Fi is unknown and not included.
 _BOOT_S = 4.0
+MCP_WAIT_S = 3.0
 
 _T = TypeVar("_T")
 
@@ -112,7 +113,7 @@ class Robot:
         ]
         for client in self._servers:
             client.timeout_s = self.mcp_timeout_s
-        self._start_count = getattr(self, "_start_count", 0) + 1
+        self.start_count = getattr(self, "start_count", 0) + 1
         self._booted_at = self.sim.t + boot_s
         if (self._servers or boot_s) and self._starting is None:  # requests wait for run()
             self._starting = self.sim.occupy()
@@ -155,14 +156,14 @@ class Robot:
             task.cancel()
 
     async def _finish_start(self) -> None:
-        start = self._start_count
+        start = self.start_count
         while self.sim.t < self._booted_at:
             await asyncio.sleep(POLL_S)
-            if start != self._start_count:
+            if start != self.start_count:
                 return
         for server in self._servers:
             await server.connect()
-            if start != self._start_count:
+            if start != self.start_count:
                 return  # restarted meanwhile
         self._starting.__exit__(None, None, None)
         self._starting = None
@@ -173,7 +174,7 @@ class Robot:
 
     async def _watch_timer(self) -> None:
         sim, timer = self.sim, self.timer
-        notices = sim.page == contract.PAGE_TALK and not (sim.speaking or sim.occupied)
+        notices = self._can_notify()
         if self._alarm_due and notices:  # also while the next timer runs
             self._alarm_due = False
             with sim.occupy():
@@ -186,7 +187,10 @@ class Robot:
         elif timer.action == tools.SHUTDOWN:  # does not wait for the end of a speech
             self.timer = None
             sim.speech_text = _GOOD_NIGHT_TEXT
+            start = self.start_count
             await asyncio.sleep(_GOOD_NIGHT_S)
+            if start != self.start_count:
+                return  # restarted meanwhile
             self.off = True
             self.set_brightness(0)
             sim.show_face("neutral")
@@ -198,9 +202,22 @@ class Robot:
     def _show_countdown(self, left: float) -> None:
         self.sim.speech_text = f"残り{math.floor(left)}秒"
 
+    def _can_notify(self) -> bool:
+        """Whether it has time for the timer."""
+        sim = self.sim
+        return sim.page == contract.PAGE_TALK and not (sim.speaking or sim.occupied)
+
+    def _play_alarm(self) -> None:
+        self.sim.play_sound(contract.SOUND_NOTIFICATION, round(100 * self.loudness))
+
+    @property
+    def loudness(self) -> float:
+        """How loud the volume makes a sound (0..1)."""
+        return (self.volume / 255) ** 2
+
     async def _ring(self) -> None:
         self.sim.speech_text = ""
-        self.sim.play_sound(contract.SOUND_NOTIFICATION)
+        self._play_alarm()
         await asyncio.sleep(ALARM_S)
 
     # -- memory ------------------------------------------------------------ #

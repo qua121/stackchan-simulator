@@ -29,6 +29,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
+from urllib.parse import urlsplit
 
 import numpy as np
 from websockets.asyncio.client import ClientConnection, connect
@@ -39,7 +40,7 @@ from ..simloop import SimLoop
 from ..traffic import CHANNEL_AGENT
 from . import tools
 from .config import LLM_CHATGPT
-from .robot import ALARM_S, POLL_S, USER_INFO, WITH_MEMORY, WITHOUT_MEMORY, Robot
+from .robot import ALARM_S, MCP_WAIT_S, POLL_S, USER_INFO, WITH_MEMORY, WITHOUT_MEMORY, Robot
 from .screen import BEEP_S, ExScreen
 
 _log = logging.getLogger("uvicorn.error")
@@ -76,6 +77,7 @@ _AUDIBLE = 100  # of a 16 bit sample
 _LOUDEST = 15000  # opens the mouth all the way
 
 _RECONNECT_S = 5.0
+_SEND_TIMEOUT_S = 5.0  # real time; the time that the device waits is unknown
 _START_TIMEOUT_S = 15.0
 _CLOSE_TIMEOUT_S = 15.0
 _IDLE_TIMEOUT_S = 60.0
@@ -84,6 +86,7 @@ _MAX_CALLS = 128
 _MAX_WAITING_CALLS = 2  # besides the one that runs
 _MAX_ID, _MAX_ARGUMENTS, _MAX_OUTPUT = 127, 4095, 8191  # bytes
 _MAX_DEFINITIONS = 24 * 1024  # bytes
+_MAX_START = 60 * 1024  # bytes
 _MAX_SECONDS = (2**31 - 1) // 1000
 _FAILURES = ("response.failed", "response.incomplete", "response.cancelled")
 _BACKEND_EVENTS = (
@@ -140,6 +143,11 @@ def _text(value: Any, *names: str) -> str:
     return found if isinstance(found, str) else ""
 
 
+def _as_text(value: Any) -> str:
+    """How the device turns a value into text: JSON, "null" too, unless it is one."""
+    return value if isinstance(value, str) else _compact(value)
+
+
 def _size(text: str) -> int:
     return len(text.encode(errors="replace"))
 
@@ -152,9 +160,8 @@ class LiveRobot(Robot):
     mcp_timeout_s = 30.0
 
     def __init__(self, sim: SimLoop, server_url: str | None = None):
-        # What is in the window over the face, which may stay there unseen.
-        self.window = ""
-        self.window_on = False
+        self.window = ""  # over the face; empty if hidden
+        self._window_kind = ""
         self._countdown = False
         self.session: LiveSession | None = None
         super().__init__(sim, None)
@@ -162,11 +169,13 @@ class LiveRobot(Robot):
         self.session = LiveSession(self, server_url)
 
     def _start(self, boot_s: float = 0.0) -> None:
+        if boot_s and not self.config.llm["mcpServers"]:
+            boot_s -= MCP_WAIT_S
         super()._start(boot_s)
         self.llm_ready = self.llm["type"] == LLM_CHATGPT
         self.api_key = self.config.ai_service_key
         self.sim.speech_text = _State.DISCONNECTED.value
-        self.window, self.window_on = "", True
+        self.hide_window()
         self._countdown = False
         if self.session is not None:
             self.session.reset()
@@ -186,14 +195,26 @@ class LiveRobot(Robot):
     async def chat(self, text: str) -> None:
         """Questions in writing do nothing."""
 
+    def show_window(self, kind: str, text: str) -> None:
+        """Put ``text`` into the window, unless something of another kind is there."""
+        if self._window_kind in ("", kind):
+            self._window_kind, self.window = kind, text
+
+    def hide_window(self) -> None:
+        self._window_kind = self.window = ""
+
+    def _can_notify(self) -> bool:
+        return self.sim.page == contract.PAGE_TALK and not self.sim.occupied
+
     async def _watch_timer(self) -> None:
-        if self.sim.page == contract.PAGE_TALK and not self.sim.occupied:
+        if self._can_notify():
             if self.timer is not None:
                 left = max(self.timer.end - self.sim.t, 0.0)
-                self.window = f"Alarm countdown: {math.floor(left)}"
-                self.window_on = self._countdown = True
+                self.show_window("countdown", f"Alarm countdown: {math.floor(left)}")
+                self._countdown = True
             elif self._countdown:  # rings or was cancelled
-                self.window_on = self._countdown = False
+                self.hide_window()
+                self._countdown = False
                 self.sim.panel = ""  # the screen does not notice while it rings
                 await self.sim.broadcast_state()
         await super()._watch_timer()
@@ -203,7 +224,7 @@ class LiveRobot(Robot):
 
     async def _ring(self) -> None:
         if not self.session.plays:  # else the speaker is not free
-            self.sim.play_sound(contract.SOUND_NOTIFICATION)
+            self._play_alarm()
             with self.session.other_sound():
                 await asyncio.sleep(ALARM_S)
 
@@ -229,7 +250,7 @@ class LiveRobot(Robot):
             definitions[name] = {
                 "type": "function",
                 "name": name,
-                "description": _text(function, "description"),
+                "description": _as_text(function.get("description")),
                 "parameters": parameters,
                 "strict": False,
             }
@@ -304,6 +325,8 @@ class LiveSession:
         self._robot = robot
         self._sim = robot.sim
         self._url = server_url.rstrip("/") + _PATH if server_url else None
+        host = urlsplit(server_url).hostname if server_url else None
+        self._is_local = host in ("localhost", "127.0.0.1", "::1")  # needs no proxy
         self._ws: ClientConnection | None = None
         self._closing: set[asyncio.Task] = set()
         self._reader: asyncio.Task | None = None
@@ -380,20 +403,29 @@ class LiveSession:
         try:
             while True:
                 await asyncio.sleep(POLL_S)
-                if self._robot.off:
+                try:
+                    await self._step()
+                except Exception:  # must not end all conversations until a restart
+                    _log.exception("会話サーバーとの会話を続けられませんでした")
                     self._disconnect()
-                elif self._robot.started and not (
-                    self._paused and self._state is _State.DISCONNECTED
-                ):
-                    await self._connect()
-                    while self._inbox:
-                        await self._receive(self._inbox.popleft())
-                        await self._go_on()
-                        await asyncio.sleep(0.001)  # like the device, for the tools
-                    await self._go_on()
-                await self._tell_the_pages()
         finally:
             self.reset()
+            await asyncio.gather(*self._closing, return_exceptions=True)
+
+    async def _step(self) -> None:
+        if self._robot.off:
+            if self._state is not _State.DISCONNECTED:
+                self._disconnect()
+        elif self._robot.started and not (
+            self._paused and self._state is _State.DISCONNECTED
+        ):
+            await self._connect()
+            while self._inbox:
+                await self._receive(self._inbox.popleft())
+                await self._go_on()
+                await asyncio.sleep(0.001)  # like the device, for the tools
+            await self._go_on()
+        await self._tell_the_pages()
 
     async def _connect(self) -> None:
         sim = self._sim
@@ -405,6 +437,7 @@ class LiveSession:
             ws = await connect(
                 self._url,
                 additional_headers={"Authorization": f"Bearer {self._robot.api_key}"},
+                proxy=None if self._is_local else True,
                 ping_interval=None,
                 max_size=None,
                 close_timeout=1,
@@ -453,8 +486,9 @@ class LiveSession:
     async def _send(self, message: dict) -> None:
         text = _compact(message)
         try:
-            await self._ws.send(text)
-        except (AttributeError, WebSocketException):  # AttributeError: closed meanwhile
+            await asyncio.wait_for(self._ws.send(text), _SEND_TIMEOUT_S)
+        except (AttributeError, TimeoutError, WebSocketException):
+            # AttributeError: closed meanwhile; TimeoutError: the server does not read
             self._failed = True
             return
         if message["type"] != "session.input_audio.append":
@@ -511,7 +545,7 @@ class LiveSession:
         if definitions is None:
             self._failed = True
             return
-        await self._send({
+        message = {
             "type": "session.start",
             "event_id": "event_start",
             "session": {
@@ -533,7 +567,11 @@ class LiveSession:
                 },
                 "store": False,
             },
-        })
+        }
+        if _size(_compact(message)) > _MAX_START:
+            self._failed = True
+            return
+        await self._send(message)
 
     async def _end(self) -> None:
         self._forget_calls()
@@ -692,6 +730,7 @@ class LiveSession:
         self._last_sound = float("-inf")
         self._frames = 0  # since then, heard and played
         self._speech = bytearray()
+        self._volume = 0  # with which the pages play it
         self._cut_off = True  # what the pages have not played yet
         self._show_loudness(0)
 
@@ -712,7 +751,8 @@ class LiveSession:
             self._failed = True
             return
         self._speech += sound
-        await self._sim.play_pcm(sound, _SAMPLE_RATE, (self._robot.volume / 255) ** 2)
+        self._volume = self._robot.volume
+        await self._sim.play_pcm(sound, _SAMPLE_RATE, self._robot.loudness)
 
     async def _exchange_audio(self) -> None:
         """Send what was heard and play what was said since the last time."""
@@ -735,6 +775,9 @@ class LiveSession:
             del self._speech[:size]
             samples = np.abs(np.frombuffer(played, "<i2").astype(int))
             volume = self._robot.volume
+            if self._speech and volume != self._volume:
+                self._volume = volume
+                await sim.change_gain(self._robot.loudness)
             self._show_loudness(int(samples.max(initial=0)) * volume**2 // 255**2)
 
 
@@ -753,9 +796,11 @@ class LiveScreen(ExScreen):
             return
         with sim.occupy():
             if area == contract.AREA_QR:
-                self._qr_on = robot.window_on = not self._qr_on
+                self._qr_on = not self._qr_on
                 if self._qr_on:
-                    robot.window = robot.url
+                    robot.show_window("code", robot.url)
+                else:
+                    robot.hide_window()
                 return
             if not robot.session.plays:  # else there is no beep
                 with robot.session.other_sound():
@@ -772,20 +817,20 @@ class LiveScreen(ExScreen):
     async def _turn_page(self, step: int) -> None:
         robot = self._robot
         if self._sim.page == contract.PAGE_TALK:
+            start = robot.start_count
             await robot.session.pause()
+            if start != robot.start_count:
+                return  # restarted meanwhile
+            robot.hide_window()
         text = self._sim.speech_text
         await super()._turn_page(step)
         if self._sim.page == contract.PAGE_TALK:
             self._sim.speech_text = text
-            robot.window_on = True  # with what the other page has left there
             robot.session.resume()
 
     def _panel(self) -> str:
-        robot = self._robot
-        if self._sim.page != contract.PAGE_TALK:
-            robot.window = super()._panel()
-            return robot.window
-        return robot.window if robot.window_on else ""
+        on_talk_page = self._sim.page == contract.PAGE_TALK
+        return self._robot.window if on_talk_page else super()._panel()
 
     def _service_name(self) -> str:
         kind = self._robot.llm["type"]

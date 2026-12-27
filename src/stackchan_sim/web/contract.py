@@ -86,6 +86,7 @@ Server -> client messages:
                       # official product: a packet of speech to play now, in order
     {"type": "audio_pcm", "pcm": <base64>, "sample_rate": <Hz>, "gain": 0-1}
                       # FIRMWARE_EX_LIVE: the same in 16 bit PCM, mono
+    {"type": "audio_gain", "gain": 0-1}  # changes it for what is still playing
     {"type": "stop_audio"}  # both: drop the speech not played yet
     {"type": "sound", "name": <one of SOUNDS>, "volume": 0-100}
                       # official product: a short sound effect to play now
@@ -147,6 +148,7 @@ MSG_PREVIEW_IMAGE = "preview_image"
 MSG_TAKE_SNAPSHOT = "take_snapshot"
 MSG_AUDIO = "audio"
 MSG_AUDIO_PCM = "audio_pcm"
+MSG_AUDIO_GAIN = "audio_gain"
 MSG_STOP_AUDIO = "stop_audio"
 MSG_SOUND = "sound"
 

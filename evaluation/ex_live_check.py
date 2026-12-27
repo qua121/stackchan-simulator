@@ -148,6 +148,31 @@ def entries():
         return [g[0] for g in got] == [200, 200] and got[1][2] == "User Info: " and ui == {"openaiServiceLabel": "OpenAI GPT-Live"}, (got, ui)
 
 
+@item(HTTP, "声を出している間も、すぐに答える", "main.cpp loop (web_server_handle_client), CoreS3FullDuplexAudio.cpp transmitLoop")
+def answers_while_speaking():
+    with live(talking=True, speed=1) as (d, _, server):
+        server.send(type="session.output_audio.delta", delta=base64.b64encode(b"\0\x20" * 48000).decode())
+        d.wait_until(lambda s: s.speaking, 2)
+        start = time.monotonic()
+        d.get("/face?expression=1")
+        took = time.monotonic() - start
+        return took < .5 and d.status().speaking, took
+
+
+@item(HTTP, "MCP サーバーの登録がなければ、再起動は約1秒で済む", "GPTLive.cpp initTools (nMcpServers), main.cpp setup")
+def quick_restart():
+    took = []
+    for servers in ([], [{"name": "m", "disabled": True, "url": "127.0.0.1", "port": 1}]):
+        with live(speed=1) as (d, _, _server):
+            send_config(d, config(mcpServers=servers))
+            d.post("/config/restart", "text/plain", "")
+            time.sleep(.4)
+            start = time.monotonic()
+            d.get("/inline")
+            took.append(time.monotonic() - start)
+    return .3 < took[0] < 2 and 3 < took[1] < 5, took
+
+
 # ---- 会話の接続 -------------------------------------------------------------
 @item(SESSION, "つながるまで「Connecting...」、つながると「Please touch」", "GPTLive.cpp GPTLive, onTransportConnected")
 def connecting():
@@ -339,7 +364,7 @@ class Page:
 
     def __init__(self, d):
         self.ws = connect(d.dashboard_url.replace("http", "ws") + "/ws", max_size=None)
-        self.sounds = []
+        self.sounds, self.effects = [], []
         threading.Thread(target=self.read, daemon=True).start()
 
     def read(self):
@@ -347,6 +372,10 @@ class Page:
             message = json.loads(text)
             if message["type"] in ("audio_pcm", "stop_audio"):
                 self.sounds.append(message)
+            elif message["type"] == "audio_gain":
+                self.gain = message["gain"]
+            elif message["type"] == "sound":
+                self.effects.append(message)
 
     def speak(self, sound):
         self.ws.send(json.dumps({"type": "mic_pcm", "pcm": base64.b64encode(sound).decode()}))
@@ -420,6 +449,26 @@ def quieter():
         return abs(page.sounds[0]["gain"] - .04) < 1e-6, page.sounds[0]["gain"]
 
 
+@item(SESSION, "話している途中で音量を下げると、残りの声も小さくなる", "CoreS3FullDuplexAudio.cpp transmitLoop (volume_)")
+def quieter_now():
+    with live(talking=True, speed=1) as (d, _, server):
+        page = Page(d)
+        server.send(type="session.output_audio.delta", delta=base64.b64encode(b"\0\x20" * 48000).decode())
+        d.wait_until(lambda s: s.speaking, 2)
+        server.call("set_volume", {"volume": 51})
+        wait(lambda: abs(getattr(page, "gain", 1) - .04) < 1e-6, 2)
+        return d.status().speaking, page.gain
+
+
+@item(SESSION, "始める要求が60KBを超えると、送らずに終える", "GPTLive.cpp sendSessionStart (measureJson)")
+def too_long_role():
+    with live() as (d, dash, server):
+        d.post("/role_set", "text/plain", "a" * 31_000)
+        dash.press("listen")
+        wait(lambda: server.messages)
+        return server.kinds() == ["session.close"], server.kinds()
+
+
 @item(SESSION, "1回に100KB、合わせて512KBを超える声が届くと、会話を終える", "GPTLive.cpp enqueueAudioDelta, CoreS3FullDuplexAudio.cpp enqueue")
 def too_much_sound():
     def piece(size):
@@ -461,6 +510,20 @@ def mcp():
         got = json.loads(server.outputs()["c1"])["result"]["content"][0]["text"]
         want = {"type": "function", "name": "weather", "description": "説明 parameters", "parameters": SCHEMA, "strict": False}
         return tools[-1] == want and got == "25度", (tools[-1], got)
+
+
+@item(TOOL, "説明のない MCP のツールは、説明が null という文字になる", "GPTLive.cpp initTools (as<String>), ArduinoJson ConverterImpl.hpp")
+def no_description():
+    server = McpServer([{"name": "bare", "inputSchema": {"type": "object"}}])
+    with live() as (d, dash, llm):
+        send_config(d, config(mcpServers=[server.entry()]))
+        d.post("/config/restart", "text/plain", "")
+        wait(lambda: len(llm.connections) == 2)
+        bubble(d, READY)
+        dash.press("listen")
+        bubble(d, TALKING)
+        got = llm.messages[0]["session"]["delegation"]["responses"]["tools"][-1]
+        return (got["name"], got["description"]) == ("bare", "null"), got
 
 
 @item(TOOL, "答えはすぐ返し、続きは response.completed の後に1回だけ頼む", "GPTLive.cpp handleBackendEvent, processToolResults")
@@ -585,7 +648,7 @@ def pages():
         return got == (("session.close", 1), "  OpenAI GPT-Live", 2), got
 
 
-@item(SCREEN, "ほかのページから戻ると、そのページの小さな画面が残る", "RealtimeAiMod.cpp init (set_isSubWindowEnable), SubWindow.cpp draw")
+@item(SCREEN, "ほかのページから戻ると、小さな画面は消える", "StatusMonitorMod.cpp pause, SubWindow.cpp set_isDrawEnable")
 def window_left():
     with live() as (d, dash, _server):
         first = dash.panel
@@ -595,7 +658,51 @@ def window_left():
         bubble(d, "Connecting...")
         bubble(d, READY)
         got = first, dash.state["page"], dash.panel
-        return got[:2] == ("", "talk") and "Firmware Version" in got[2], got
+        return got == ("", "talk", ""), got
+
+
+@item(SCREEN, "QR を出している間は、タイマーの残りを出さない", "SubWindow.cpp updateDrawContentTxt")
+def code_first():
+    with live(talking=True, speed=1) as (_, dash, server):
+        dash.press("qr")
+        wait(lambda: "http://" in dash.panel)
+        server.call("timer", {"time": 60, "action": "alarm"})
+        wait(lambda: server.outputs())
+        time.sleep(1)
+        before = dash.panel
+        dash.press("qr")
+        wait(lambda: "Alarm countdown" in dash.panel)
+        return "http://" in before, before
+
+
+@item(SCREEN, "会話中に時間が来ても鳴らず、会話の後にも鳴らない", "main.cpp alarm_tone, RealtimeAiMod.cpp alarmEventHandler")
+def alarm_in_talk():
+    with live(talking=True, speed=1) as (d, dash, server):
+        page = Page(d)
+        server.send(type="session.output_audio.delta", delta=base64.b64encode(b"\0\x20" * 48000).decode())
+        d.wait_until(lambda s: s.speaking, 2)
+        server.call("timer", {"time": 1, "action": "alarm"})
+        wait(lambda: dash.panel)
+        wait(lambda: not dash.panel)
+        dash.press("listen")
+        d.wait_until(lambda s: s.speech_text != TALKING, 2)
+        time.sleep(.7)
+        start = time.monotonic()
+        d.get("/inline")
+        took = time.monotonic() - start
+        return took < .5 and not page.effects, (took, page.effects)
+
+
+@item(SCREEN, "アラームの音は、今の音量で鳴る", "FunctionCall.cpp set_volume (M5.Speaker.setVolume), main.cpp alarm_tone")
+def alarm_volume():
+    with live(talking=True, speed=5) as (d, dash, server):
+        page = Page(d)
+        server.call("set_volume", {"volume": 0})
+        server.call("timer", {"time": 6, "action": "alarm"}, "c2")
+        wait(lambda: len(server.outputs()) == 2)
+        dash.press("listen")
+        wait(lambda: page.effects)
+        return page.effects[0]["volume"] == 0, page.effects
 
 
 @item(SCREEN, "首は、中央を押すまで正面のままで、押すと動き始め、もう一度押すと戻る", "RealtimeAiMod.cpp display_touched, main.cpp servo")
@@ -616,13 +723,15 @@ def head():
 def areas():
     with live() as (d, dash, _server):
         dash.press("wakeword")
-        time.sleep(1.2)
-        text = d.status().speech_text
+        time.sleep(.2)
+        start = time.monotonic()
+        d.get("/inline")  # 操作を受けたなら、音の間は待たされる
+        took = time.monotonic() - start
         dash.press("qr")
         wait(lambda: "http://" in dash.panel)
         dash.press("qr")
         wait(lambda: not dash.panel)
-        return text == READY, text
+        return took < .4, took
 
 
 if __name__ == "__main__":

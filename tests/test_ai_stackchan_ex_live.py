@@ -137,6 +137,15 @@ def test_a_result_that_comes_too_late_is_dropped(talking, server) -> None:
     assert not [m for m in server.received if m["type"] == "response.item.create"]
 
 
+def test_an_unexpected_error_does_not_end_all_conversations(talking, server) -> None:
+    session = talking._robot.session
+    receive, session._receive = session._receive, None
+    server.send(type="session.usage.updated")
+    talking.wait_until(lambda s: s.speech_text != "Listening...")
+    session._receive = receive
+    talking.wait_until(lambda s: s.speech_text == "Please touch")
+
+
 def test_reset_during_a_conversation(talking) -> None:
     talking._read(talking._sim.reset)
     assert talking.status().speech_text == "Connecting..."
@@ -155,12 +164,15 @@ def test_tools_that_clash_prevent_conversations(robot) -> None:
     assert robot.tool_definitions() is None
 
 
-def test_the_window_shows_the_latest_of_code_and_countdown(robot) -> None:
+def test_the_countdown_does_not_replace_the_code(robot) -> None:
     async def run() -> None:
         screen = LiveScreen(robot)
         await screen.press(contract.AREA_QR)
         assert screen._panel() == robot.url
         robot.start_timer(9, tools.ALARM)
+        await robot._watch_timer()
+        assert screen._panel() == robot.url
+        await screen.press(contract.AREA_QR)
         await robot._watch_timer()
         assert screen._panel() == "Alarm countdown: 9"
         robot.timer = None

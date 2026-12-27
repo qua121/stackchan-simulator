@@ -20,7 +20,9 @@ from stackchan_sim.robot import StackchanRobot
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--profile", default=params.DEFAULT_PROFILE, choices=params.MASS_PROFILES,
                     help="質量プロファイル")
     ap.add_argument("--servo", default=params.DEFAULT_SERVO, choices=params.SERVOS,

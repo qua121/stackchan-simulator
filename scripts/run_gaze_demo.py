@@ -36,7 +36,9 @@ def target_at(t: float, pivot: np.ndarray) -> np.ndarray:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--headless", action="store_true",
                     help="ビューアを開かずに数値の追従サマリを出力する")
     ap.add_argument("--servo", default=params.DEFAULT_SERVO, choices=params.SERVOS,

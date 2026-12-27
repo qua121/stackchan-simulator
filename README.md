@@ -46,10 +46,17 @@ uv run python scripts/run_gaze_demo.py --headless  # 数値サマリのみ
 uv run pytest
 ```
 
-上記の CLI スクリプトの出力はすべて日本語です。`run_pd_demo.py` はグラフの
-ラベルも日本語で描画します（Windows のシステム日本語フォントを使用）。各スクリプトは
-`--profile {report,m5stack,rt,cad}` と `--servo {SCS0009,SG90,RS304MD,XL330-M288-T}` の
-オプションを受け付けます。
+上記の CLI スクリプトの出力は、サーバーの動作の記録を除いて日本語です。`run_pd_demo.py` はグラフの
+ラベルも日本語で描画します（パソコンに入っている日本語フォントを使用）。
+
+| オプション | 使えるスクリプト |
+|---|---|
+| `--profile {report,m5stack,rt,cad}`（機体構成） | `run_web_dashboard.py`、`run_device_emulator.py`、`run_gui_manual.py` |
+| `--servo {SCS0009,SG90,RS304MD,XL330-M288-T}`（サーボ） | `run_gui_manual.py`、`run_pd_demo.py`、`run_gaze_demo.py`（ダッシュボードでは画面で選びます） |
+
+ほかのオプションは `--help` で確認できます。ポートがほかのプログラムに使われているときは、`--port` で
+変えられます。`run_device_emulator.py` では、`--port` が互換 API、`--dashboard-port` がダッシュボードの
+ポートです。
 
 ## Web ダッシュボード
 
@@ -409,6 +416,8 @@ curl "http://127.0.0.1/speech?say=こんにちは"
 curl "http://127.0.0.1/face?expression=1"   # 1=happy
 ```
 
+Linux などで、80 番のポートを開く権限がないときは、`--port 8080` のように変え、`http://127.0.0.1:8080/…` に送ります。
+
 | エンドポイント | メソッド | 役割 |
 |---|---|---|
 | `/` , `/inline` | GET | 簡易応答 |
@@ -469,11 +478,18 @@ curl -H "Content-Type: text/plain" --data "あなたは猫です" "http://127.0.
 OpenAI 互換の LLM バックエンドを環境変数で設定します（AnythingLLM の Generic
 OpenAI / OpenAI / M5 LLM Module 等）。
 
-```sh
-# 任意: /chat を実応答に（OpenAI 互換エンドポイント）
+```powershell
+# Windows (PowerShell)
 $env:STACKCHAN_LLM_BASE_URL = "http://localhost:3001"   # 例: AnythingLLM
 $env:STACKCHAN_LLM_API_KEY  = "..."
 $env:STACKCHAN_LLM_MODEL    = "gpt-4o-mini"
+```
+
+```sh
+# macOS、Linux
+export STACKCHAN_LLM_BASE_URL="http://localhost:3001"
+export STACKCHAN_LLM_API_KEY="..."
+export STACKCHAN_LLM_MODEL="gpt-4o-mini"
 ```
 
 ### AI_StackChan_Ex の API を使う
@@ -505,8 +521,8 @@ AI_StackChan2 と違い、`/speech` と `/chat` は**話し終わってから**�
 
 シミュレータは音声を作らないので、発話の長さは1文字 0.12 秒の見積もりです（AI_StackChan2 も同じ）。
 
-会話中に、LLM は日時、音量、画面の明るさ、タイマー、長期記憶などの13のツールを呼べます
-。タイマーで電源が切れると API は応答しなくなります。
+会話中に、LLM は日時、音量、画面の明るさ、タイマー、長期記憶などの13のツールを呼べます。
+タイマーで電源が切れると API は応答しなくなります。
 ダッシュボードの「リセット」で起動し直します。
 
 `/config` の首の中心（`center`）とずれ（`offset`）は、次の起動から首に効きます。正面になる中心の値は
@@ -536,6 +552,8 @@ OpenAI の Live API と同じ形式の会話サーバーを、環境変数で指
 $env:STACKCHAN_LIVE_URL = "ws://localhost:9000"   # /v1/live/sessions につなぎます
 uv run python scripts/run_device_emulator.py --firmware ai-stackchan-ex-realtime
 ```
+
+macOS と Linux では、1行目を `export STACKCHAN_LIVE_URL="ws://localhost:9000"` とします。
 
 指定しなければどこにもつながず、吹き出しは「Connecting...」のままです。OpenAI のサーバーは有料なので、
 シミュレータが自分からつなぐことはありません。`/config` で保存した API キーを、`Authorization` に付けて送ります。
@@ -567,9 +585,10 @@ curl "http://127.0.0.1:8000/api/status.json"
 ```
 
 Python のテストでは、起動も任せられます。手元に取得したこのリポジトリを、自作アプリの
-開発用の依存に加えてください（メッシュをリポジトリから読むため、`--editable` が必要です）。
+開発用の依存に、pytest と一緒に加えてください（メッシュをリポジトリから読むため、`--editable` が必要です）。
 
 ```sh
+uv add --dev pytest
 uv add --dev --editable ../stackchan-simulator
 ```
 
@@ -658,6 +677,7 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 | `src/stackchan_sim/web/contract.py` | API／WS の共通契約（唯一の真実の源） |
 | `src/stackchan_sim/web/compat.py` | AI_StackChan2 互換 HTTP API |
 | `src/stackchan_sim/web/ai_stackchan_ex/` | AI_StackChan_Ex 互換 HTTP API |
+| `src/stackchan_sim/web/listening.py` | ポートを開いてサーバーを動かす部品 |
 | `src/stackchan_sim/web/device_http.py` | 上の2つに共通の、実機の Web サーバー |
 | `src/stackchan_sim/web/conversation.py` | 会話の流れ（履歴・考え中・失敗時の応答） |
 | `src/stackchan_sim/web/ai/` | 差し替え可能な AI コンポーネント（LLM/TTS/STT 抽象） |
@@ -667,6 +687,7 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 | `scripts/run_device_emulator.py` | 実機互換モード起動（ダッシュボード＋互換API） |
 | `src/stackchan_sim/web/static/` | three.js フロントエンド（同梱、実行時 CDN なし） |
 | `scripts/run_web_dashboard.py` | Web ダッシュボードの起動スクリプト |
+| `evaluation/` | 公式のコードや資料と動きを照らし合わせる検査と、その記録 |
 | `models/stackchan/stackchan.xml` | デフォルト MJCF のスナップショット（`model.write_model` で再生成） |
 | `models/stackchan/meshes/` | STL メッシュ |
 | `artifacts/` | 生成物・実行時出力の集約先（git 管理対象外。デモ png / playwright 出力など） |

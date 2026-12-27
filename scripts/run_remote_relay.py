@@ -18,9 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import uvicorn
-
-from stackchan_sim.web import m5stack_relay
+from stackchan_sim.web import listening, m5stack_relay
 
 
 def main() -> None:
@@ -31,13 +29,19 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=m5stack_relay.PORT)
     args = ap.parse_args()
 
-    base = f"ws://{args.host}:{args.port}{m5stack_relay.PATH}"
+    try:
+        sock = listening.listen(args.host, args.port)
+    except OSError as exc:
+        sys.exit(f"ポートを開けませんでした。--port で変更できます: {exc}")
+    base = f"ws://{listening.address(args.host, args.port)}{m5stack_relay.PATH}"
     print(f"本体の接続先:   {base}?deviceType=StackChan")
     print(f"アプリの接続先: {base}?deviceType=App&deviceId=好きな名前")
+    print("終了するには Ctrl+C を押してください", flush=True)
 
     # Like the official server, use the protocol's own heartbeat only.
-    uvicorn.run(
+    listening.run(
         m5stack_relay.create_app(),
+        sock,
         host=args.host,
         port=args.port,
         ws_ping_interval=None,

@@ -29,6 +29,7 @@ from .web.compat import create_compat_app
 from .web.esp32_http import DeviceHttpProtocol
 from .web.contract import FIRMWARES, Status
 from .web.device_memory import DeviceMemory
+from .web.listening import address, listen
 from .web.server import ConnectionManager, create_app
 from .web.simloop import SimLoop
 
@@ -133,7 +134,7 @@ class Emulator:
         sockets: list[socket.socket] = []
         try:
             for port in self._ports:
-                sockets.append(_listen(self._host, port))
+                sockets.append(listen(self._host, port))
         except OSError:
             for sock in sockets:
                 sock.close()
@@ -197,10 +198,7 @@ class Emulator:
 
     # -- addresses --------------------------------------------------------- #
     def _url(self, port: int) -> str:
-        # Listening on every address is not an address to connect to.
-        host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(self._host, self._host)
-        host = f"[{host}]" if ":" in host else host
-        return f"http://{host}:{port}"
+        return f"http://{address(self._host, port)}"
 
     @property
     def api_url(self) -> str:
@@ -253,8 +251,3 @@ class Emulator:
     def traffic(self) -> list[dict]:
         """The messages exchanged so far, oldest first (see ``web/contract.py``)."""
         return self._read(lambda: self._sim.traffic.entries)
-
-
-def _listen(host: str, port: int) -> socket.socket:
-    family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    return socket.create_server((host, port), family=family)

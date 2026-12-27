@@ -34,9 +34,10 @@ Client -> server messages (JSON objects), discriminated by ``type``:
                                   # in EX_AREAS and EX_LIVE_AREAS, of the builds of
                                   # AI_StackChan_Ex, which ignore those that their
                                   # page does not have
-    {"type": "press", "area": "accept" | "decline" | "end_call" | "face"}
+    {"type": "press", "area": "accept" | "decline" | "end_call" | "face" | "toast"}
                                   # official product under remote control: the buttons
-                                  # of a call, or the face (stops a dance); with a
+                                  # of a call, the face (stops a dance), or the error
+                                  # on the screen (closes it); with a
                                   # conversation server: the face (talk or stop)
     {"type": "mic_audio", "opus": <base64>}                     # one packet, 16 kHz mono,
                                   # 60 ms; while "conversation" is "listening"
@@ -222,7 +223,8 @@ AREA_ACCEPT = "accept"  # answer the call
 AREA_DECLINE = "decline"
 AREA_END_CALL = "end_call"
 AREA_FACE = "face"  # stops a dance
-REMOTE_AREAS = (AREA_ACCEPT, AREA_DECLINE, AREA_END_CALL, AREA_FACE)
+AREA_TOAST = "toast"  # closes the error on the screen
+REMOTE_AREAS = (AREA_ACCEPT, AREA_DECLINE, AREA_END_CALL, AREA_FACE, AREA_TOAST)
 
 # --- wireless apps of the official product ------------------------------------ #
 # WebSockets that stand in for its radio while one of these apps is open.

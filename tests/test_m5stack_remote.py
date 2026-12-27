@@ -426,6 +426,34 @@ def test_silent_server_is_reported_on_the_screen(sim, monkeypatch) -> None:
             await asyncio.wait_for(connected.wait(), 5)
             await asyncio.sleep(0.3)
             assert sim.state_message()["toast"] == "Heartbeat Timeout"
+            await client.press(contract.AREA_TOAST)
+            assert sim.state_message()["toast"] == ""
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_messages_that_arrive_at_once_are_dropped_when_too_many(sim) -> None:
+    async def scenario() -> None:
+        connected = asyncio.Queue()
+
+        async def server(ws) -> None:
+            connected.put_nowait(ws)
+            await ws.wait_closed()
+
+        async with serve(server, "127.0.0.1", 0) as listening:
+            port = listening.sockets[0].getsockname()[1]
+            client = RemoteClient(sim, f"http://127.0.0.1:{port}")
+            task = asyncio.create_task(client.run())
+            ws = await asyncio.wait_for(connected.get(), 5)
+            names = set()
+            for _ in range(5):  # a tick can fall between the messages
+                for number in range(1, 31):
+                    await ws.send(encode(DataType.SET_DEVICE_NAME, b"n%d" % number))
+                await asyncio.sleep(0.1)
+                names.add(sim.memory["device_name"])
+            assert "n16" in names
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 

@@ -24,6 +24,16 @@ ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py", "live": "ex_live_check.
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/m5stack_remote.py", "_MAX_QUEUED = 16", "_MAX_QUEUED = 20",
+     "detail", "続けて届いた命令は、16個までしかためない"),
+    (f"{SRC}/web/m5stack_remote.py", "_MAX_QUEUED_BYTES = 256 * 1024", "_MAX_QUEUED_BYTES = 512 * 1024",
+     "detail", "続けて届いた命令は、合わせて 256 KB までしかためない"),
+    (f"{SRC}/web/m5stack_remote.py", "            await self._close_toast()\n        elif", "            pass\n        elif",
+     "detail", "Heartbeat Timeout の文は、押すと消える"),
+    (f"{SRC}/web/m5stack_agent.py", "            if not self._recording:\n                self._stop", "            if True:\n                self._stop",
+     "detail", "写真を撮る間に発話が始まって終わると、表示は最後の状態だけに従う"),
+    (f"{SRC}/web/m5stack_agent.py", "            self._set_status(status)\n            self._show_emotion", "            self._sim.show_status()\n            self._show_emotion",
+     "detail", "alert の題名が状態の名前なら、LED、口、待機中の動きが変わる"),
     (f"{SRC}/web/m5stack_remote.py", "self._close_call(clear=False)", "self._close_call()",
      "detail", "本体で電話を切ると、吹き出しは残る。相手が切ると消える"),
     (f"{SRC}/web/esp32_http.py", "        if self._is_free():\n            self._transport.close()\n        else:", "        if True:\n            self._transport.close()\n        else:",

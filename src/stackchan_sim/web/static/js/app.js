@@ -49,6 +49,7 @@ const dom = {
   talkHint: $('talk-hint'),
   remoteScreenCard: $('remote-screen-card'), callButtons: $('call-buttons'), laserNote: $('laser-note'),
   endCallButtons: $('end-call-buttons'),
+  toastButtons: $('toast-buttons'),
   ai2Buttons: $('ai2-buttons'), ai2Hint: $('ai2-hint'), exControls: $('ex-controls'), exPanel: $('ex-panel'),
   screenCard: $('screen-card'), monologueBtn: $('monologue-btn'), headBtn: $('head-btn'),
   batteryBtn: $('battery-btn'), batterySlider: $('battery-slider'), batteryValue: $('battery-value'),
@@ -294,6 +295,7 @@ function onState(m) {
     dom.talkState.textContent = CONVERSATION_LABELS[m.conversation] ?? '';
     dom.callButtons.hidden = !m.call || m.call.accepted;
     dom.endCallButtons.hidden = !m.call?.accepted;
+    dom.toastButtons.hidden = !m.toast;
     dom.batterySlider.value = m.battery_level;
     dom.batteryValue.textContent = `${m.battery_level}%`;
     dom.chargingToggle.checked = m.battery_charging;

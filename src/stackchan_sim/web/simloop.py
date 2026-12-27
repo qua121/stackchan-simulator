@@ -685,15 +685,14 @@ class SimLoop:
         if self.on_hang_up is not None:
             self.on_hang_up()
 
-    def show_status(self) -> None:
-        """What the product does whenever its AI screen leaves standby."""
-        self.idle_paused = self.busy_status = True
+    def show_status(self, standby: bool = False) -> None:
+        """What the product does whenever its AI screen shows a status."""
+        self.idle_paused = self.busy_status = not standby
         if self.was_sleepy:
             self.speech_text = ""
 
     def alert(self, message: str, sound: str) -> None:
-        """Show an alert of the product; the caller sets the face."""
-        self.show_status()
+        """Show an alert of the product; the caller sets the status and the face."""
         self.speech_text = message
         self.play_sound(sound)
 

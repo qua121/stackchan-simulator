@@ -111,6 +111,7 @@ async def _upgrade(sim: SimLoop, url: str) -> None:
     sim.upgrading = True
     sim.hang_up()  # noticed only when this is over
     sim.wake_up()
+    sim.show_status()
     sim.show_face("neutral")
     sim.alert(UPGRADING_TEXT, contract.SOUND_UPGRADE)
     await asyncio.sleep(_NOTICE_S)
@@ -119,6 +120,7 @@ async def _upgrade(sim: SimLoop, url: str) -> None:
     image = await _download(sim, url)
     if image is None or not await asyncio.to_thread(is_firmware, image):
         _log.warning("ファームウェアを更新できませんでした: %s", url)
+        sim.show_status()
         sim.show_face("neutral")
         sim.alert(FAILED_TEXT, contract.SOUND_ERROR)
         await asyncio.sleep(_AFTER_FAILURE_S)

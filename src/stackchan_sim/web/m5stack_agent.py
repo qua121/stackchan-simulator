@@ -50,9 +50,11 @@ _MIC_GAP_S = 0.5  # without sound from a page for this long, silence is sent
 # Three 20 ms frames of digital silence (RFC 6716, code 3 with two bytes each).
 _SILENCE = b"\xfb\x03" + b"\xff\xfe" * 3
 
-_LISTENING_LED = (0, 50, 0)
-_SPEAKING_LED = (0, 0, 50)
-_OFF = (0, 0, 0)
+# The texts of the device's statuses; a server can use them in an alert, too.
+_STANDBY, _CONNECTING = "Standby", "Connecting..."
+_LISTENING, _SPEAKING = "Listening...", "Speaking..."
+#: What these three show instead of their text. The mouth moves for the last.
+_STATUS_LEDS = {_STANDBY: (0, 0, 0), _LISTENING: (0, 50, 0), _SPEAKING: (0, 0, 50)}
 
 NOT_CONNECTED_TEXT = "Unable to connect to service, please try again later"
 TIMEOUT_TEXT = "Waiting for response timeout"
@@ -96,6 +98,7 @@ class AgentClient:
         self._tasks: set[asyncio.Task] = set()
         self._microphone: asyncio.Task | None = None
         self._recording = False  # whether the server has been told to listen
+        self._changed = False  # whether _show_state() has yet to follow _enter()
         self._sounds: deque[bytes] = deque(maxlen=_MAX_QUEUED_SOUND)  # to be sent
         sim.main_task.first = self._look_around
         sim.on_reset.append(self._reboot)
@@ -135,7 +138,10 @@ class AgentClient:
             self._sim.main_task.wake()
 
     async def _look_around(self) -> None:
-        """What the main task does between jobs."""
+        """What the main task does between batches of jobs."""
+        if self._changed:
+            self._changed = False
+            await self._show_state()
         if self._pressed:
             self._pressed = False
             await self._handle_press()
@@ -148,9 +154,9 @@ class AgentClient:
             if sim.upgrading:
                 return
             if self._ws is not None and self._greeted:
-                await self._enter(contract.CONVERSATION_LISTENING)
+                self._enter(contract.CONVERSATION_LISTENING)
                 return
-            await self._enter(contract.CONVERSATION_CONNECTING)
+            self._enter(contract.CONVERSATION_CONNECTING)
             sim.main_task.schedule(self._connect)
         elif sim.conversation == contract.CONVERSATION_SPEAKING:
             await self._send({"type": "abort"})
@@ -217,14 +223,15 @@ class AgentClient:
                 return
             await asyncio.sleep(0.005)
         self._hello, self._greeted = False, True
-        await self._enter(contract.CONVERSATION_LISTENING)
+        self._enter(contract.CONVERSATION_LISTENING)
 
     async def _show_error(self, text: str) -> None:
         """End the attempt to connect. The connection stays if there is one."""
         self._failed = True
         _log.warning("会話サーバーに接続できませんでした: %s", text)
         self._sim.traffic.add(CHANNEL_AGENT, "エラー", response=text, ok=False)
-        await self._enter(contract.CONVERSATION_IDLE)
+        self._enter(contract.CONVERSATION_IDLE)
+        self._sim.show_status()
         self._show_face("neutral")
         self._sim.alert(text, contract.SOUND_ERROR)
         await self._sim.broadcast_state()
@@ -234,41 +241,58 @@ class AgentClient:
         self._sim.speech_text = ""
         self._sim.upgrading = False  # an upgrade during a conversation has failed
         if self._sim.conversation != contract.CONVERSATION_IDLE:
-            await self._enter(contract.CONVERSATION_IDLE)
+            self._enter(contract.CONVERSATION_IDLE)
 
-    async def _enter(self, state: str) -> None:
-        """Change the state, and show it as the device's screen and LED do."""
-        sim = self._sim
-        sim.conversation = state
+    def _enter(self, state: str) -> None:
+        """Change the state. It shows once the main task has done its batch of jobs."""
+        if self._sim.conversation != state:
+            self._sim.conversation = state
+            self._changed = True
+            self._sim.main_task.wake()
+
+    async def _show_state(self) -> None:
+        """Follow the state with the screen, the LED and the sound, as the device does."""
+        sim, state = self._sim, self._sim.conversation
+        if state != contract.CONVERSATION_IDLE:
+            sim.wake_up()
+        elif not self._failed:
+            self._set_status(_STANDBY)
+            sim.speech_text = ""
+            self._show_face("neutral")
+        if state == contract.CONVERSATION_CONNECTING:
+            self._set_status(_CONNECTING)
+            self._show_face("neutral")
+            sim.speech_text = ""
+        elif state == contract.CONVERSATION_LISTENING:
+            self._set_status(_LISTENING)
+            self._show_face("neutral")
+            if not self._recording:
+                self._stop_microphone()
+                if self._playing_until <= time.monotonic():
+                    await self._start_listening()
+                self._microphone = self._start(self._listen())
+        else:
+            self._stop_microphone()
+        if state == contract.CONVERSATION_SPEAKING:
+            self._set_status(_SPEAKING)
+            self._playing_until = 0.0
+            await sim.stop_audio()  # what is left of the last speech
+        await sim.broadcast_state()
+
+    def _stop_microphone(self) -> None:
         self._recording = False
         if self._microphone is not None:
             self._microphone.cancel()
             self._microphone = None
-        if state != contract.CONVERSATION_IDLE:
-            sim.wake_up()
-            sim.show_status()
-        elif not self._failed:
-            sim.idle_paused = sim.busy_status = False
-            self._move_mouth(False)
-            sim.set_led(0, _OFF)
-            sim.speech_text = ""
-            self._show_face("neutral")
-        if state == contract.CONVERSATION_CONNECTING:
-            self._show_face("neutral")
-            sim.speech_text = ""
-        elif state == contract.CONVERSATION_LISTENING:
-            self._move_mouth(False)
-            sim.set_led(0, _LISTENING_LED)
-            self._show_face("neutral")
-            if self._playing_until <= time.monotonic():
-                await self._start_listening()
-            self._microphone = self._start(self._listen())
-        elif state == contract.CONVERSATION_SPEAKING:
-            self._move_mouth(True)
-            sim.set_led(0, _SPEAKING_LED)
-            self._playing_until = 0.0
-            await sim.stop_audio()  # what is left of the last speech
-        await sim.broadcast_state()
+
+    def _set_status(self, status: str) -> None:
+        """Show a status, which some texts turn into more than a text."""
+        if status in _STATUS_LEDS:
+            self._move_mouth(status == _SPEAKING)
+            self._sim.set_led(0, _STATUS_LEDS[status])
+        else:
+            self._sim.speech_text = _sendable(status)
+        self._sim.show_status(standby=status == _STANDBY)
 
     def _move_mouth(self, moves: bool) -> None:
         self._sim.avatar.talkers += moves - self._mouth_moves
@@ -396,10 +420,10 @@ class AgentClient:
                 contract.CONVERSATION_LISTENING,
                 contract.CONVERSATION_IDLE,
             ):
-                await self._enter(contract.CONVERSATION_SPEAKING)
+                self._enter(contract.CONVERSATION_SPEAKING)
         elif state == "stop":
             if self._sim.conversation == contract.CONVERSATION_SPEAKING:
-                await self._enter(contract.CONVERSATION_LISTENING)
+                self._enter(contract.CONVERSATION_LISTENING)
         elif state == "sentence_start" and isinstance(text, str):
             self._sim.speech_text = _sendable(text)
 
@@ -428,7 +452,8 @@ class AgentClient:
     async def _on_alert(self, content: dict) -> None:
         values = [cjson.get(content, name) for name in ("status", "message", "emotion")]
         if all(isinstance(value, str) for value in values):
-            _status, message, emotion = values
+            status, message, emotion = values
+            self._set_status(status)
             self._show_emotion(emotion)
             self._sim.alert(_sendable(message), contract.SOUND_ALERT)
 
@@ -451,7 +476,7 @@ class AgentClient:
         self._microphone = None
         self._sounds.clear()
         self._recording = self._hello = self._pressed = self._greeted = False
-        self._failed = self._mouth_moves = False
+        self._failed = self._mouth_moves = self._changed = False
         self._playing_until = 0.0
         self._session_id = ""  # the device keeps it from one conversation to the next
         self._sim.conversation = contract.CONVERSATION_IDLE

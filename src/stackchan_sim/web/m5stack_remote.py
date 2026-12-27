@@ -54,6 +54,8 @@ _RETRY_CHECK_S = 0.25
 _HEARTBEAT_TIMEOUT_S = 10.0
 _SEND_TIMEOUT_S = 1.0
 _TICK_S = 0.02
+_MAX_QUEUED = 16  # messages waiting for the next tick; the device drops more
+_MAX_QUEUED_BYTES = 256 * 1024
 _CAMERA_PERIOD_S = 0.35
 _CAMERA_PERIOD_VIDEO_S = 0.7  # while showing received pictures
 _BUBBLE_S = 6.0
@@ -155,7 +157,9 @@ class RemoteClient:
         # Not the token for the server: that must not reach other machines.
         self._lan = LanLink(MAC, DEFAULT_TOKEN, self._receive_from_app)
         self._call_over_lan = False  # whether the last call came from the app itself
-        self._last_heard = -math.inf
+        self._queue: list[tuple[bytes | str, bool]] = []  # and whether over the LAN
+        self._last_heard = -math.inf  # when a message was last carried out
+        self._last_picture = -math.inf
         self._toasts = 0  # shown so far
         self._tasks: set[asyncio.Task] = set()
         self._effects = Effects(self._start)
@@ -167,7 +171,7 @@ class RemoteClient:
         """Stay connected, retrying every few seconds, until cancelled."""
         self._sim.agent_screen = False
         self._start(self._lan.run())
-        self._start(self._stream_camera())
+        self._start(self._work())
         try:
             while True:
                 try:
@@ -219,32 +223,43 @@ class RemoteClient:
 
     async def _receive(self, ws: ClientConnection) -> None:
         while True:
+            data = await ws.recv()
+            if 0 < len(data) <= _MAX_MESSAGE:
+                self._put(data, over_lan=False)
+
+    async def _receive_from_app(self, kind: int, payload: bytes) -> None:
+        self._put(encode(kind, payload), over_lan=True)
+
+    def _put(self, data: bytes | str, over_lan: bool) -> None:
+        """Keep a message for the next tick, whichever way it came."""
+        queued = sum(len(waiting) for waiting, _ in self._queue)
+        if len(self._queue) < _MAX_QUEUED and queued + len(data) <= _MAX_QUEUED_BYTES:
+            self._queue.append((data, over_lan))
+        else:
+            _log.warning("遠隔操作の命令がたまりすぎたため、1つ捨てました")
+
+    async def _work(self) -> None:
+        """Carry out the messages, look for silence and send pictures, one by one."""
+        while True:
+            await asyncio.sleep(_TICK_S)
+            messages, self._queue = self._queue, []
+            for data, over_lan in messages:
+                self._last_heard = time.monotonic()
+                if isinstance(data, bytes):
+                    await self._reply(self._carry_out(data, over_lan), over_lan)
             silence = time.monotonic() - self._last_heard
-            try:
-                data = await asyncio.wait_for(
-                    ws.recv(), max(_HEARTBEAT_TIMEOUT_S - silence, 0.0)
-                )
-            except TimeoutError:
-                if time.monotonic() - self._last_heard < _HEARTBEAT_TIMEOUT_S:
-                    continue  # the app has been heard over the LAN
+            if self._ws is not None and silence > _HEARTBEAT_TIMEOUT_S:
                 self._last_heard = time.monotonic()
                 _log.warning("サーバーから 10 秒間、何も届いていません")
                 self._start(self._show_toast("Heartbeat Timeout"))
-                continue
-            if not 0 < len(data) <= _MAX_MESSAGE:
-                continue
-            self._last_heard = time.monotonic()
-            if isinstance(data, str):
-                continue
-            reply = self._carry_out(data, over_lan=False)
-            if reply is not None:
-                await send_in_time(ws, reply, _SEND_TIMEOUT_S)
+            await self._send_picture()
 
-    async def _receive_from_app(self, kind: int, payload: bytes) -> None:
-        """Handle a message of the direct connection like one from the server."""
-        self._last_heard = time.monotonic()
-        reply = self._carry_out(encode(kind, payload), over_lan=True)
-        if isinstance(reply, bytes):  # the app takes no text
+    async def _reply(self, reply: bytes | str | None, over_lan: bool) -> None:
+        if reply is None:
+            return
+        if not over_lan:
+            await self._send_to_server(reply)
+        elif isinstance(reply, bytes):  # the app takes no text
             await self._lan.send(reply[0], reply[HEADER_SIZE:])
 
     def _carry_out(self, data: bytes, over_lan: bool) -> bytes | str | None:
@@ -259,24 +274,21 @@ class RemoteClient:
         self._log_message(data, reply, over_lan)
         return reply
 
-    async def _send_to_server(self, message: bytes) -> bool:
+    async def _send_to_server(self, message: bytes | str) -> bool:
         return self._ws is not None and await send_in_time(
             self._ws, message, _SEND_TIMEOUT_S
         )
 
-    async def _stream_camera(self) -> None:
-        """Send pictures while the camera is on, to the app itself if possible."""
-        last = -math.inf
-        while True:
-            await asyncio.sleep(_TICK_S)
-            period = _CAMERA_PERIOD_VIDEO_S if self._sim.video_shown else _CAMERA_PERIOD_S
-            if not self._camera_on or time.monotonic() - last < period:
-                continue
-            last = time.monotonic()
-            yaw, pitch = (angle / 10 for angle in read_head(*self._sim.head_pose()))
-            jpeg = draw_picture(self._sim.t, yaw, pitch)
-            if not await self._lan.send(DataType.JPEG, jpeg):
-                await self._send_to_server(encode(DataType.JPEG, jpeg))
+    async def _send_picture(self) -> None:
+        """Send a picture if one is due, to the app itself if possible."""
+        period = _CAMERA_PERIOD_VIDEO_S if self._sim.video_shown else _CAMERA_PERIOD_S
+        if not self._camera_on or time.monotonic() - self._last_picture < period:
+            return
+        yaw, pitch = (angle / 10 for angle in read_head(*self._sim.head_pose()))
+        jpeg = draw_picture(self._sim.t, yaw, pitch)
+        if not await self._lan.send(DataType.JPEG, jpeg):
+            await self._send_to_server(encode(DataType.JPEG, jpeg))
+        self._last_picture = time.monotonic()
 
     def _log_message(
         self, data: bytes, reply: bytes | str | None, over_lan: bool, ok: bool = True
@@ -359,6 +371,8 @@ class RemoteClient:
             if self._dance is not None and sim.caller is None:
                 self._effects.remove(self._dance)
                 self._dance = None
+        elif area == contract.AREA_TOAST:
+            await self._close_toast()
         elif area == contract.AREA_ACCEPT and ringing:
             sim.call_accepted_at = sim.t
             sim.speech_text = ""
@@ -397,8 +411,11 @@ class RemoteClient:
         await self._sim.broadcast_state()
         await asyncio.sleep(_TOAST_S)
         if number == self._toasts:  # no newer one
-            self._sim.toast = ""
-            await self._sim.broadcast_state()
+            await self._close_toast()
+
+    async def _close_toast(self) -> None:
+        self._sim.toast = ""
+        await self._sim.broadcast_state()
 
     # -- text messages ------------------------------------------------------ #
     def _text_message(self, content: Any) -> None:

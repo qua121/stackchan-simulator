@@ -173,9 +173,10 @@ source code or tool description is copied.
 - Reference: https://github.com/78/xiaozhi-esp32
 
 ### m5stack-avatar
-The browser face rendering (`web/static/js/face_renderer.js`) is an independent
-approximation inspired by m5stack-avatar's concepts (expressions, gaze,
-lip-sync). No m5stack-avatar source code or image assets are included.
+The browser face rendering (`web/static/js/face_renderer.js`) is written for this
+project, but uses the positions, sizes and movements of m5stack-avatar's default face
+(expressions with their marks, gaze, blinking, breathing, mouth). No m5stack-avatar source
+code or image assets are included.
 
 - Reference: https://github.com/meganetaaan/m5stack-avatar
 

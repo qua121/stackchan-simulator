@@ -206,7 +206,8 @@ export class RobotScene {
     const headW = (bb.max.x - bb.min.x) * s;
 
     const planeW = headW * 0.72;
-    this._addFaceMesh(planeW, planeW * H_RATIO, [cx, cy, frontZ], 0.0015);
+    // 首の部品の角が、チルト約15〜35度で頭の前面から最大 2.2 mm 出る。顔はその前に置く
+    this._addFaceMesh(planeW, planeW * H_RATIO, [cx, cy, frontZ], 0.0025);
   }
 
   _addFaceMesh(width, height, [x, y, z], gap) {

@@ -729,8 +729,8 @@ async def product():
         w = [f["avatar"]["left_eye"]["weight"] for f in run(12)]; n = sum(a == 100 and b == 25 for a, b in zip(w, w[1:]))
         return n == 2 and set(w) == {25, 100}, (n, sorted(set(w)))
     await item(P, "瞬き (5.2〜5.7 秒おき)", "blink.h", blink())
-    async def breath():  # 待機中の表情で口の位置も変わるので、その分を引く
-        y = [sim._tick(8)["avatar"]["mouth"]["y"] - sim.avatar.mouth.y for _ in range(440)]; return min(y) < -10 and max(y) > 10, (min(y), max(y))
+    async def breath():  # 待機中の表情でも口の位置が変わるので、その間は止める。それまでのずれは残るので、幅で見る
+        sim.idle_paused = True; y = [f["avatar"]["mouth"]["y"] for f in run(7)]; sim.idle_paused = False; return 20 < max(y) - min(y) <= 32, (min(y), max(y))
     await item(P, "呼吸で顔が上下する", "breath.h", breath())
     async def pet():
         a = sim.head_angles()

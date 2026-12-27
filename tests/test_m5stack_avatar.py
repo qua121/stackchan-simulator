@@ -94,3 +94,34 @@ def test_face_and_reminder_stay_alive_during_playback() -> None:
     assert {f["avatar"]["left_eye"]["weight"] for f in frames} == {25, 72}
     assert {f["avatar"]["mouth"]["weight"] for f in frames} == {0}
     assert all(f["reminder"] == "お茶" for f in frames)
+
+
+def test_the_mouth_turns_about_its_centre_when_it_was_turned() -> None:
+    avatar = Avatar()
+    pivots = []
+    # The size it had on the screen counts, not the one it gets at the same time.
+    for values in ({"rotation": 300}, {"weight": 100}, {"rotation": 400, "weight": 50}):
+        avatar.mouth.set(**values)
+        pivots.append(avatar.frame(0.0, False, idle=False)["mouth"]["pivot"])
+    assert pivots == [0, 0, 100]
+
+
+def test_breathing_moves_the_face_from_where_it_is() -> None:
+    avatar = Avatar(random.Random(1))
+    heights = []
+    for i in range(20):
+        heights.append(avatar.frame(i * 0.1, False, attentive=True)["mouth"]["y"])
+        if i == 6:  # it has breathed by 8 of the 14 to come next
+            avatar.mouth.set(y=0)
+    assert (heights[6], heights[7], heights[12]) == (8, 0, 6)
+    assert avatar.frame(2.0, False, idle=False)["mouth"]["y"] == -8
+
+
+def test_a_new_emotion_opens_the_eyes_and_lasts_after_the_blink() -> None:
+    avatar = Avatar(random.Random(1))
+    weights = []
+    for i in range(340):
+        weights.append(avatar.frame(i / 60, False)["left_eye"]["weight"])
+        if weights[-1] == 25:
+            avatar.set_emotion("happy")
+    assert set(weights) == {100, 25, 72} and weights[-1] == 72 and weights.count(25) == 1

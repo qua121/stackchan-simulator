@@ -24,6 +24,7 @@ from websockets.sync.client import connect
 from stackchan_sim.emulator import Emulator
 from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.m5stack_agent import AgentClient
+from stackchan_sim.web.m5stack_control import Control
 from stackchan_sim.web.m5stack_remote import RemoteClient, encode
 from stackchan_sim.web.simloop import SimLoop
 
@@ -773,6 +774,34 @@ async def press_on_notice():
         await t.press()
         await asyncio.sleep(0.1)
         return (covered, t.sim.conversation) == ("idle", "connecting"), (covered, t.sim.conversation)
+
+
+@item(REMOTE, "口を傾けてから開くと、傾けた時の口の中心で回る", "mouth.cpp setRotation, setWeight; json_helper.cpp update_feature")
+async def turned_mouth():
+    sim = SimLoop(ignore, profile="m5stack")
+    sim.agent_screen = False
+    control, got = Control(sim, lambda: None), []
+    # 傾きと開き方を同時に送ると、傾けるのが先なので、中心は前に描いた口で決まる
+    for values in ({"rotation": 300}, {"weight": 100}, {"rotation": 400, "weight": 50}):
+        control.move_face({"mouth": values})
+        mouth = sim._tick(8)["avatar"]["mouth"]
+        got.append((mouth["weight"], mouth.get("pivot")))
+    return got == [(0, 0), (100, 0), (50, 100)], got
+
+
+@item(TALK, "目を回している間に来たまばたきは、治るとすぐにする", "blink.h _update; imu.h setModifyLock")
+async def late_blink():
+    sim = SimLoop(ignore, profile="m5stack")
+    frame = lambda: sim._tick(8)["avatar"]
+    for _ in range(180):  # 3秒。まばたきの時刻 (5.2秒) は目を回している4秒の間に来る
+        frame()
+    sim.shake()
+    while frame()["decorations"]["dizzy"] is None:
+        pass
+    while frame()["decorations"]["dizzy"] is not None:
+        pass
+    weights = [frame()["left_eye"]["weight"] for _ in range(30)]
+    return weights[0] == 25 and weights[-1] == 100, (weights[0], weights[-1])
 
 
 @item(TALK, "眠ったあと充電で起きても、首の速さは普段のまま", "stackchan_display.cc SetEmotion, is_xiaozhi_idle")

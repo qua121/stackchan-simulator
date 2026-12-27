@@ -472,7 +472,9 @@ def create_router(sim: SimLoop) -> APIRouter:
 
         try:
             message = json.loads(await request.body())
-        except ValueError:
+            # Python also reads what is no JSON: NaN, and half a surrogate pair.
+            json.dumps(message, ensure_ascii=False, allow_nan=False).encode()
+        except (ValueError, RecursionError):
             message = None
         if (
             not isinstance(message, dict)

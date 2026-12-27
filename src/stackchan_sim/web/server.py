@@ -22,6 +22,7 @@ import asyncio
 import base64
 import contextlib
 import dataclasses
+import math
 from collections.abc import Coroutine
 from pathlib import Path
 
@@ -78,6 +79,8 @@ def _dispatch(loop: SimLoop, msg: dict) -> bool:
     Returns True if the message changed session state (so the caller should
     broadcast a fresh ``state`` frame). Raises on malformed messages.
     """
+    if any(isinstance(v, float) and not math.isfinite(v) for v in msg.values()):
+        raise ValueError("numbers must be finite")
     mtype = msg.get("type")
     if mtype == contract.MSG_SET_MODE:
         loop.set_mode(msg["mode"])

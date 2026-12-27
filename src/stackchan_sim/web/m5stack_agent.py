@@ -579,7 +579,7 @@ class AgentClient:
         audio = cjson.get(content, "audio_params")
         values = [cjson.get(audio, name) for name in ("sample_rate", "frame_duration")]
         self._server_audio = tuple(
-            int(value) if cjson.is_number(value) and value >= 1 else old
+            cjson.to_int(value) if cjson.is_number(value) and value >= 1 else old
             for value, old in zip(values, self._server_audio)
         )
         self._hello = True

@@ -18,7 +18,8 @@ WebSocket protocol
 Client -> server messages (JSON objects), discriminated by ``type``:
 
     {"type": "set_mode",    "mode": "manual" | "gaze" | "idle"}
-    {"type": "set_target",  "pan": <rad>, "tilt": <rad>, "speed"?: 0-1000}        # manual; idle centre
+    {"type": "set_target",  "pan": <rad>, "tilt": <rad>, "speed"?: 0-1000}        # manual; idle centre;
+                                  # null: that axis goes on as it is
     {"type": "set_gaze",    "x": <m>, "y": <m>, "z": <m>}       # gaze mode, world
     {"type": "set_servo",   "servo": <servo key>}               # rebuilds model
     {"type": "set_profile", "profile": <profile key>}           # rebuilds model
@@ -344,6 +345,8 @@ def telemetry_frame(
     leds: Sequence[Sequence[int]] = (),
     reminder: str | None = None,
     avatar: dict | None = None,
+    manual: Sequence[float] = (),
+    gaze: Sequence[float] = (),
 ) -> dict:
     """Build a server->client telemetry message.
 
@@ -362,6 +365,12 @@ def telemetry_frame(
     ``leds`` is the [r, g, b] (0-255) of each of the :data:`LED_COUNT` body LEDs
     (empty while replaying a recording: keep the last colours), and ``reminder``
     the text of the reminder notice on screen, or None.
+
+    ``manual`` is the target of manual mode, [pan, tilt] in rad, and ``gaze`` that of gaze
+    mode, [x, y, z] in m, whoever set them.
+
+    While ``rec_state`` is "paused", what concerns the head is that of the recording, and
+    the rest that of the present.
 
     ``avatar`` is the face of the official product, or None to draw the
     m5stack-avatar style face from ``expression`` and ``mouth_open``:
@@ -393,6 +402,8 @@ def telemetry_frame(
         "leds": [list(rgb) for rgb in leds],
         "reminder": reminder,
         "avatar": avatar,
+        "manual": list(manual),
+        "gaze": list(gaze),
     }
 
 

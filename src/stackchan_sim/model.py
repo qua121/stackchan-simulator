@@ -136,7 +136,7 @@ def build_mjcf(
           <joint name="tilt" type="hinge" axis="{_fmt(tilt.joint_axis)}"
                  range="{lim.tilt_min:.6g} {lim.tilt_max:.6g}"/>
 {_geoms("tilt", "head_geom", tilt.parts, mp.head, 10)}
-          <!-- Frame marking the head's gaze direction (forward = +x of this site). -->
+          <!-- Frame marking the head's gaze direction (forward = +z of this site). -->
           <site name="gaze" pos="0 0 0" size="0.005"/>
         </body>
       </body>

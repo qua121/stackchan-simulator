@@ -42,7 +42,7 @@
           <joint name="tilt" type="hinge" axis="-1 0 0"
                  range="0.0872665 1.48353"/>
           <geom name="head_geom" type="mesh" mesh="tilt" pos="0 0 -0.003" quat="1 0 0 0" mass="0.0820481" material="shell"/>
-          <!-- Frame marking the head's gaze direction (forward = +x of this site). -->
+          <!-- Frame marking the head's gaze direction (forward = +z of this site). -->
           <site name="gaze" pos="0 0 0" size="0.005"/>
         </body>
       </body>

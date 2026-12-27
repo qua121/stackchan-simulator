@@ -289,6 +289,20 @@ class SimLoop:
         mouth_open = self._mouth_open()
         if self.rec_state == contract.REC_PLAYING:
             return self._tick_playback()  # only what is shown comes from the recording
+        present = dict(
+            expression=self.expression,
+            mouth_open=mouth_open,
+            speech_text=self.speech_text,
+            speaking=self.speaking,
+            spoken_text=self.spoken_text,
+            leds=self.leds,
+            avatar=self._avatar_frame(self.speaking),
+            reminder=self._reminder_notice(),
+            manual=(self.manual_pan, self.manual_tilt),
+            gaze=self.gaze_target.tolist(),
+        )
+        if self.rec_state == contract.REC_PAUSED:
+            return self._recorded_frame(self._play_idx, **present)
 
         pan_vel, tilt_vel = self._robot.qvel
         pan_torque, tilt_torque = self._robot.joint_torque
@@ -305,14 +319,7 @@ class SimLoop:
             rec_state=self.rec_state,
             frame_idx=len(self._frames),
             rec_len=len(self._frames),
-            expression=self.expression,
-            mouth_open=mouth_open,
-            speech_text=self.speech_text,
-            speaking=self.speaking,
-            spoken_text=self.spoken_text,
-            leds=self.leds,
-            avatar=self._avatar_frame(self.speaking),
-            reminder=self._reminder_notice(),
+            **present,
         )
         if self.rec_state == contract.REC_RECORDING:
             self._frames.append(tuple(frame[f] for f in contract.TELEMETRY_FIELDS))
@@ -420,22 +427,34 @@ class SimLoop:
         if not self._frames:
             self.rec_state = contract.REC_IDLE
             return self.state_message()
-        idx = min(self._play_idx, len(self._frames) - 1)
-        values = self._frames[idx]
-        row = dict(zip(contract.TELEMETRY_FIELDS, values))
-        frame = contract.telemetry_frame(
-            stall=self._robot.servo_spec.stall_torque_Nm,
-            rec_state=self.rec_state,
-            frame_idx=idx,
-            rec_len=len(self._frames),
+        frame = self._recorded_frame(
+            self._play_idx,
             avatar=self._avatar_frame(speaking=False),
             reminder=self._reminder_notice(),
-            **row,
+            manual=(self.manual_pan, self.manual_tilt),
+            gaze=self.gaze_target.tolist(),
         )
-        self._play_idx = idx + 1
+        self._play_idx = frame["frame_idx"] + 1
         if self._play_idx >= len(self._frames):
             self.rec_state = contract.REC_PAUSED  # play() starts again from the top
         return frame
+
+    def _recorded_frame(self, index: int, **present) -> dict:
+        """The recorded head, the last one if ``index`` is behind it, with the present rest."""
+        index = min(index, len(self._frames) - 1)
+        return contract.telemetry_frame(
+            stall=self._robot.servo_spec.stall_torque_Nm,
+            rec_state=self.rec_state,
+            frame_idx=index,
+            rec_len=len(self._frames),
+            **dict(zip(contract.TELEMETRY_FIELDS, self._frames[index])),
+            **present,
+        )
+
+    def _leave_recording(self) -> None:
+        """Show the present head again if a paused recording is shown."""
+        if self.rec_state == contract.REC_PAUSED:
+            self.rec_state = contract.REC_IDLE
 
     async def _safe_broadcast(self, msg: dict) -> None:
         try:
@@ -451,6 +470,7 @@ class SimLoop:
     def set_mode(self, mode: str) -> None:
         if mode not in contract.MODES:
             raise ValueError(f"unknown mode: {mode!r}")
+        self._leave_recording()
         self.mode = mode
         if mode == contract.MODE_GAZE:
             self._controller.reset_command()
@@ -491,6 +511,7 @@ class SimLoop:
         ``spring`` and ``sync`` (start from the measured pose at standstill, else
         keep the present momentum) only apply to the M5Stack product configuration.
         """
+        self._leave_recording()
         limits = self._robot.limits
         if pan is not None:
             self.manual_pan = min(max(float(pan), limits.pan_min), limits.pan_max)
@@ -539,6 +560,7 @@ class SimLoop:
             self.set_mode(contract.MODE_MANUAL)
         if self._motion is None:
             return
+        self._leave_recording()
         self._robot.free_pan()
         full_speed = math.degrees(self._robot.servo_spec.no_load_speed_rad_s) * 10
         self._motion.yaw.rotate(rotation_share(velocity) * full_speed)
@@ -551,6 +573,7 @@ class SimLoop:
         """
         if not self.is_product:
             raise ValueError("首を手で持つ操作は M5Stack 製品版の構成でだけ使えます")
+        self._leave_recording()
         limits = self._robot.limits
         if pan is not None:
             pan = min(max(float(pan), limits.pan_min), limits.pan_max)
@@ -570,6 +593,7 @@ class SimLoop:
         if self.mode != contract.MODE_IDLE:
             self.move_head(yaw, pitch, spring)
             return
+        self._leave_recording()
         self._spring_to(yaw, pitch, spring)
 
     def _new_reactions(self) -> Reactions:
@@ -603,6 +627,7 @@ class SimLoop:
 
     def react_with_head(self, yaw: int, pitch: int, speed: int) -> None:
         """Move for a reaction; gaze mode goes on after it."""
+        self._leave_recording()
         spring = spring_for_speed(speed)
         if self.mode == contract.MODE_MANUAL:
             self.move_head(yaw, pitch, spring)
@@ -806,6 +831,7 @@ class SimLoop:
 
     def set_gaze(self, x: float, y: float, z: float) -> None:
         self.gaze_target = np.array([float(x), float(y), float(z)], dtype=float)
+        self._leave_recording()
 
     def set_gains(self, kp: float, kv: float) -> None:
         self.kp = float(kp)
@@ -967,6 +993,7 @@ class SimLoop:
         self._hand = (None, None)
 
     def reset(self) -> None:
+        self._leave_recording()
         self.manual_pan = 0.0
         self.manual_tilt = params.TILT_NEUTRAL
         self._robot.reset(self.manual_pan, self.manual_tilt)

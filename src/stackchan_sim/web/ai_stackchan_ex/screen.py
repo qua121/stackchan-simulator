@@ -10,10 +10,11 @@ the head sensor of the official product, and the memory and MAC address among th
 from __future__ import annotations
 
 import asyncio
+import contextlib
 
 from .. import contract
 from ..ai_stackchan_screen import Screen
-from .robot import START_TEXT, Robot
+from .robot import START_TEXT, PoweredOff, Robot
 from .tools import Crash
 
 _VERSION = "0.26.1"
@@ -66,6 +67,11 @@ class ExScreen(Screen):
             return
         if area == contract.AREA_LISTEN:  # an answer may come during the beep
             self._heard = asyncio.get_running_loop().create_future()
+        with contextlib.suppress(PoweredOff):
+            await robot.until_off(self._do(area))
+
+    async def _do(self, area: str) -> None:
+        sim, robot = self._sim, self._robot
         with sim.occupy():
             if area in _FLICKS:
                 await self._turn_page(_FLICKS[area])
@@ -144,7 +150,7 @@ class ExScreen(Screen):
         )
 
     def _ai_status(self) -> str:
-        llm = self._robot.config.llm
+        llm = self._robot.llm
         lines = [
             "Service:",
             f"  {_AI_SERVICES.get(llm['type'], 'Unknown')}",

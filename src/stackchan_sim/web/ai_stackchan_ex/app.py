@@ -38,7 +38,7 @@ from ..device_http import (
     request_args,
 )
 from .config import InvalidConfig
-from .robot import Robot
+from .robot import PoweredOff, Robot
 from .tools import Crash
 
 _PAGES = Path(__file__).parent / "pages"
@@ -85,13 +85,18 @@ def create_ex_app(robot: Robot) -> FastAPI:
     @app.api_route("/speech", methods=ANY_METHOD)
     async def speech(request: Request) -> Response:
         with sim.occupy():
-            await robot.speech(get_arg(request_args(request), "say"))
+            try:
+                await robot.until_off(robot.speech(get_arg(request_args(request), "say")))
+            except PoweredOff:
+                return NoAnswer()
         return plain_text("OK")
 
     @app.api_route("/chat", methods=ANY_METHOD)
     async def chat(request: Request) -> Response:
         try:
-            await robot.chat(get_arg(request_args(request), "text"))
+            await robot.until_off(robot.chat(get_arg(request_args(request), "text")))
+        except PoweredOff:
+            return NoAnswer()
         except Crash:
             await robot.restart()
             return NoAnswer()

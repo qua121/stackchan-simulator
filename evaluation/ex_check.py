@@ -347,6 +347,24 @@ def no_llm():
         return before == 200 and got == [(503, PLAIN, "LLM is not ready")] * 4, (before, got)
 
 
+@item(CONFIG, "保存する前の /config の sec は、SD カードの付属のファイルの値", "WebAPI.cpp handle_config_get, Copy-to-SD/yaml/SC_SecConfig.yaml")
+def config_secrets():
+    with ex() as d:
+        got = json.loads(parts(d.get("/config"))[2])["sec"]
+        return {v for group in got.values() for v in group.values()} == {"********"}, got
+
+
+@item(CONFIG, "再起動してから答えられるまで4秒以上かかる", "main.cpp setup, MCPClient.cpp initMcpClientList (delay 3000)")
+def config_restart_time():
+    with ex(speed=1) as d:
+        d.post("/config/restart", "text/plain", "")
+        start = time.monotonic()
+        time.sleep(.5)
+        d.get("/inline")
+        took = time.monotonic() - start
+        return 4 <= took < 7, took
+
+
 # ---- 会話 -------------------------------------------------------------------
 @item(CHAT, "/chat は話し終わってから、答えの文を含まない HTML を返す", "WebAPI.cpp handle_chat, ChatGPT.cpp chat")
 def chat_empty():
@@ -667,6 +685,30 @@ def tool_no_timer():
         after = parts(d.get("/inline"))[0]
         chat(d, "b")
         return not answer and after == 200 and len(llm.bodies[-1]["messages"]) == 4, (answer, after, llm.bodies[-1]["messages"])
+
+
+@item(TOOL, "話している間に電源が切れると、処理中の要求には答えない", "FunctionCall.cpp powerOffTimerCallback (M5.Power.powerOff)")
+def off_while_talking():
+    llm = LLM(call("timer", time=2, action="shutdown"), say("あ" * 60))
+    with ex(llm, speed=1) as d:
+        answer = d.get("/chat?text=a")
+        return not answer and not d.status().speaking, (answer, d.status())
+
+
+@item(TOOL, "鳴らせなかったアラームは、次のタイマーが動いていても、会話のページに戻ると鳴る", "AiStackChanMod.cpp idle, FunctionCall.cpp timer")
+def two_timers():
+    llm = LLM(call("timer", time=2, action="alarm"), say("はい"), call("timer", time=60, action="alarm"), say("はい"))
+    with screen(llm, speed=2) as (d, dash):
+        dash.show("Volume")
+        chat(d)
+        time.sleep(2)
+        chat(d)
+        dash.press("next_page")
+        time.sleep(1)
+        start = time.monotonic()
+        d.get("/inline")
+        took = time.monotonic() - start
+        return 4 < took < 6.5 and len(llm.bodies) == 4, took
 
 
 # ---- 本体の画面と首の動き ---------------------------------------------------
@@ -1091,12 +1133,12 @@ def run_item(entry):
     return dict(area=area, name=name, source=source, state="一致" if ok else "不一致", got=str(got)[:300])
 
 
-def main():
+def main(items):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--json", type=Path)
     ap.add_argument("--only", help="名前にこの文字を含む項目だけ動かす")
     args = ap.parse_args()
-    chosen = [i for i in ITEMS if not args.only or args.only in i[1]]
+    chosen = [i for i in items if not args.only or args.only in i[1]]
     with ThreadPoolExecutor(4) as pool:  # 項目ごとに別のシミュレータを使う
         results = list(pool.map(run_item, chosen))
     for r in results:
@@ -1107,4 +1149,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(ITEMS)

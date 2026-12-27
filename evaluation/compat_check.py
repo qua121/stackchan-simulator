@@ -810,8 +810,9 @@ PARTS = {"ai2": ai2, "product": product, "motion": motion_error, "pace": pace,
          "scenario3": lambda: scenario("scenario_check_3.py"),
          "scenario4": lambda: scenario("scenario_check_4.py"),
          "scenario5": lambda: scenario("scenario_check_5.py"),
-         "detail": lambda: scenario("detail_check.py"), "ex": lambda: scenario("ex_check.py")}
-ALONE = ("ex", "scenario", "scenario2", "scenario3", "scenario4", "scenario5")  # 重いので、ほかの部分が終わってから1つずつ動かす
+         "detail": lambda: scenario("detail_check.py"), "ex": lambda: scenario("ex_check.py"),
+         "ex2": lambda: scenario("ex_check_2.py")}
+ALONE = ("ex", "ex2", "scenario", "scenario2", "scenario3", "scenario4", "scenario5")  # 重いので、ほかの部分が終わってから1つずつ動かす
 
 
 async def run_part(name, port):

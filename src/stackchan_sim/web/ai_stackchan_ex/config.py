@@ -117,15 +117,18 @@ def _llm(given: Any) -> dict:
     }
 
 
+_SAMPLE = "********"  # in the files that come with the firmware
+
+
 class Config:
     """The stored settings. The secrets are forgotten when the simulator ends."""
 
     def __init__(self, memory: DeviceMemory):
         self._memory = memory
-        self._secrets: dict[str, dict[str, str]] = {
-            group: dict.fromkeys(names, "") for group, names in _SECRETS.items()
-        }
         stored = str(memory["ex_config"])
+        self._secrets: dict[str, dict[str, str]] = {
+            group: dict.fromkeys(names, "" if stored else _SAMPLE) for group, names in _SECRETS.items()
+        }
         self.saved = bool(stored)
         # Checked again, as the file may have been edited.
         try:

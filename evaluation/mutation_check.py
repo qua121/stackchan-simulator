@@ -8,17 +8,26 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = "src/stackchan_sim"
+ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py"}
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/ai_stackchan_ex/robot.py", "return FAILURE_TEXT, called", 'return FAILURE_TEXT, ""',
+     "ex2", "ツールの後の答えが読めないときは、それをツールの答えとして足し、もう一度聞く"),
+    (f"{SRC}/web/ai_stackchan_ex/robot.py", "_BOOT_S = 4.0", "_BOOT_S = 1.0",
+     "ex", "再起動してから答えられるまで4秒以上かかる"),
+    (f"{SRC}/web/ai_stackchan_ex/robot.py", "                if self.off:\n                    raise PoweredOff\n", "",
+     "ex", "話している間に電源が切れると、処理中の要求には答えない"),
     (f"{SRC}/idle.py", "AI_STACKCHAN_EX = Timing(1.0, 5.0)", "AI_STACKCHAN_EX = Timing(1.0, 4.0)",
      "ex", "首は1秒かけて動き、次に動くまで5秒止まる"),
     (f"{SRC}/web/ai_stackchan_ex/screen.py", "sim.head_fixed = False  # already while it thinks", "pass",
@@ -145,32 +154,37 @@ MUTATIONS = [
 ]
 
 
+def finds(temp: Path, i: int) -> bool:
+    """i 番目の所を壊した写しを照合し、不一致になるはずの項目がそうなるか。"""
+    file, old, new, part, item = MUTATIONS[i]
+    copy = temp / str(i)
+    for folder in ("src", "models", "scripts", "evaluation"):
+        shutil.copytree(ROOT / folder, copy / folder)
+    target = copy / file
+    text = target.read_text(encoding="utf-8")
+    if text.count(old) != 1:
+        raise SystemExit(f"壊す場所が見つかりません: {file} の {old}")
+    target.write_text(text.replace(old, new), encoding="utf-8")
+    result = copy / "result.json"
+    if part in ONE_ITEM:  # 長いので、その項目だけ動かす
+        command = [ONE_ITEM[part], "--only", item]
+    else:
+        command = ["compat_check.py", "--part", part, "--port", str(19000 + 50 * i)]
+    command = [sys.executable, copy / "evaluation" / command[0], *command[1:], "--json", result]
+    subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    items = json.loads(result.read_text(encoding="utf-8")) if result.exists() else []
+    if isinstance(items, dict):
+        items = items["items"]
+    return any(r["name"] == item and r["state"] == "不一致" for r in items)
+
+
 def main() -> None:
-    with tempfile.TemporaryDirectory() as temp:
-        jobs = []
-        for i, (file, old, new, part, item) in enumerate(MUTATIONS):
-            copy = Path(temp) / str(i)
-            for folder in ("src", "models", "scripts", "evaluation"):
-                shutil.copytree(ROOT / folder, copy / folder)
-            target = copy / file
-            text = target.read_text(encoding="utf-8")
-            if text.count(old) != 1:
-                raise SystemExit(f"壊す場所が見つかりません: {file} の {old}")
-            target.write_text(text.replace(old, new), encoding="utf-8")
-            command = [
-                sys.executable, copy / "evaluation/compat_check.py",
-                "--part", part, "--port", str(19000 + 50 * i), "--json", copy / "result.json",
-            ]
-            jobs.append((item, copy, subprocess.Popen(command, stdout=subprocess.DEVNULL)))
-        missed = 0
-        for item, copy, process in jobs:
-            process.wait()
-            result = copy / "result.json"
-            items = json.loads(result.read_text(encoding="utf-8"))["items"] if result.exists() else []
-            found = any(r["name"] == item and r["state"] == "不一致" for r in items)
-            missed += not found
-            print(f"{'見つけた' if found else '見逃した'}: {item}")
-    raise SystemExit(1 if missed else 0)
+    # 一度に動かしすぎると、遅れのせいで不一致になり、見つけたように見える。
+    with tempfile.TemporaryDirectory() as temp, ThreadPoolExecutor(os.cpu_count()) as pool:
+        found = list(pool.map(lambda i: finds(Path(temp), i), range(len(MUTATIONS))))
+    for ok, mutation in zip(found, MUTATIONS):
+        print(f"{'見つけた' if ok else '見逃した'}: {mutation[-1]}")
+    raise SystemExit(0 if all(found) else 1)
 
 
 if __name__ == "__main__":

@@ -176,7 +176,7 @@ class RemoteClient:
             while True:
                 try:
                     await self._session()
-                except (OSError, WebSocketException) as exc:
+                except (OSError, ValueError, WebSocketException) as exc:  # ValueError: address
                     _log.warning("遠隔操作サーバーとの接続が切れています: %s", exc)
                     if self._connected is not False:  # not on every retry
                         self._connected = False

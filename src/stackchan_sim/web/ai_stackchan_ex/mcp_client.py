@@ -105,7 +105,7 @@ class McpClient:
                 if self.timeout_s is None:
                     return await self._exchange(request)
                 return await self._in_time(request)
-        except (OSError, ValueError):  # also a timeout
+        except (OSError, ValueError, OverflowError):  # also a timeout or an odd port
             return ""
 
     async def _in_time(self, request: str) -> str:

@@ -1,10 +1,18 @@
-"""Whether a connection to a server goes through the computer's proxy."""
+"""Addresses of servers: the computer's proxy, and ports that don't exist."""
 
 from __future__ import annotations
 
 import ipaddress
 from typing import Literal
 from urllib.parse import urlsplit
+
+
+def check_port(url: str) -> None:
+    """Raise ValueError if the port of ``url`` can't exist.
+
+    ``httpx`` only notices it while connecting, and then raises an error of another kind.
+    """
+    _ = urlsplit(url).port
 
 
 def proxy_for(url: str) -> Literal[True] | None:

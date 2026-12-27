@@ -1041,6 +1041,16 @@ async def config_version_restart():
         return got == ["3", "1"], got
 
 
+@item(TALK, "写真の送り先の番号 (ポート) がありえない値でも、失敗の文を返して会話を続ける", "patches/xiaozhi-esp32.patch EspVideo::Explain")
+async def odd_port():
+    async with Talk() as t:
+        await t.connect()
+        t.sim.vision_service = ("http://127.0.0.1:99999/x", "")
+        await t.call("self.camera.take_photo", 1.0, question="?")
+        got = [r.get("error", {}).get("message") for r in t.replies()], t.sim.conversation
+        return got == (["Failed to connect to explain URL"], "listening"), got
+
+
 async def main():
     rows = []
     for area, name, source, fn in ITEMS:

@@ -18,6 +18,7 @@ from PIL import Image
 from ..m5stack_motion import read_head
 from . import contract
 from .m5stack_camera import draw_picture
+from .proxy import check_port
 from .simloop import SimLoop
 
 # In place of the addresses that a real device has.
@@ -99,6 +100,7 @@ async def take_photo(sim: SimLoop, question: str) -> str:
         headers["Authorization"] = f"Bearer {token}"
     body = _chunks([text.encode(), *_file(boundary, "camera.jpg", jpeg)])
     try:
+        check_port(url)
         async with (
             httpx.AsyncClient(timeout=_TIMEOUT_S) as http,
             http.stream("POST", url, headers=headers, content=body) as response,
@@ -131,6 +133,7 @@ async def upload_snapshot(sim: SimLoop, url: str, quality: int) -> bool:
     headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
     body = _chunks(_file(boundary, "screenshot.jpg", jpeg))
     try:
+        check_port(url)
         async with (
             httpx.AsyncClient(timeout=_TIMEOUT_S) as http,
             http.stream("POST", url, headers=headers, content=body) as response,
@@ -148,6 +151,7 @@ async def upload_snapshot(sim: SimLoop, url: str, quality: int) -> bool:
 async def preview_image(sim: SimLoop, url: str) -> bool:
     """Show the picture at ``url`` for a while. The device only reads PNG."""
     try:
+        check_port(url)
         async with (
             httpx.AsyncClient(timeout=_TIMEOUT_S) as http,
             http.stream("GET", url) as response,

@@ -180,3 +180,9 @@ def test_the_countdown_does_not_replace_the_code(robot) -> None:
         assert screen._panel() == ""
 
     asyncio.run(run())
+
+
+def test_speech_without_its_sound_ends_the_conversation(talking, server) -> None:
+    server.send(type="session.output_audio.delta", delta="")
+    server.send(type="session.output_audio.delta")
+    server.wait_for("session.close")

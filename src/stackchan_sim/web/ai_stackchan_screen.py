@@ -39,7 +39,7 @@ MONOLOGUE_TOPICS = (
 _BEEP_S = 0.5  # the device waits for its beep; not for the middle area
 _ANNOUNCE_S = 1.0  # happy face before an announcement
 _NOT_HEARD_S = 2.0
-_REGISTER_BEEPS_S = 1.5
+_REGISTER_BEEPS_S = (0.5, 1.0)  # after each of its two beeps begins
 _TURN_FORWARD_S = 0.5  # before it asks for the wake word
 _PLAYBACK_S = 1.0  # it repeats the new wake word, however long that is
 _NOTICE_S = 1.0
@@ -81,6 +81,7 @@ class Screen:
             return
         if area == contract.AREA_HEAD:
             sim.head_fixed = not sim.head_fixed
+            self._play_tone(contract.SOUND_BEEP)
             await sim.broadcast_state()
             return
         if sim.speaking and area in (contract.AREA_LISTEN, contract.AREA_WAKEWORD_VOICE):
@@ -92,7 +93,7 @@ class Screen:
         if area == contract.AREA_LISTEN:  # an answer may come during the beep
             self._heard = asyncio.get_running_loop().create_future()
         with sim.occupy():
-            await asyncio.sleep(_BEEP_S)
+            await self._beep()
             if area == contract.AREA_LISTEN:
                 await self._talk()
             elif area == contract.AREA_BATTERY:
@@ -108,6 +109,13 @@ class Screen:
                 sim.monologue_at = None
                 await sim.broadcast_state()
                 await self._announce(MONOLOGUE_OFF_TEXT)
+
+    def _play_tone(self, name: str) -> None:
+        self._sim.play_sound(name, round(100 * (self._sim.volume / 255) ** 2))
+
+    async def _beep(self) -> None:
+        self._play_tone(contract.SOUND_BEEP)
+        await asyncio.sleep(_BEEP_S)
 
     async def _talk(self) -> None:
         if text := await self._listen():
@@ -131,14 +139,16 @@ class Screen:
         elif area == contract.AREA_WAKEWORD_VOICE:
             await self._hear_wake_word()
         elif not self._awaits_new_word:
-            await asyncio.sleep(_BEEP_S)
+            await self._beep()
             # While it speaks, the wake word is off for the moment: this puts it on.
             self._wake_word_on = self._sim.speaking or not self._wake_word_on
             await self._notify(WAKE_WORD_ON_TEXT if self._wake_word_on else WAKE_WORD_OFF_TEXT)
 
     async def _begin_registering(self) -> None:
         sim = self._sim
-        await asyncio.sleep(_REGISTER_BEEPS_S)
+        for name, seconds in zip((contract.SOUND_BEEP, contract.SOUND_LOW_BEEP), _REGISTER_BEEPS_S):
+            self._play_tone(name)
+            await asyncio.sleep(seconds)
         sim.monologue_at = None
         self._wake_word_on = False
         sim.head_fixed = True
@@ -159,7 +169,7 @@ class Screen:
             await sim.broadcast_state()
         elif self._wake_word_on and sim.memory["wake_word"]:
             self._heard = asyncio.get_running_loop().create_future()
-            await asyncio.sleep(_BEEP_S)
+            await self._beep()
             await self._talk()
 
     async def _notify(self, text: str) -> None:

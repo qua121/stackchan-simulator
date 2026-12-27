@@ -1,4 +1,4 @@
-"""Reads JSON as ArduinoJson 7 does on the device.
+"""Reads and writes JSON as ArduinoJson 7 does on the device.
 
 Independent implementation of its observable behaviour (no code is copied). Unlike other
 parsers it accepts strings in single quotes, names without quotes and any text after the
@@ -8,7 +8,9 @@ value, and it names one of a few errors, which AI_StackChan_Ex shows to its clie
 from __future__ import annotations
 
 import json
+import math
 import re
+import struct
 from typing import Any
 
 _ESCAPES = {
@@ -20,6 +22,7 @@ _NUMBER_CHARS = re.compile(r"[-+.0-9eE]{0,63}")
 _NUMBER = re.compile(r"[-+]?(?:\d+(\.\d*)?|(\.\d*))([eE][-+]?\d*)?")
 # Of the control characters without a short notation, only the zero byte is escaped.
 _WRITTEN_ESCAPE = re.compile(r"\\(?:u(?!0000)([0-9a-f]{4})|.)")
+_MAX_SINGLE_DIGITS, _MAX_SINGLE_POWER = 2**23 - 1, 38  # of 10, without a point
 _KEYWORDS: dict[str, tuple[str, Any]] = {
     "t": ("true", True), "f": ("false", False), "n": ("null", None),
 }
@@ -38,10 +41,86 @@ def loads(text: str, nesting_limit: int = 100) -> Any:
     return value
 
 
-def dumps(value: Any) -> str:
-    """Written like the library: compact, and with few characters escaped."""
-    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-    return _WRITTEN_ESCAPE.sub(lambda m: chr(int(m[1], 16)) if m[1] else m[0], text)
+def dumps(value: Any, pretty: bool = False) -> str:
+    """Written like the library: few characters escaped, and numbers rounded."""
+    return _write(value, pretty, "\r\n")
+
+
+def _write(value: Any, pretty: bool, line_end: str) -> str:
+    if isinstance(value, str):
+        text = json.dumps(value, ensure_ascii=False)
+        return _WRITTEN_ESCAPE.sub(lambda m: chr(int(m[1], 16)) if m[1] else m[0], text)
+    if isinstance(value, float):
+        return _write_float(value)
+    if not isinstance(value, (dict, list)):
+        return json.dumps(value)
+    inner = line_end + "  "
+    if isinstance(value, dict):
+        colon = ": " if pretty else ":"
+        items = [
+            _write(name, pretty, inner) + colon + _write(member, pretty, inner)
+            for name, member in value.items()
+        ]
+        begin, end = "{}"
+    else:
+        items = [_write(item, pretty, inner) for item in value]
+        begin, end = "[]"
+    if not items or not pretty:
+        return begin + ",".join(items) + end
+    return begin + inner + f",{inner}".join(items) + line_end + end
+
+
+def _write_float(value: float) -> str:
+    """At most 6 decimals for a number that the library keeps in 32 bits, else 9."""
+    if not math.isfinite(value):
+        return "null"
+    sign = "-" if value < 0 else ""
+    value, places = abs(value), 9
+    if (single := _as_single(value)) is not None:
+        value, places = single, 6
+    exponent = 0
+    if value >= 1e7 or 0 < value <= 1e-5:
+        digits, _, power = f"{value:.17e}".partition("e")
+        value, exponent = float(digits), int(power)
+    whole = int(value)
+    places -= len(str(whole)) - 1
+    scale = 10**places
+    rest = (value - whole) * scale
+    decimals = int(rest)
+    decimals += int((rest - decimals) * 2)
+    if decimals >= scale:
+        whole, decimals = whole + 1, 0
+        if exponent and whole >= 10:
+            whole, exponent = 1, exponent + 1
+    fraction = f"{decimals:0{places}d}".rstrip("0") if places else ""
+    text = f"{sign}{whole}.{fraction}".rstrip(".")
+    return f"{text}e{exponent}" if exponent else text
+
+
+def _as_single(value: float) -> float | None:
+    """The value as read with 32 bits, or None if the library needs 64 for its digits.
+
+    With 32 bits it does not get the nearest one: 89.08 becomes 89.07999.
+    """
+    digits, _, exponent = repr(value).partition("e")
+    whole, _, fraction = digits.partition(".")
+    fraction = fraction.rstrip("0")
+    power = int(exponent or 0) - len(fraction)
+    if int(whole + fraction) <= _MAX_SINGLE_DIGITS and abs(power) <= _MAX_SINGLE_POWER:
+        single = _single(int(whole + fraction))
+        for bit in range(abs(power).bit_length()):
+            if abs(power) >> bit & 1:
+                single = _single(single * _single(10.0 ** math.copysign(1 << bit, power)))
+        return single
+    try:
+        return value if _single(value) == value else None
+    except OverflowError:
+        return None
+
+
+def _single(value: float) -> float:
+    """The nearest number with 32 bits."""
+    return struct.unpack("f", struct.pack("f", value))[0]
 
 
 class _Parser:

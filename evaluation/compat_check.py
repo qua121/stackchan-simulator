@@ -21,6 +21,7 @@ import asyncio
 import base64
 import hashlib
 import io
+import itertools
 import json
 import math
 import statistics as st
@@ -437,13 +438,21 @@ async def product():
         await send(frame(4, J(cmd)), wait); g = deg(); return all(abs(a - b) < 1 for a, b in zip(g, want)), [round(x, 2) for x in g]
     await item(W, "首を速度指定で動かす", "json_helper.cpp:92-96", motion({"yawServo": {"angle": 300, "speed": 500}, "pitchServo": {"angle": 400, "speed": 500}}, (30, 40)))
     async def path_of(cmds, legs, axis=0, limit=1.5):
-        """命令を送り、公式の式で別に計算した角度と、動く途中も比べる。"""
+        """命令を送り、公式の式で別に計算した角度と、動く途中も比べる。
+
+        本体は命令を20ミリ秒ごとに処理し (hal_ws_avatar.cpp:598-605)、首も20ミリ秒ごとに
+        動かす (servo.cpp:41) ので、送った時刻から動き出すまで 0〜40 ミリ秒かかる。外からは
+        分からないため、その中でいちばん合う遅れで比べる。
+        """
         await asyncio.sleep(2.1); y0, t0, pts = deg()[axis], sim._t, []; times = []
         for cmd, wait in cmds:
             times.append(sim._t - t0); await conns[-1][1].send(frame(4, J(cmd))); end = sim._t + wait
             while sim._t < end: await asyncio.sleep(.01); pts.append((sim._t - t0, deg()[axis]))
-        ref = curve(y0, [(t, *leg) for t, leg in zip(times, legs)], pts[-1][0] + .1)
-        rms = math.sqrt(st.mean((y - ref[int(t / .02)]) ** 2 for t, y in pts)); return rms < limit, f"差の RMS {rms:.2f} 度"
+        rms = math.inf
+        for late in itertools.product((0, .01, .02, .03, .04), repeat=len(times)):
+            ref = curve(y0, [(t + x, *leg) for t, x, leg in zip(times, late, legs)], pts[-1][0] + .1)
+            rms = min(rms, math.sqrt(st.mean((y - ref[int(t / .02)]) ** 2 for t, y in pts)))
+        return rms < limit, f"差の RMS {rms:.2f} 度"
     await item(W, "首をばね指定で動かす", "json_helper.cpp:99-115",
                path_of([({"yawServo": {"angle": -200, "spring": {"stiffness": 30, "damping": 6}}}, 2.5)], [(-20, 30, 6)]))
     await item(W, "首を既定のばねで動かす", "json_helper.cpp:118", motion({"pitchServo": {"angle": 200}}, (-20, 20)))
@@ -805,6 +814,7 @@ def curve(start, legs, dur):
     """
     x, v, dt, out, legs = start, 0.0, 1e-4, [], list(legs)
     begin, goal, k, c = legs.pop(0)
+    first = begin
     for i in range(int(dur / dt)):
         if legs and i * dt >= legs[0][0]:
             for _ in range(int((i * dt - begin) / dt)):
@@ -813,8 +823,9 @@ def curve(start, legs, dur):
             begin, goal, k, c = legs.pop(0)
         if i % 200 == 0:
             out.append(x)
-        v += (-k * (x - goal) - c * v) * dt
-        x += v * dt
+        if i * dt >= first:
+            v += (-k * (x - goal) - c * v) * dt
+            x += v * dt
     return out
 
 

@@ -44,10 +44,10 @@ ALARM_S = 6.0
 _GOOD_NIGHT_TEXT = "おやすみなさい。"
 _GOOD_NIGHT_S = 2.0
 POLL_S = 1 / 60
-# Its waits: 1 s with Wi-Fi and 3 s for the list of MCP servers, even an empty one. The
-# time to connect to Wi-Fi is unknown and not included.
-_BOOT_S = 4.0
-MCP_WAIT_S = 3.0
+# Its waits at a restart: before it connects to the MCP servers, and after that, even if
+# there are none. The time to connect to Wi-Fi is unknown and not included.
+_WIFI_S = 1.0
+_MCP_WAIT_S = 3.0
 
 _T = TypeVar("_T")
 
@@ -70,6 +70,7 @@ class Robot:
     functions = tools.FUNCTIONS  # what the LLM can call
     can_speak = True  # what others want it to say
     mcp_timeout_s: float | None = None
+    llm_types = (LLM_CHATGPT, LLM_CUSTOM_OPENAI)  # the others are not part of this build
 
     def __init__(self, sim: SimLoop, backend: ChatBackend | None):
         self.sim = sim
@@ -80,10 +81,9 @@ class Robot:
         sim.on_reset.append(self._start)
         self._start()
 
-    def _start(self, boot_s: float = 0.0) -> None:
+    def _start(self, restarted: bool = False) -> None:
         self.llm = llm = self.config.llm  # saving replaces only the one in config
-        # The other kinds are not part of this build.
-        self.llm_ready = llm["type"] in (LLM_CHATGPT, LLM_CUSTOM_OPENAI)
+        self.llm_ready = llm["type"] in self.llm_types
         # It chooses its own server, but /config cannot save the model that this needs.
         self._no_model = llm["type"] == LLM_CUSTOM_OPENAI
         self.memory_enabled = with_memory = llm["enableMemory"]
@@ -109,13 +109,13 @@ class Robot:
         self._servers = [
             McpClient(server["name"], server["url"], server["port"], lambda: self.sim.t)
             for server in llm["mcpServers"]
-            if not server["disabled"]
+            if self.llm_ready and not server["disabled"]
         ]
         for client in self._servers:
             client.timeout_s = self.mcp_timeout_s
         self.start_count = getattr(self, "start_count", 0) + 1
-        self._booted_at = self.sim.t + boot_s
-        if (self._servers or boot_s) and self._starting is None:  # requests wait for run()
+        self._restarted = restarted
+        if (self._servers or restarted) and self._starting is None:  # requests wait for run()
             self._starting = self.sim.occupy()
             self._starting.__enter__()
 
@@ -132,7 +132,7 @@ class Robot:
     async def restart(self) -> None:
         """Restart as after a crash or by ``/config/restart``, which takes a while."""
         self.sim.reset()
-        self._start(_BOOT_S)
+        self._start(restarted=True)
         await self.sim.broadcast_state()
 
     async def run(self) -> None:
@@ -157,16 +157,28 @@ class Robot:
 
     async def _finish_start(self) -> None:
         start = self.start_count
-        while self.sim.t < self._booted_at:
-            await asyncio.sleep(POLL_S)
-            if start != self.start_count:
-                return
+        if self._restarted and not await self._wait(_WIFI_S):
+            return
         for server in self._servers:
             await server.connect()
             if start != self.start_count:
                 return  # restarted meanwhile
+        if self._restarted and self._waits_for_mcp and not await self._wait(_MCP_WAIT_S):
+            return
         self._starting.__exit__(None, None, None)
         self._starting = None
+
+    @property
+    def _waits_for_mcp(self) -> bool:
+        """Whether it waits after connecting to the MCP servers."""
+        return self.llm_ready
+
+    async def _wait(self, seconds: float) -> bool:
+        """Wait in the robot's time; false if it was restarted meanwhile."""
+        start, end = self.start_count, self.sim.t + seconds
+        while self.sim.t < end and start == self.start_count:
+            await asyncio.sleep(POLL_S)
+        return start == self.start_count
 
     # -- timer ------------------------------------------------------------- #
     def start_timer(self, seconds: float, action: str) -> None:
@@ -207,8 +219,8 @@ class Robot:
         sim = self.sim
         return sim.page == contract.PAGE_TALK and not (sim.speaking or sim.occupied)
 
-    def _play_alarm(self) -> None:
-        self.sim.play_sound(contract.SOUND_NOTIFICATION, round(100 * self.loudness))
+    def play_tone(self, name: str) -> None:
+        self.sim.play_sound(name, round(100 * self.loudness))
 
     @property
     def loudness(self) -> float:
@@ -217,7 +229,7 @@ class Robot:
 
     async def _ring(self) -> None:
         self.sim.speech_text = ""
-        self._play_alarm()
+        self.play_tone(contract.SOUND_ALARM)
         await asyncio.sleep(ALARM_S)
 
     # -- memory ------------------------------------------------------------ #

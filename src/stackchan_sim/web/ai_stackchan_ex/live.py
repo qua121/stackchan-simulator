@@ -39,9 +39,9 @@ from ..proxy import proxy_for
 from ..simloop import SimLoop
 from ..traffic import CHANNEL_AGENT
 from . import tools
-from .config import LLM_CHATGPT
-from .robot import ALARM_S, MCP_WAIT_S, POLL_S, USER_INFO, WITH_MEMORY, WITHOUT_MEMORY, Robot
-from .screen import BEEP_S, ExScreen
+from .config import LLM_CHATGPT, LLM_GEMINI
+from .robot import ALARM_S, POLL_S, USER_INFO, WITH_MEMORY, WITHOUT_MEMORY, Robot
+from .screen import ExScreen
 
 _log = logging.getLogger("uvicorn.error")
 
@@ -157,6 +157,7 @@ class LiveRobot(Robot):
 
     functions = tools.LIVE_FUNCTIONS
     can_speak = False
+    llm_types = (LLM_CHATGPT, LLM_GEMINI)  # the second has a role, but does not talk here
     mcp_timeout_s = 30.0
 
     def __init__(self, sim: SimLoop, server_url: str | None = None):
@@ -168,17 +169,18 @@ class LiveRobot(Robot):
         self.config.service_label = SERVICE_LABEL
         self.session = LiveSession(self, server_url)
 
-    def _start(self, boot_s: float = 0.0) -> None:
-        if boot_s and not self.config.llm["mcpServers"]:
-            boot_s -= MCP_WAIT_S
-        super()._start(boot_s)
-        self.llm_ready = self.llm["type"] == LLM_CHATGPT
+    def _start(self, restarted: bool = False) -> None:
+        super()._start(restarted)
         self.api_key = self.config.ai_service_key
         self.sim.speech_text = _State.DISCONNECTED.value
         self.hide_window()
         self._countdown = False
         if self.session is not None:
             self.session.reset()
+
+    @property
+    def _waits_for_mcp(self) -> bool:
+        return bool(self.llm["mcpServers"]) or self.llm["type"] == LLM_GEMINI
 
     async def run(self) -> None:
         session = asyncio.create_task(self.session.run())
@@ -224,7 +226,7 @@ class LiveRobot(Robot):
 
     async def _ring(self) -> None:
         if not self.session.plays:  # else the speaker is not free
-            self._play_alarm()
+            self.play_tone(contract.SOUND_ALARM)
             with self.session.other_sound():
                 await asyncio.sleep(ALARM_S)
 
@@ -427,7 +429,7 @@ class LiveSession:
 
     async def _connect(self) -> None:
         sim = self._sim
-        if self._ws is not None or not self._url or not self._robot.llm_ready:
+        if self._ws is not None or not self._url or self._robot.llm["type"] != LLM_CHATGPT:
             return
         if sim.t < self._retry_at:
             return
@@ -594,7 +596,7 @@ class LiveSession:
             return
         kind = _text(message, "type")
         if kind == "session.output_audio.delta":
-            await self._play(_text(message, "delta"))
+            await self._play(_as_text(_get(message, "delta")))
             return
         self._sim.traffic.add(CHANNEL_AGENT, f"受信 {kind or '?'}", request=text)
         if kind == "session.started":
@@ -802,7 +804,7 @@ class LiveScreen(ExScreen):
                 return
             if not robot.session.plays:  # else there is no beep
                 with robot.session.other_sound():
-                    await asyncio.sleep(BEEP_S)
+                    await self._beep()
             if area == contract.AREA_HEAD:
                 sim.head_fixed = not sim.head_fixed
                 await sim.broadcast_state()

@@ -15,6 +15,7 @@ from typing import Any
 from ..device_memory import DeviceMemory
 
 LLM_CHATGPT = 0
+LLM_GEMINI = 3
 LLM_CUSTOM_OPENAI = 4
 MAX_MCP_SERVERS = 5
 

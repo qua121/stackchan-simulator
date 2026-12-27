@@ -26,7 +26,8 @@ def quick(monkeypatch) -> None:
     monkeypatch.setattr(ai_stackchan_screen, "_BEEP_S", 0.005)
     monkeypatch.setattr(ai_stackchan_screen, "_ANNOUNCE_S", 0.01)
     monkeypatch.setattr(ai_stackchan_screen, "_NOT_HEARD_S", 0.05)
-    for name in ("_REGISTER_BEEPS_S", "_TURN_FORWARD_S", "_PLAYBACK_S", "_NOTICE_S"):
+    monkeypatch.setattr(ai_stackchan_screen, "_REGISTER_BEEPS_S", (0.005, 0.005))
+    for name in ("_TURN_FORWARD_S", "_PLAYBACK_S", "_NOTICE_S"):
         monkeypatch.setattr(ai_stackchan_screen, name, 0.01)
 
 

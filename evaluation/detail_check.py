@@ -259,6 +259,23 @@ async def beep():
         return 0.45 < face < 0.75 and 1.45 < speech < 1.8, (round(face, 2), round(speech, 2))
 
 
+@item(AI2, "押した場所に合わせて音が鳴る。音量は /setting の値", "main.cpp:1165-1171 sw_tone, 1246-1250, 1285")
+async def beep_sounds():
+    with Device() as d, connect(d.dashboard_url.replace("http", "ws") + "/ws") as ws:
+        d.get("/setting?volume=255")
+        for area in ("head", "wakeword", "wakeword_new"):
+            ws.send(json.dumps({"type": "press", "area": area}))
+            time.sleep(2.5)
+        got = []
+        ws.send(json.dumps({"type": "press", "area": "head"}))
+        while len(got) < 5:
+            message = json.loads(ws.recv(timeout=3))
+            if message["type"] == "sound":
+                got.append((message["name"], message["volume"]))
+        want = ["beep", "beep", "beep", "low_beep", "beep"]
+        return got == [(name, 100) for name in want], got
+
+
 @item(AI2, "録音が終わると「わかりました」と出る", "main.cpp SpeechToText")
 async def understood():
     with Device() as d, connect(d.dashboard_url.replace("http", "ws") + "/ws") as ws:

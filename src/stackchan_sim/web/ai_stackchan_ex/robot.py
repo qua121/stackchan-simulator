@@ -7,17 +7,21 @@ reach the LLM only after a restart. The conversation is kept until then.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
-from typing import Any
+import math
+from typing import Any, NamedTuple
 
 import httpx
 
-from .. import arduino_json
+from .. import arduino_json, contract
 from ..ai.base import ChatBackend, UnreadableReply
 from ..ai.llm_openai import OpenAICompatChat
 from ..conversation import FAILURE_SECONDS, FAILURE_TEXT, THINKING_TEXT, UNREADABLE_TEXT
 from ..simloop import SimLoop
+from . import tools
 from .config import LLM_CHATGPT, LLM_CUSTOM_OPENAI, Config
+from .mcp_client import McpClient
 
 DEFAULT_MODEL = "gpt-4o"
 DEFAULT_ROLE = "You are an AI robot named Stack-chan. Please speak in Japanese."
@@ -31,15 +35,31 @@ _USER_INFO = "User Info: "
 _MAX_HISTORY = 20
 _NO_MODEL_TEXT = "モデル未設定"
 _NO_MODEL_S = 1.5
+_MAX_REQUESTS = 10  # for one question
+_VOLUME = 120
+_BRIGHTNESS = 127
+_ALARM_S = 6.0
+_GOOD_NIGHT_TEXT = "おやすみなさい。"
+_GOOD_NIGHT_S = 2.0
+_POLL_S = 1 / 60
+
+
+class Timer(NamedTuple):
+    end: float  # sim time
+    action: str
 
 
 class Robot:
-    """The firmware's state, on the simulated body ``sim``. A reset of that restarts it."""
+    """The firmware's state, on the simulated body ``sim``. A reset of that restarts it.
+
+    :meth:`run` has to run meanwhile.
+    """
 
     def __init__(self, sim: SimLoop, backend: ChatBackend):
         self.sim = sim
         self.config = Config(sim.memory)
         self._backend = backend
+        self._starting: contextlib.AbstractContextManager | None = None
         sim.on_reset.append(self._start)
         self._start()
 
@@ -49,7 +69,7 @@ class Robot:
         self.llm_ready = llm["type"] in (LLM_CHATGPT, LLM_CUSTOM_OPENAI)
         # It chooses its own server, but /config cannot save the model that this needs.
         self._no_model = llm["type"] == LLM_CUSTOM_OPENAI
-        with_memory = llm["enableMemory"]
+        self.memory_enabled = with_memory = llm["enableMemory"]
         self._system = [
             {"role": "system", "content": text}
             for text in (
@@ -60,10 +80,73 @@ class Robot:
         ]
         self._history: list[dict[str, str]] = []
         self.sim.head_fixed = True  # it looks around only while talking
+        self.volume = _VOLUME
+        self.timer: Timer | None = None
+        self.off = False  # until a reset
+        self.set_brightness(_BRIGHTNESS)
+        self._servers = [
+            McpClient(server["name"], server["url"], server["port"])
+            for server in llm["mcpServers"]
+            if not server["disabled"]
+        ]
+        self._start_count = getattr(self, "_start_count", 0) + 1
+        if self._servers and self._starting is None:  # requests wait for run()
+            self._starting = self.sim.occupy()
+            self._starting.__enter__()
+
+    def set_brightness(self, brightness: int) -> None:
+        """Set the screen's brightness (0-255); the pages show it as at the start at most."""
+        self.brightness = brightness
+        self.sim.screen_brightness = min(100, round(100 * brightness / _BRIGHTNESS))
 
     async def restart(self) -> None:
         self.sim.reset()
         await self.sim.broadcast_state()
+
+    async def run(self) -> None:
+        """Connect to the MCP servers after each start and watch the timer."""
+        while True:
+            if self._starting is not None:
+                await self._connect_servers()
+            await self._watch_timer()
+            await asyncio.sleep(_POLL_S)
+
+    async def _connect_servers(self) -> None:
+        start = self._start_count
+        for server in self._servers:
+            await server.connect()
+            if start != self._start_count:
+                return  # restarted meanwhile
+        self._starting.__exit__(None, None, None)
+        self._starting = None
+
+    # -- timer ------------------------------------------------------------- #
+    def start_timer(self, seconds: float, action: str) -> None:
+        self.timer = Timer(self.sim.t + seconds, action)
+
+    async def _watch_timer(self) -> None:
+        sim, timer = self.sim, self.timer
+        if timer is None:
+            return
+        left = timer.end - sim.t
+        busy = sim.speaking or sim.occupied
+        if left > 0:
+            if not busy:
+                sim.speech_text = f"残り{math.floor(left)}秒"
+        elif timer.action == tools.SHUTDOWN:  # does not wait for the end of a speech
+            self.timer = None
+            sim.speech_text = _GOOD_NIGHT_TEXT
+            await asyncio.sleep(_GOOD_NIGHT_S)
+            self.off = True
+            self.set_brightness(0)
+            sim.show_face("neutral")
+            await sim.broadcast_state()
+        elif not busy:
+            self.timer = None
+            with sim.occupy():
+                sim.speech_text = ""
+                sim.play_sound(contract.SOUND_NOTIFICATION)
+                await asyncio.sleep(_ALARM_S)
 
     # -- memory ------------------------------------------------------------ #
     @property
@@ -91,40 +174,70 @@ class Robot:
         self.sim.head_fixed = True
 
     async def chat(self, text: str) -> None:
-        """Answer ``text`` aloud."""
+        """Answer ``text`` aloud. Raises :class:`tools.Crash` where the device crashes."""
+        if not self.llm_ready:
+            raise tools.Crash("no LLM")
         with self.sim.occupy():
-            self._remember("user", text)
-            answer = await self._ask()
-            self._remember("assistant", answer)
-            await self.speech(answer)
+            self._remember(role="user", content=text)
+            for _ in range(_MAX_REQUESTS):
+                answer, function = await self._ask()
+                await self.sim.broadcast_state()  # a function may change the screen
+                if not function:
+                    self._remember(role="assistant", content=answer)
+                    await self.speech(answer)
+                    break
+                self._remember(role="function", name=function, content=answer)
+            # The results are only for the present answer.
+            self._history = [m for m in self._history if m["role"] != "function"]
 
-    def _remember(self, role: str, text: str) -> None:
-        self._history.append({"role": role, "content": text})
+    def _remember(self, **message: str) -> None:
+        self._history.append(message)
         del self._history[:-_MAX_HISTORY]
 
-    async def _ask(self) -> str:
-        """The answer of the LLM, or what the device says instead."""
+    async def _ask(self) -> tuple[str, str]:
+        """The answer of the LLM, or what the device says instead.
+
+        If the LLM called a function, its result and its name.
+        """
         sim = self.sim
         sim.show_face("doubt", THINKING_TEXT)
         if self._no_model:
             await self._show_failure(_NO_MODEL_TEXT, _NO_MODEL_S)
-            return ""
+            return "", ""
         try:
             payload = await self._post([*self._system, *self._history])
         finally:
             sim.show_face("neutral")
         if not payload:
             await self._show_failure(FAILURE_TEXT)
-            return FAILURE_TEXT
+            return FAILURE_TEXT, ""
         try:
             message = _message(arduino_json.loads(payload))
         except arduino_json.DeserializationError:
-            message = {}
+            await self._show_failure(UNREADABLE_TEXT)
+            return UNREADABLE_TEXT, ""
         content = message.get("content")
-        if not isinstance(content, str):
+        if isinstance(content, str):
+            return content.replace("\n", " "), ""
+        function = message.get("function_call")
+        name, args = (
+            function.get(key) if isinstance(function, dict) else None
+            for key in ("name", "arguments")
+        )
+        name = name if isinstance(name, str) else ""
+        return await self._call(name, args if isinstance(args, str) else ""), name
+
+    async def _call(self, name: str, text: str) -> str:
+        """The result of a function that the LLM called with the JSON ``text``."""
+        try:
+            args = arduino_json.loads(text)
+        except arduino_json.DeserializationError:
             await self._show_failure(UNREADABLE_TEXT)
             return UNREADABLE_TEXT
-        return content.replace("\n", " ")
+        for server in self._servers:
+            if server.has(name):
+                return await server.call(name, args)
+        return tools.call(self, name, args)
 
     async def _show_failure(self, text: str, seconds: float = FAILURE_SECONDS) -> None:
         self.sim.show_face("sad", text)
@@ -135,7 +248,12 @@ class Robot:
         """What the LLM server answers; empty if the request failed."""
         backend = self._backend
         if isinstance(backend, OpenAICompatChat):
-            document = {"model": backend.model, "messages": messages}
+            functions = [f for server in self._servers for f in server.tools]
+            document = {
+                "model": backend.model,
+                "messages": messages,
+                "functions": [*functions, *tools.FUNCTIONS],
+            }
             try:
                 response = await backend.post(document)
             except httpx.HTTPError:

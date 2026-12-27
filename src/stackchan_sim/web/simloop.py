@@ -157,6 +157,7 @@ class SimLoop:
         self.head_fixed = False
         self.battery_level = 100
         self.battery_charging = False
+        self.screen_brightness = 100  # percent; AI_StackChan_Ex can change it
         self._occupied = 0  # number of activities that keep it from noticing others
 
         # Messages of external apps; kept over reset().
@@ -940,7 +941,7 @@ class SimLoop:
             listening=self.listening,
             monologue=self.monologue_at is not None,
             head_fixed=self.head_fixed,
-            brightness=self.brightness if self.is_product else 100,
+            brightness=self.brightness if self.is_product else self.screen_brightness,
             video_shown=self.video_shown and self.is_product,
             preview_shown=self._preview_until is not None and self.is_product,
             call=self._call() if self.is_product else None,

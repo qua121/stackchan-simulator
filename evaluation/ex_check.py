@@ -8,6 +8,7 @@ ArduinoJson 7.4、YAMLDuino、ESP32WebServer のコードから書いた。
 import argparse
 import datetime
 import json
+import queue
 import sys
 import threading
 import time
@@ -25,6 +26,7 @@ from stackchan_sim.web.ai.llm_openai import OpenAICompatChat
 HTTP = "HTTP API (AI_StackChan_Ex)"
 CONFIG = "設定 (AI_StackChan_Ex)"
 CHAT = "会話 (AI_StackChan_Ex)"
+MCP = "MCP サーバーへの接続 (AI_StackChan_Ex)"
 TOOL = "会話中のツール (AI_StackChan_Ex)"
 ITEMS = []
 
@@ -623,6 +625,149 @@ def tool_wakeword():
         got = [m["content"] for m in llm.bodies[-1]["messages"][4:]]
         return got == ["ウェイクワードを登録します。合図の後にウェイクワードを発声してください。", "ウェイクワードを有効化しました。",
                        "ウェイクワード#2を削除しました。"], got
+
+
+@item(TOOL, "タイマーの残り時間を吹き出しに出し、時間が来ると約6秒の音の間ほかの要求を待たせる", "AiStackChanMod.cpp idle, main.cpp alarm_tone")
+def tool_alarm():
+    llm = LLM(call("timer", time=3, action="alarm"), say("はい"))
+    with ex(llm, speed=1) as d:
+        chat(d)
+        first = d.wait_until(lambda s: s.speech_text, 3).speech_text
+        d.wait_until(lambda s: s.speech_text == "残り0秒", 5)
+        d.wait_until(lambda s: not s.speech_text, 3)
+        start = time.monotonic()
+        d.get("/inline")
+        took = time.monotonic() - start
+        return first in ("残り2秒", "残り1秒") and 5.5 < took < 6.5, (first, took)
+
+
+@item(TOOL, "shutdown のタイマーは「おやすみなさい。」を2秒出して電源を切り、応答しなくなる", "FunctionCall.cpp powerOffTimerCallback")
+def tool_shutdown():
+    llm = LLM(call("timer", time=2, action="shutdown"), say("はい"))
+    with ex(llm, speed=1) as d:
+        chat(d)
+        d.wait_until(lambda s: s.speech_text == "おやすみなさい。", 5)
+        start = time.monotonic()
+        d.wait_until(lambda s: not s.speech_text, 5)
+        took = time.monotonic() - start
+        answer = d.get("/inline")
+        return 1.8 < took < 2.4 and not answer, (took, answer)
+
+
+@item(TOOL, "タイマーがないのに変えようとすると、本体が落ちて再起動する", "FunctionCall.cpp timer_change, FreeRTOS timers.c (configASSERT)")
+def tool_no_timer():
+    llm = LLM(call("timer_change", time=5), say("はい"))
+    with ex(llm) as d:
+        answer = d.get("/chat?text=a")
+        after = parts(d.get("/inline"))[0]
+        chat(d, "b")
+        return not answer and after == 200 and len(llm.bodies[-1]["messages"]) == 4, (answer, after, llm.bodies[-1]["messages"])
+
+
+# ---- MCP サーバー -----------------------------------------------------------
+class McpServer:
+    """HTTP+SSE の MCP サーバー。"""
+
+    def __init__(self, tools):
+        self.messages = []
+        self.connections = 0
+        outboxes = []  # つなぐたびに新しくなる
+        mcp = self
+        results = {"initialize": {"capabilities": {}}, "tools/list": {"tools": tools},
+                   "tools/call": {"content": [{"type": "text", "text": "25度"}]}}
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                mcp.connections += 1
+                outbox = queue.Queue()
+                outboxes.append(outbox)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(b"event: endpoint\r\ndata: /messages/?session_id=1\r\n\r\n")
+                try:
+                    while True:
+                        data = json.dumps(outbox.get(timeout=3), ensure_ascii=False).encode()
+                        self.wfile.write(b"event: message\r\ndata: " + data + b"\r\n\r\n")
+                except (OSError, queue.Empty):
+                    pass
+
+            def do_POST(self):
+                message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                mcp.messages.append((self.path, message))
+                self.send_response(202)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                if message["method"] in results:
+                    outboxes[-1].put({"jsonrpc": "2.0", "id": message["id"], "result": results[message["method"]]})
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def entry(self, **changes):
+        return {"name": "m", "disabled": False, "url": "127.0.0.1", "port": self.server.server_port, **changes}
+
+
+SCHEMA = {"type": "object", "properties": {"place": {"type": "string"}}}
+
+
+def tool(name):
+    return {"name": name, "description": "説明 inputSchema", "inputSchema": SCHEMA, "outputSchema": {}, "_meta": {}, "title": "T"}
+
+
+def with_servers(d, *entries):
+    send_config(d, config(mcpServers=list(entries)))
+    d.post("/config/restart", "text/plain", "")
+    time.sleep(.5)
+
+
+@item(MCP, "MCP サーバーのツールを、自分のツールより前に、LLM の形に直して渡す", "MCPClient.cpp MCPClient, ChatGPT.cpp load_role")
+def mcp_tools():
+    llm, mcp = LLM(), McpServer([tool("weather")])
+    with ex(llm) as d:
+        with_servers(d, mcp.entry())
+        chat(d)
+        got = llm.bodies[0]["functions"]
+        want = {"name": "weather", "description": "説明 parameters", "parameters": SCHEMA, "title": "T"}
+        methods = [m["method"] for _, m in mcp.messages]
+        ok = got[0] == want and [f["name"] for f in got[1:]] == NAMES
+        return ok and methods == ["initialize", "notifications/initialized", "tools/list"], (got[0], methods)
+
+
+@item(MCP, "MCP のツールを呼び、応答の JSON をそのまま LLM に渡す", "MCPClient.cpp mcp_call_tool, FunctionCall.cpp exec_calledFunc")
+def mcp_call():
+    llm, mcp = LLM(call("weather", place="函館"), say("はい")), McpServer([tool("weather")])
+    with ex(llm) as d:
+        with_servers(d, mcp.entry())
+        chat(d)
+        result = llm.bodies[-1]["messages"][-1]
+        path, sent = mcp.messages[-1]
+        ok = json.loads(result["content"])["result"]["content"][0]["text"] == "25度" and result["name"] == "weather"
+        want = {"method": "tools/call", "params": {"name": "weather", "arguments": {"place": "函館"}}, "jsonrpc": "2.0", "id": 1}
+        return ok and sent == want and path == "/messages/?session_id=1" and mcp.connections == 2, (result, path, sent)
+
+
+@item(MCP, "使わない設定のサーバーにはつながず、つながらないサーバーがあっても会話できる", "MCPClient.cpp initMcpClientList, ChatGPT.cpp load_role")
+def mcp_off():
+    llm, mcp = LLM(), McpServer([tool("weather")])
+    with ex(llm) as d:
+        with_servers(d, mcp.entry(disabled=True), mcp.entry(port=1))
+        chat(d)
+        got = [f["name"] for f in llm.bodies[0]["functions"]]
+        return got == NAMES and not mcp.connections and d.said == "はい", got
+
+
+@item(MCP, "MCP サーバー1つのツールは20個まで", "MCPClient.h TOOLS_LIST_MAX")
+def mcp_many():
+    llm, mcp = LLM(), McpServer([tool(f"t{i}") for i in range(25)])
+    with ex(llm) as d:
+        with_servers(d, mcp.entry())
+        chat(d)
+        got = [f["name"] for f in llm.bodies[0]["functions"]]
+        return got == [f"t{i}" for i in range(20)] + NAMES, got
 
 
 def run_item(entry):

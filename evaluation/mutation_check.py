@@ -24,6 +24,10 @@ ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py", "live": "ex_live_check.
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/simloop.py", "_SPEECH_S_PER_CHARACTER * len(text))", "min(8.0, _SPEECH_S_PER_CHARACTER * len(text)))",
+     "detail", "長い文も終わりまで話し、文が倍なら時間も長い"),
+    (f"{SRC}/web/simloop.py", "_SPEECH_S_PER_CHARACTER * len(text))", "min(8.0, _SPEECH_S_PER_CHARACTER * len(text)))",
+     "ex", "/speech は、長い文でも話し終わるまで OK を返さない"),
     (f"{SRC}/web/m5stack_radio.py", "RECEIVER_IDS = range(1, 255)", "RECEIVER_IDS = range(1, 256)",
      "apps2", "番号は、受ける役が 1〜254、送る役が 0〜254 から選ぶ"),
     (f"{SRC}/web/simloop.py", "self.manual_tilt - math.radians(down)", "self.manual_tilt + math.radians(down)",

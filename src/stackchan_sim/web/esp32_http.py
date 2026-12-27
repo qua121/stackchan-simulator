@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from weakref import WeakKeyDictionary
 
 from uvicorn.protocols.http.auto import AutoHTTPProtocol
@@ -29,6 +30,8 @@ TURN = "stackchan.turn"
 
 _DATA_WAIT_S = 1.0
 _CLOSE_WAIT_S = 2.0
+_POLL_S = 0.02
+_HEADERS = (b"Content-Type", b"Content-Length", b"Connection")  # in this order
 _MAX_FORM_ARGS = 32
 _HEX = re.compile(rb"[0-9A-Fa-f]*")
 
@@ -167,29 +170,56 @@ class _Line:
 _lines: WeakKeyDictionary[ServerState, _Line] = WeakKeyDictionary()
 
 
+def _device_head(head: bytes, http10: bool) -> bytes:
+    """The status line and headers of an answer, as the device writes them."""
+    status, *lines = head.split(b"\r\n")
+    if http10:
+        status = status.replace(b"HTTP/1.1", b"HTTP/1.0", 1)
+    headers = {}
+    for line in lines:
+        name, _, value = line.partition(b":")
+        headers[name.title()] = value.strip()
+    ordered = [n for n in _HEADERS if n in headers]
+    ordered += [n for n in headers if n not in _HEADERS]
+    return b"\r\n".join([status, *(n + b": " + headers[n] for n in ordered)])
+
+
 class _DeviceTransport:
     """The connection as the device treats it.
+
+    It writes the headers in its own order and spelling.
 
     It leaves closing to the client for a while. In answers to HTTP/1.0 it writes that
     version, which uvicorn cannot.
     """
 
-    def __init__(self, transport: asyncio.Transport):
+    def __init__(self, transport: asyncio.Transport, is_free: Callable[[], bool]):
         self._transport = transport
+        self._is_free = is_free
         self._started = False
         self._closing: asyncio.TimerHandle | None = None
         self.http10 = False
 
     def write(self, data: bytes) -> None:
-        if self.http10 and not self._started and data.startswith(b"HTTP/1.1 "):
-            data = b"HTTP/1.0" + data[8:]
+        if not self._started:
+            head, end, body = data.partition(b"\r\n\r\n")
+            data = _device_head(head, self.http10) + end + body
         self._started = True
         self._transport.write(data)
 
     def close(self) -> None:
         if self._closing is None and not self._transport.is_closing():
-            loop = asyncio.get_running_loop()
-            self._closing = loop.call_later(_CLOSE_WAIT_S, self._transport.close)
+            self._close_after(_CLOSE_WAIT_S)
+
+    def _close_after(self, seconds: float) -> None:
+        loop = asyncio.get_running_loop()
+        self._closing = loop.call_later(seconds, self._close_if_free)
+
+    def _close_if_free(self) -> None:
+        if self._is_free():
+            self._transport.close()
+        else:
+            self._close_after(_POLL_S)
 
     def close_now(self) -> None:
         self.cancel()
@@ -216,7 +246,7 @@ class DeviceHttpProtocol(AutoHTTPProtocol):
 
     It deals with one connection at a time. A client that sends no request is dropped
     after a second, one that does not close after the answer after two; until then the
-    others wait.
+    others wait. While the robot speaks, it neither accepts nor drops any.
     """
 
     def __init__(self, config, server_state, *args, **kwargs) -> None:
@@ -228,6 +258,9 @@ class DeviceHttpProtocol(AutoHTTPProtocol):
         self._requested = False
         self._handling = False
         self._lost = False
+        self._accepted = False
+        state = getattr(config.app, "state", None)
+        self._sim = getattr(state, "sim", None)
         app = self.app
 
         async def device_app(scope, receive, send) -> None:
@@ -249,7 +282,7 @@ class DeviceHttpProtocol(AutoHTTPProtocol):
         self.app = device_app
 
     def connection_made(self, transport) -> None:
-        super().connection_made(_DeviceTransport(transport))
+        super().connection_made(_DeviceTransport(transport, self._is_free))
         self._line.join(self)
 
     def connection_lost(self, exc: Exception | None) -> None:
@@ -259,6 +292,9 @@ class DeviceHttpProtocol(AutoHTTPProtocol):
         self._lost = True
         # A request is handled even if its sender has left; it may be about to start.
         self.loop.call_soon(self._leave_unless_handling)
+
+    def _is_free(self) -> bool:
+        return self._sim is None or self._sim.is_free
 
     def _leave_unless_handling(self) -> None:
         if not self._handling:
@@ -277,7 +313,19 @@ class DeviceHttpProtocol(AutoHTTPProtocol):
         """Give up on a client that sends nothing more of its request for a while."""
         self._stop_timer()
         if self._turn.is_set() and not self._requested:
-            self._silence = self.loop.call_later(_DATA_WAIT_S, self.transport.close_now)
+            self._watch(_DATA_WAIT_S if self._accepted else 0.0)
+
+    def _watch(self, seconds: float) -> None:
+        self._silence = self.loop.call_later(seconds, self._drop_if_silent)
+
+    def _drop_if_silent(self) -> None:
+        if not self._is_free():
+            self._watch(_POLL_S)
+        elif self._accepted:
+            self.transport.close_now()
+        else:
+            self._accepted = True
+            self._watch(_DATA_WAIT_S)
 
     def _stop_timer(self) -> None:
         if self._silence is not None:

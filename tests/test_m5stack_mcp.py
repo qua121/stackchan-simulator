@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from stackchan_sim.web import contract, m5stack_mcp
+from stackchan_sim.web import contract, m5stack_mcp, m5stack_pictures
 from stackchan_sim.web.server import _dispatch
 from stackchan_sim.web.simloop import SimLoop
 
@@ -281,6 +281,17 @@ def test_photo_is_sent_to_the_vision_service() -> None:
 
     shown = _with_page(scenario, bodies)
     assert contract.MSG_PREVIEW_IMAGE in [m["type"] for m in shown]
+
+
+def test_an_answer_about_a_photo_may_not_take_too_long(monkeypatch) -> None:
+    monkeypatch.setattr(m5stack_pictures, "_MAX_ANSWER_S", 0.0)
+
+    async def scenario(sim: SimLoop, web: str) -> None:
+        sim.vision_service = (web + "/vision", "")
+        answer = await _use(sim, "self.camera.take_photo", question="?")
+        assert answer == "Image service response timed out"
+
+    _with_page(scenario, {"/vision": b"{}"})
 
 
 def test_snapshot_is_uploaded() -> None:

@@ -368,14 +368,16 @@ class RemoteClient:
             self._close_call()
             await self._answer(DataType.DECLINE_CALL)
         elif area == contract.AREA_END_CALL and sim.call_accepted_at is not None:
-            self._close_call()
+            self._close_call(clear=False)
             await self._answer(DataType.END_CALL)
 
-    def _close_call(self) -> None:
+    def _close_call(self, clear: bool = True) -> None:
+        """End the call. The device leaves the bubble if its own button ended it."""
         if self._sim.caller is None:
             return
         self._sim.caller = self._sim.call_accepted_at = None
-        self._sim.speech_text = ""
+        if clear:
+            self._sim.speech_text = ""
         self._start(self._sim.broadcast_state())
 
     async def _answer(self, kind: DataType) -> None:

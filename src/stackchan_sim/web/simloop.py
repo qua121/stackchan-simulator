@@ -56,6 +56,7 @@ _MAX_CATCH_UP_S = 0.25
 _SLEEP_AFTER_S = 300.0
 _SLEEPY_SPEED = 80
 _PREVIEW_S = 6.0
+_AFTER_SPEECH_S = 0.2  # AI_StackChan2 changes from the speaker to the microphone
 _SNAPSHOT_TIMEOUT_S = 3.0
 
 
@@ -104,6 +105,7 @@ class SimLoop:
         self.speech_text = ""
         self.speaking = False
         self._speech_until = 0.0
+        self._pause_ends = 0.0  # after an utterance
         self._spoken_text = ""
         self._keeps_bubble = False  # says it without showing it there
         self.last_speech = ""
@@ -354,6 +356,8 @@ class SimLoop:
             return self.voice_level
         if self._t >= self._speech_until:
             self.show_face("neutral", self.speech_text if self._keeps_bubble else "")
+            if self.firmware == contract.FIRMWARE_AI2 and not self.is_product:
+                self._pause_ends = self._t + _AFTER_SPEECH_S
             self._reactions.forget_expression(contract.EXPRESSION_NEUTRAL)
             return 0.0
         return 0.5 + 0.5 * math.sin(2.0 * math.pi * 8.0 * self._t)
@@ -558,7 +562,7 @@ class SimLoop:
         if (
             self._reactions.dizzy
             and not self._reacting
-            and self.mode != contract.MODE_MANUAL
+            and self.mode == contract.MODE_GAZE
         ):
             self._reactions.face_forward()  # the mode was changed meanwhile
         if self._reacting and not (self._reactions.active or self.head_is_moving):
@@ -578,10 +582,13 @@ class SimLoop:
         return read_head(*self.head_pose())
 
     def react_with_head(self, yaw: int, pitch: int, speed: int) -> None:
-        """Move for a reaction; gaze and idle mode go on after it."""
+        """Move for a reaction; gaze mode goes on after it."""
         spring = spring_for_speed(speed)
         if self.mode == contract.MODE_MANUAL:
             self.move_head(yaw, pitch, spring)
+            return
+        if self.mode == contract.MODE_IDLE:  # which goes on meanwhile
+            self._spring_to(yaw, pitch, spring)
             return
         if not self._reacting:
             self._restart_motion()
@@ -607,7 +614,7 @@ class SimLoop:
         move = self._idle_head.next_move(
             self._t, self.head_angles(), self.head_is_moving
         )
-        if move is not None:
+        if move is not None and not self._reactions.dizzy:
             yaw, pitch, speed = move
             self._spring_to(yaw, pitch, spring_for_speed(speed))
 
@@ -872,14 +879,19 @@ class SimLoop:
         while self.speaking and self._running:
             await asyncio.sleep(1.0 / contract.TELEMETRY_HZ)
 
+    @property
+    def is_free(self) -> bool:
+        """Whether the device's main loop goes on to the next request."""
+        if self.occupied or (self.speaking and self.voice_level is None):
+            return False
+        return self._t >= self._pause_ends
+
     async def wait_until_free(self) -> None:
         """Wait until it is silent and not occupied (or the loop is stopped).
 
         Speech from the server of a conversation does not keep it from anything.
         """
-        while self._running and (
-            self.occupied or (self.speaking and self.voice_level is None)
-        ):
+        while self._running and not self.is_free:
             await asyncio.sleep(1.0 / contract.TELEMETRY_HZ)
 
     def set_expression(self, index: int) -> None:
@@ -942,7 +954,7 @@ class SimLoop:
         self.expression = contract.EXPRESSION_NEUTRAL
         self.speech_text = ""
         self.speaking = False
-        self._speech_until = 0.0
+        self._speech_until = self._pause_ends = 0.0
         self.last_speech = self._spoken_text = ""
         self.monologue_at = None
         self.head_fixed = False

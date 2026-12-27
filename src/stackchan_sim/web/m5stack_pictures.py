@@ -8,6 +8,8 @@ picture, and a dashboard page has to be open for a snapshot, because pages draw 
 from __future__ import annotations
 
 import io
+import math
+import time
 from collections.abc import AsyncIterator, Iterable
 
 import httpx
@@ -24,6 +26,7 @@ MAC = "00:00:00:00:00:00"
 _PHOTO_QUALITY = 80
 _TIMEOUT_S = 15.0
 _MAX_ANSWER_BYTES = 64 * 1024
+_MAX_ANSWER_S = 30.0
 _MAX_IMAGE_BYTES = 8 * 1024 * 1024  # the memory of the CoreS3 (PSRAM)
 _HTTP_ERRORS = (httpx.HTTPError, httpx.InvalidURL, ValueError)
 _CONNECT_ERRORS = (
@@ -54,13 +57,21 @@ async def _chunks(parts: Iterable[bytes]) -> AsyncIterator[bytes]:
         yield part
 
 
-async def _read(response: httpx.Response, limit: int) -> bytes | None:
-    """The body, or None if it is longer than ``limit``."""
+async def _read(
+    response: httpx.Response, limit: int, seconds: float = math.inf
+) -> bytes | None:
+    """The body, or None if it is longer than ``limit``.
+
+    Raises TimeoutError if it goes on for more than ``seconds``.
+    """
+    ends = time.monotonic() + seconds
     data = bytearray()
     async for chunk in response.aiter_bytes():
         data += chunk
         if len(data) > limit:
             return None
+        if time.monotonic() >= ends:
+            raise TimeoutError
     return bytes(data)
 
 
@@ -95,7 +106,9 @@ async def take_photo(sim: SimLoop, question: str) -> str:
             if response.status_code != 200:
                 raise PictureError("Failed to upload photo")
             try:
-                answer = await _read(response, _MAX_ANSWER_BYTES)
+                answer = await _read(response, _MAX_ANSWER_BYTES, _MAX_ANSWER_S)
+            except TimeoutError as exc:
+                raise PictureError("Image service response timed out") from exc
             except httpx.HTTPError:
                 answer = None
     except _CONNECT_ERRORS as exc:

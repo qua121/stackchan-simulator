@@ -125,9 +125,9 @@ def test_others_wait_for_a_connection_until_it_is_closed(stackchan) -> None:
     host, port = stackchan.api_url.removeprefix("http://").split(":")
 
     def answer_time() -> float:
-        started = time.monotonic()
+        started = time.perf_counter()
         assert httpx.get(f"{stackchan.api_url}/inline", timeout=9).status_code == 200
-        return time.monotonic() - started
+        return time.perf_counter() - started
 
     assert answer_time() < 0.5
     with socket.create_connection((host, int(port)), timeout=5) as silent:

@@ -20,6 +20,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from stackchan_sim import controller, params, sim
+from stackchan_sim.console import print_safely
 from stackchan_sim.robot import StackchanRobot
 
 #: Windows、macOS、Linux によくある日本語フォント
@@ -39,6 +40,7 @@ def run(servo: str, kp: float, kv: float, t_from: float, t_to: float, dur: float
 
 
 def main() -> None:
+    print_safely()
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

@@ -69,9 +69,9 @@ async def start(app, port):
     return s, t
 
 async def until(cond, timeout=10):
-    t0 = time.monotonic()
+    t0 = time.perf_counter()
     while not cond():
-        if time.monotonic() - t0 > timeout: return False
+        if time.perf_counter() - t0 > timeout: return False
         await asyncio.sleep(.01)
     return True
 
@@ -122,8 +122,8 @@ async def ai2():
         async def voice(): return sim.voice == 5, sim.voice
         await item(A, "/speech の voice で声が変わる", "main.cpp:251-253", voice())
         async def blocks():
-            await h.get("/speech", params={"say": "あ" * 10}); t = time.monotonic()
-            await h.get("/inline"); d = time.monotonic() - t; return d > .8, f"{d:.2f}s"
+            await h.get("/speech", params={"say": "あ" * 10}); t = time.perf_counter()
+            await h.get("/inline"); d = time.perf_counter() - t; return d > .8, f"{d:.2f}s"
         await item(A, "発話中は次の要求を待たせる", "main.cpp loop()", blocks())
         async def anym():
             r = await h.post("/face", data={"expression": "5"}); return r.text == "OK" and sim.expression == 5
@@ -267,13 +267,13 @@ async def screen(U):
             await press("listen"); await until(lambda: sim.speech_text); await asyncio.sleep(.3); a = sim.expression, sim.speech_text, (await moved())[1] < .5
             await send(type="user_utterance", text="天気は"); await until(lambda: sim.last_speech == "はい"); b = asked[-1][1]
             await until(lambda: not sim.speaking); await press("listen"); await until(lambda: "御用" in sim.speech_text)
-            await send(type="user_utterance", text=""); await until(lambda: sim.expression == 4); t0 = time.monotonic(); c = sim.speech_text; await until(lambda: sim.expression == 0)
-            d = time.monotonic() - t0; return a == (1, "御用でしょうか？", True) and b == "天気は" and c == "聞き取れませんでした" and 1.8 < d < 2.3, (a, b, c, d)
+            await send(type="user_utterance", text=""); await until(lambda: sim.expression == 4); t0 = time.perf_counter(); c = sim.speech_text; await until(lambda: sim.expression == 0)
+            d = time.perf_counter() - t0; return a == (1, "御用でしょうか？", True) and b == "天気は" and c == "聞き取れませんでした" and 1.8 < d < 2.3, (a, b, c, d)
         await item(U, "画面の上を押して音声で会話", "main.cpp:1170-1215", listen())
         async def texts(area, seconds=2.6):
             """押した後の吹き出しの移り変わり。"""
-            await until(lambda: not sim.speaking); last = sim.speech_text; await press(area); end = time.monotonic() + seconds; got = []
-            while time.monotonic() < end:
+            await until(lambda: not sim.speaking); last = sim.speech_text; await press(area); end = time.perf_counter() + seconds; got = []
+            while time.perf_counter() < end:
                 await asyncio.sleep(.02)
                 if sim.speech_text != last: last = sim.speech_text; got.append(last)
             return got
@@ -366,7 +366,7 @@ async def talk(P):
 async def product():
     inbox, conns = [], []
     async def server(ws):
-        conns.append((time.monotonic(), ws, dict(ws.request.headers), ws.request.path))
+        conns.append((time.perf_counter(), ws, dict(ws.request.headers), ws.request.path))
         try:
             async for x in ws: inbox.append(x)
         except Exception: pass
@@ -377,9 +377,9 @@ async def product():
     srv = await serve(server, "127.0.0.1", PORT + 3)
     async def silence():
         """何も送ってこないサーバーにつないだ、別の本体。"""
-        log = []; start_ = time.monotonic()
+        log = []; start_ = time.perf_counter()
         async def note(x):
-            if x["type"] == "state" and (not log or log[-1][1] != x["toast"]): log.append((time.monotonic() - start_, x["toast"]))
+            if x["type"] == "state" and (not log or log[-1][1] != x["toast"]): log.append((time.perf_counter() - start_, x["toast"]))
         async def mute(ws):
             async for _ in ws:
                 await asyncio.sleep(2); await ws.send(frame(0x10)); break  # 最後に届いてから数える
@@ -546,12 +546,12 @@ async def product():
     async def bad(): await send(frame(4, b"{bad")); return await reply(frame(0x10), frame(0x11))
     await item(W, "壊れた JSON のあとも動く", "json_helper.cpp:131-135", bad())
     async def reconnect():
-        n = len(conns); t0 = time.monotonic(); await conns[-1][1].close(); ok = await until(lambda: len(conns) > n, 9)
+        n = len(conns); t0 = time.perf_counter(); await conns[-1][1].close(); ok = await until(lambda: len(conns) > n, 9)
         d = conns[-1][0] - t0; return ok and d < 1, f"{d:.2f}s"
     # 5秒は切断からではなく、前につなごうとした時から数える
     await item(W, "長くつながったあとに切れたら、すぐつなぎ直す", "startRemoteTask", reconnect())
     async def again():
-        n = len(conns); t0 = time.monotonic(); await conns[-1][1].close(); ok = await until(lambda: len(conns) > n, 9)
+        n = len(conns); t0 = time.perf_counter(); await conns[-1][1].close(); ok = await until(lambda: len(conns) > n, 9)
         d = conns[-1][0] - t0; return ok and 4 <= d <= 5.6, f"{d:.2f}s"
     await item(W, "つないだ直後に切れたら、5秒おきにつなぎ直す", "startRemoteTask", again())
 
@@ -613,8 +613,8 @@ async def product():
                 async with connect(f"ws://127.0.0.1:{PORT + 2}/ws", max_size=None) as w:
                     async for x in w:
                         x = json.loads(x)
-                        if x["type"] == "sound": got.append((round(time.monotonic() - t0, 1), x["name"], x["volume"]))
-            t0 = time.monotonic(); lt = asyncio.create_task(listen()); await asyncio.sleep(.3); t0 = time.monotonic()
+                        if x["type"] == "sound": got.append((round(time.perf_counter() - t0, 1), x["name"], x["volume"]))
+            t0 = time.perf_counter(); lt = asyncio.create_task(listen()); await asyncio.sleep(.3); t0 = time.perf_counter()
             await call("self.robot.create_reminder", duration_seconds=1); await asyncio.sleep(2); lt.cancel()
             return len(got) == 1 and .9 <= got[0][0] <= 1.3 and got[0][1:] == ("notification", 70), got
         await item(M, "リマインダーの通知音", "hal.cpp:196", chime())
@@ -695,17 +695,17 @@ async def product():
                 and [b"\xff\xd8" + q in x[1] for q, x in zip((b"80", b"30"), p)] == [True, True] and bad == {"code": -32603, "message": "Unexpected status code: 500"}, (g, bad)
         await item(M, "利用者向けツール self.screen.snapshot", user, snap())
         async def preview():
-            tool = "self.screen.preview_image"; await until(lambda: not seen[-1].get("preview_shown", True), 8); g = await call(tool, url=base + "/png"); t0 = time.monotonic()
+            tool = "self.screen.preview_image"; await until(lambda: not seen[-1].get("preview_shown", True), 8); g = await call(tool, url=base + "/png"); t0 = time.perf_counter()
             await until(lambda: seen[-1].get("preview_shown"), 1); image = next(x["image"] for x in reversed(seen) if x["type"] == "preview_image")
-            await until(lambda: seen[-1].get("preview_shown") is False, 8); d = time.monotonic() - t0; bad = await call(tool, url=base + "/gif")
+            await until(lambda: seen[-1].get("preview_shown") is False, 8); d = time.perf_counter() - t0; bad = await call(tool, url=base + "/gif")
             return defined(tool, {"url": {"type": "string"}}, True) and txt(g) == "true" and base64.b64decode(image.split(",")[1]) == png.getvalue() and abs(d - 6) < .3 and bad["code"] == -32603, (g, f"{d:.2f}s", bad)
         await item(M, "利用者向けツール self.screen.preview_image", user + ", stackchan_display.cc:417", preview())
         async def upgrade():
             tool = "self.upgrade_firmware"; p = users[tool]["inputSchema"]
             async def watch(kind, seconds):
-                g = txt(await call(tool, url=f"{base}/{kind}")); t0 = time.monotonic(); said = []
-                while time.monotonic() - t0 < seconds:
-                    if not said or said[-1][1] != sim.speech_text: said.append((round(time.monotonic() - t0, 1), sim.speech_text))
+                g = txt(await call(tool, url=f"{base}/{kind}")); t0 = time.perf_counter(); said = []
+                while time.perf_counter() - t0 < seconds:
+                    if not said or said[-1][1] != sim.speech_text: said.append((round(time.perf_counter() - t0, 1), sim.speech_text))
                     await asyncio.sleep(.01)
                 return g, said
             await call("self.robot.create_reminder", duration_seconds=600); g, bad = await watch("broken", 7.6); kept = len(sim.reminders.active); g2, good = await watch("firmware", 6.6)
@@ -861,9 +861,9 @@ async def pace():
         sim = SimLoop(ConnectionManager().broadcast, profile="m5stack")
         task = asyncio.create_task(sim.run())
         await asyncio.sleep(0.3)
-        t0, real0 = sim._t, time.monotonic()
+        t0, real0 = sim._t, time.perf_counter()
         await asyncio.sleep(5)
-        values.append((sim._t - t0) / (time.monotonic() - real0))
+        values.append((sim._t - t0) / (time.perf_counter() - real0))
         sim.stop()
         await task
     return {"実時間に対する時間の進み方": values}

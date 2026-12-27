@@ -38,8 +38,8 @@ def move(ws, *args, wait=1.3, **options):
 
 def peak(d, seconds):
     """この間の、左右の角度の最大。"""
-    end, most = time.monotonic() + seconds, -9999
-    while time.monotonic() < end:
+    end, most = time.perf_counter() + seconds, -9999
+    while time.perf_counter() < end:
         most = max(most, head(d)[0])
         time.sleep(.01)
     return most
@@ -47,8 +47,8 @@ def peak(d, seconds):
 
 def listen(ws, seconds):
     """この間に届いた電波。"""
-    end, got = time.monotonic() + seconds, []
-    while (left := end - time.monotonic()) > 0:
+    end, got = time.perf_counter() + seconds, []
+    while (left := end - time.perf_counter()) > 0:
         try:
             got.append(ws.recv(timeout=left))
         except TimeoutError:

@@ -113,9 +113,9 @@ def chat(d, text="質問"):
 @item(HTTP, "/speech は話し終わってから OK を返す", "WebAPI.cpp handle_speech, Robot.cpp speech")
 def speech_waits():
     with ex(speed=1) as d:
-        start = time.monotonic()
+        start = time.perf_counter()
         got = parts(d.get("/speech?say=" + "あ" * 10))
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         s = d.status()
         return got == (200, PLAIN, "OK") and took > .9 and not s.speaking and s.expression == "neutral", (got, took)
 
@@ -369,10 +369,10 @@ def config_secrets():
 def config_restart_time():
     with ex(speed=1) as d:
         d.post("/config/restart", "text/plain", "")
-        start = time.monotonic()
+        start = time.perf_counter()
         time.sleep(.5)
         d.get("/inline")
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         return 4 <= took < 7, took
 
 
@@ -381,9 +381,9 @@ def config_restart_time():
 def chat_empty():
     llm = LLM(say("あ" * 10))
     with ex(llm, speed=1) as d:
-        start = time.monotonic()
+        start = time.perf_counter()
         code, kind, body = chat(d)
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         return (code, kind) == (200, HTML) and body.endswith("</head><body></body>") and took > 1 and d.said == "あ" * 10, (body, took)
 
 
@@ -451,12 +451,12 @@ def failure(llm, text):
     with ex(llm) as d:
         seen = {}
         task = threading.Thread(target=lambda: seen.update(got=chat(d)))
-        start = time.monotonic()
+        start = time.perf_counter()
         task.start()
         s = d.wait_until(lambda s: s.expression == "sad", 5)
-        shown = time.monotonic()
+        shown = time.perf_counter()
         d.wait_until(lambda s: s.expression != "sad", 5)
-        took = time.monotonic() - shown
+        took = time.perf_counter() - shown
         task.join()
         chat(d, "次")
         kept = llm.bodies[-1]["messages"][4]
@@ -624,9 +624,9 @@ def tool_unknown():
 def tool_bad_args():
     answer = call("get_time")
     answer["choices"][0]["message"]["function_call"]["arguments"] = ""
-    start = time.monotonic()
+    start = time.perf_counter()
     got, _, _ = run_tool(answer)
-    return got["content"] == "エラーです" and time.monotonic() - start > 1, got
+    return got["content"] == "エラーです" and time.perf_counter() - start > 1, got
 
 
 @item(TOOL, "ツールを呼び続けると10回でやめ、何も話さない", "ChatGPT.cpp MAX_REQUEST_COUNT")
@@ -669,9 +669,9 @@ def tool_alarm():
         first = d.wait_until(lambda s: s.speech_text, 3).speech_text
         d.wait_until(lambda s: s.speech_text == "残り0秒", 5)
         d.wait_until(lambda s: not s.speech_text, 3)
-        start = time.monotonic()
+        start = time.perf_counter()
         d.get("/inline")
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         return first in ("残り2秒", "残り1秒") and 5.5 < took < 6.5, (first, took)
 
 
@@ -681,9 +681,9 @@ def tool_shutdown():
     with ex(llm, speed=1) as d:
         chat(d)
         d.wait_until(lambda s: s.speech_text == "おやすみなさい。", 5)
-        start = time.monotonic()
+        start = time.perf_counter()
         d.wait_until(lambda s: not s.speech_text, 5)
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         answer = d.get("/inline")
         return 1.8 < took < 2.4 and not answer, (took, answer)
 
@@ -716,9 +716,9 @@ def two_timers():
         chat(d)
         dash.press("next_page")
         time.sleep(1)
-        start = time.monotonic()
+        start = time.perf_counter()
         d.get("/inline")
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         return 4 < took < 6.5 and len(llm.bodies) == 4, took
 
 
@@ -755,9 +755,9 @@ class Dash:
 
     @staticmethod
     def wait(ready, timeout=5.0):
-        end = time.monotonic() + timeout
+        end = time.perf_counter() + timeout
         while not ready():
-            if time.monotonic() > end:
+            if time.perf_counter() > end:
                 raise TimeoutError
             time.sleep(.01)
 
@@ -788,9 +788,9 @@ def screen(llm=None, **options):
 
 def bubble(d, text, timeout=5):
     """この吹き出しになるまでの秒数。"""
-    start = time.monotonic()
+    start = time.perf_counter()
     d.wait_until(lambda s: s.speech_text == text, timeout)
-    return time.monotonic() - start
+    return time.perf_counter() - start
 
 
 @item(SCREEN, "起動すると「AI Stack-chan」と出て、/speech と /face では消えない", "AiStackChanMod.cpp init, Robot.cpp speech")
@@ -968,17 +968,17 @@ def timer_elsewhere():
         time.sleep(1)
         dash.press("previous_page")
         bubble(d, "")
-        start = time.monotonic()
+        start = time.perf_counter()
         d.get("/role_get")
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         return before == "A:- B:Test C:+" and 4.5 < took < 6.5, (before, took)
 
 
 def swing(d, seconds):
     """首の、正面からの最も大きなずれ (度)。"""
     home = d.status()
-    end, most = time.monotonic() + seconds, 0.0
-    while time.monotonic() < end:
+    end, most = time.perf_counter() + seconds, 0.0
+    while time.perf_counter() < end:
         s = d.status()
         most = max(most, abs(s.pan_deg), abs(s.tilt_deg - home.tilt_deg))
         time.sleep(.01)
@@ -1019,8 +1019,8 @@ def head_rhythm():
         dash.say("こんにちは")
         d.wait_until(lambda s: s.speech_text == "考え中…", 3)
         samples = []
-        end = time.monotonic() + 5.5
-        while time.monotonic() < end:
+        end = time.perf_counter() + 5.5
+        while time.perf_counter() < end:
             s = d.status()
             samples.append((s.t, s.pan_deg, s.tilt_deg))
             time.sleep(.01)
@@ -1080,7 +1080,7 @@ class McpServer:
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 mcp.connections += 1
-                mcp.times.append(("sse", time.monotonic()))
+                mcp.times.append(("sse", time.perf_counter()))
                 outbox = queue.Queue()
                 outboxes.append(outbox)
                 self.send_response(200)
@@ -1098,7 +1098,7 @@ class McpServer:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 message = json.loads(body)
                 mcp.raw.append(body.decode())
-                mcp.times.append((message["method"], time.monotonic()))
+                mcp.times.append((message["method"], time.perf_counter()))
                 mcp.messages.append((self.path, message))
                 self.send_response(202)
                 self.send_header("Content-Length", "0")
@@ -1206,10 +1206,10 @@ def mcp_timing():
     with ex(speed=1) as d:
         send_config(d, config(mcpServers=[mcp.entry()]))
         d.post("/config/restart", "text/plain", "")
-        start = time.monotonic()
+        start = time.perf_counter()
         Dash.wait(lambda: len(mcp.times) == 4, 6)
         d.get("/role_get")
-        ready = time.monotonic()
+        ready = time.perf_counter()
         at = dict(mcp.times)
         got = [at["sse"] - start, at["notifications/initialized"] - at["initialize"], ready - at["tools/list"]]
         return .8 < got[0] < 2 and .28 < got[1] < .45 and 3.1 < got[2] < 4.3, [round(x, 2) for x in got]

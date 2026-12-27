@@ -29,7 +29,7 @@ from .web.compat import create_compat_app
 from .web.esp32_http import DeviceHttpProtocol
 from .web.contract import FIRMWARES, Status
 from .web.device_memory import DeviceMemory
-from .web.listening import address, listen
+from .web.listening import address, listen, run_precisely
 from .web.server import ConnectionManager, create_app
 from .web.simloop import SimLoop
 
@@ -156,14 +156,14 @@ class Emulator:
             for app, http in zip(self._apps, ("auto", DeviceHttpProtocol))
         ]
         self._thread = threading.Thread(
-            target=lambda: asyncio.run(self._serve(sockets)),
+            target=lambda: run_precisely(self._serve(sockets)),
             name="stackchan-emulator",
             daemon=True,
         )
         self._thread.start()
-        deadline = time.monotonic() + _START_TIMEOUT_S
+        deadline = time.perf_counter() + _START_TIMEOUT_S
         while not all(server.started for server in self._servers):
-            if not self._thread.is_alive() or time.monotonic() > deadline:
+            if not self._thread.is_alive() or time.perf_counter() > deadline:
                 self.stop()
                 raise RuntimeError("エミュレータを起動できませんでした")
             time.sleep(_POLL_S)
@@ -239,9 +239,9 @@ class Emulator:
 
         Raises ``TimeoutError`` after ``timeout`` real seconds.
         """
-        deadline = time.monotonic() + timeout
+        deadline = time.perf_counter() + timeout
         while not condition(status := self.status()):
-            if time.monotonic() > deadline:
+            if time.perf_counter() > deadline:
                 raise TimeoutError(
                     f"{timeout:g} 秒待っても条件を満たしませんでした。現在の状態: {status}"
                 )

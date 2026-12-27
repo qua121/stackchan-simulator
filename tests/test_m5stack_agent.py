@@ -320,7 +320,7 @@ def test_only_some_speech_is_kept() -> None:
         for _ in range(40):
             await server.ws.send(b"sound")
         await asyncio.sleep(0.1)
-        left = server.agent._playing_until - time.monotonic()
+        left = server.agent._playing_until - time.perf_counter()
         assert 1.2 < left < 1.4  # 22 packets of 60 ms and the one that is played
 
     _talk(scenario)

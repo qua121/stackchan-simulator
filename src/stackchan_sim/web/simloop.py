@@ -216,14 +216,14 @@ class SimLoop:
         """
         self._running = True
         period = 1.0 / contract.TELEMETRY_HZ
-        last = time.monotonic()
+        last = time.perf_counter()
         next_frame = last + period
         longest = max(period, _MAX_CATCH_UP_S / self._speed)
         owed = 0.0  # real time not simulated yet, less than one physics step
         try:
             while self._running:
-                await asyncio.sleep(max(0.0, next_frame - time.monotonic()))
-                now = time.monotonic()
+                await asyncio.sleep(max(0.0, next_frame - time.perf_counter()))
+                now = time.perf_counter()
                 next_frame = max(next_frame + period, now)
                 self._frame_s = min(now - last, longest)
                 last = now

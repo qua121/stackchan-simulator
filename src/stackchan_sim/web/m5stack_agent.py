@@ -258,7 +258,7 @@ class AgentClient:
         """Press the face: start a conversation, interrupt speech, or end it."""
         if self._sim.conversation == contract.CONVERSATION_ACTIVATING:
             return  # the screen takes presses only after its first "Standby"
-        now = time.monotonic()
+        now = time.perf_counter()
         if self._sim.reminders.notices or now - self._last_press < _PRESS_INTERVAL_S:
             return  # a notice covers the face
         self._last_press = now
@@ -267,7 +267,7 @@ class AgentClient:
 
     async def hear(self, opus: bytes) -> None:
         """Pass on one packet of sound from a page's microphone."""
-        self._last_sound = time.monotonic()
+        self._last_sound = time.perf_counter()
         self._record(opus)
 
     def _record(self, opus: bytes) -> None:
@@ -367,9 +367,9 @@ class AgentClient:
         await self._send_raw(json.dumps(hello, separators=(",", ":")))
         self._start(self._receive(ws))
         # Even if the server hangs up meanwhile.
-        end = time.monotonic() + _HELLO_TIMEOUT_S
+        end = time.perf_counter() + _HELLO_TIMEOUT_S
         while not self._hello:
-            if time.monotonic() >= end:
+            if time.perf_counter() >= end:
                 await self._show_error(TIMEOUT_TEXT)
                 return
             await asyncio.sleep(0.005)
@@ -422,7 +422,7 @@ class AgentClient:
             self._show_face("neutral")
             if not self._recording:
                 self._stop_microphone()
-                if self._playing_until <= time.monotonic():
+                if self._playing_until <= time.perf_counter():
                     await self._start_listening()
                 self._microphone = self._start(self._listen())
         else:
@@ -459,13 +459,13 @@ class AgentClient:
     async def _listen(self) -> None:
         """Tell the server to listen once the speech has been played; then send sound."""
         if not self._recording:
-            await asyncio.sleep(max(self._playing_until - time.monotonic(), 0.0))
+            await asyncio.sleep(max(self._playing_until - time.perf_counter(), 0.0))
             await self._start_listening()
-        next_frame = time.monotonic()
+        next_frame = time.perf_counter()
         while True:
             next_frame += _FRAME_S
-            await asyncio.sleep(max(next_frame - time.monotonic(), 0.0))
-            if time.monotonic() - self._last_sound > _MIC_GAP_S:
+            await asyncio.sleep(max(next_frame - time.perf_counter(), 0.0))
+            if time.perf_counter() - self._last_sound > _MIC_GAP_S:
                 self._record(_SILENCE)
 
     # -- messages ------------------------------------------------------------ #
@@ -543,8 +543,8 @@ class AgentClient:
         if self._sim.conversation != contract.CONVERSATION_SPEAKING or not opus:
             return
         sample_rate, frame_ms = self._server_audio
-        start = max(self._playing_until, time.monotonic())
-        if start - time.monotonic() > _MAX_QUEUED_SPEECH * frame_ms / 1000:
+        start = max(self._playing_until, time.perf_counter())
+        if start - time.perf_counter() > _MAX_QUEUED_SPEECH * frame_ms / 1000:
             return
         self._playing_until = start + frame_ms / 1000
         await self._sim.play_audio(opus, sample_rate)

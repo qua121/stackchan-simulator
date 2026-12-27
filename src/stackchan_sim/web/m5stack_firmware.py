@@ -86,7 +86,7 @@ async def _download(sim: SimLoop, url: str) -> bytes | None:
         sim.main_task.schedule(show)
 
     data = bytearray()
-    shown = time.monotonic()
+    shown = time.perf_counter()
     recent = 0
     try:
         async with (
@@ -99,9 +99,9 @@ async def _download(sim: SimLoop, url: str) -> bytes | None:
             async for chunk in response.aiter_raw():
                 data += chunk
                 recent += len(chunk)
-                if time.monotonic() - shown >= _PROGRESS_PERIOD_S:
+                if time.perf_counter() - shown >= _PROGRESS_PERIOD_S:
                     report()
-                    shown, recent = time.monotonic(), 0
+                    shown, recent = time.perf_counter(), 0
     except Exception:  # an odd address fails in many ways; none may stop the device
         _log.warning("ファームウェアを受け取れませんでした", exc_info=True)
         return None

@@ -126,9 +126,9 @@ def test_simulation_keeps_up_with_real_time(speed: int) -> None:
         sim = SimLoop(slow_broadcast, speed=speed)
         task = asyncio.create_task(sim.run())
         await asyncio.sleep(0.1)
-        simulated, real = sim._t, time.monotonic()
+        simulated, real = sim._t, time.perf_counter()
         await asyncio.sleep(1.0)
-        pace = (sim._t - simulated) / (time.monotonic() - real)
+        pace = (sim._t - simulated) / (time.perf_counter() - real)
         sim.stop()
         await task
         return pace

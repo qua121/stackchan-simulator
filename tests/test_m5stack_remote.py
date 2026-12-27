@@ -285,9 +285,9 @@ def test_retry_time_counts_from_the_last_attempt(sim, monkeypatch) -> None:
         times: asyncio.Queue = asyncio.Queue()
 
         async def server(ws) -> None:
-            times.put_nowait(time.monotonic())
+            times.put_nowait(time.perf_counter())
             await asyncio.sleep(connected_for)
-            times.put_nowait(time.monotonic())
+            times.put_nowait(time.perf_counter())
 
         async with serve(server, "127.0.0.1", 0) as listening:
             port = listening.sockets[0].getsockname()[1]

@@ -46,6 +46,9 @@ uv run python scripts/run_gaze_demo.py --headless  # 数値サマリのみ
 uv run pytest
 ```
 
+macOS では、ビューアを開く2つ（`run_gui_manual.py` と、`--headless` のない `run_gaze_demo.py`）を、
+`uv run python` の代わりに `uv run mjpython` で起動します（MuJoCo の決まりです）。
+
 上記の CLI スクリプトの出力は、サーバーの動作の記録を除いて日本語です。`run_pd_demo.py` はグラフの
 ラベルも日本語で描画します（パソコンに入っている日本語フォントを使用）。
 

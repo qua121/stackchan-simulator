@@ -187,7 +187,7 @@ class RemoteClient:
                             ok=False,
                         )
                 # Counted from the last attempt, not from the loss of the connection.
-                wait = self._last_attempt + _RETRY_S - time.monotonic()
+                wait = self._last_attempt + _RETRY_S - time.perf_counter()
                 await asyncio.sleep(max(wait, _RETRY_CHECK_S))
         finally:
             for task in self._tasks:
@@ -205,7 +205,7 @@ class RemoteClient:
                 proxy=proxy_for(url),
             )
         finally:
-            self._last_attempt = time.monotonic()
+            self._last_attempt = time.perf_counter()
         async with connection as ws:
             _log.info("遠隔操作サーバーに接続しました: %s", self._server_url)
             hello = '{"type":"hello", "msg":"Hello from StackChan!"}'
@@ -214,7 +214,7 @@ class RemoteClient:
             self._sim.traffic.add(
                 CHANNEL_REMOTE, "サーバーに接続しました", response=hello
             )
-            self._last_heard = time.monotonic()
+            self._last_heard = time.perf_counter()
             self._ws = ws
             try:
                 await self._receive(ws)
@@ -244,12 +244,12 @@ class RemoteClient:
             await asyncio.sleep(_TICK_S)
             messages, self._queue = self._queue, []
             for data, over_lan in messages:
-                self._last_heard = time.monotonic()
+                self._last_heard = time.perf_counter()
                 if isinstance(data, bytes):
                     await self._reply(self._carry_out(data, over_lan), over_lan)
-            silence = time.monotonic() - self._last_heard
+            silence = time.perf_counter() - self._last_heard
             if self._ws is not None and silence > _HEARTBEAT_TIMEOUT_S:
-                self._last_heard = time.monotonic()
+                self._last_heard = time.perf_counter()
                 _log.warning("サーバーから 10 秒間、何も届いていません")
                 self._start(self._show_toast("Heartbeat Timeout"))
             await self._send_picture()
@@ -282,13 +282,13 @@ class RemoteClient:
     async def _send_picture(self) -> None:
         """Send a picture if one is due, to the app itself if possible."""
         period = _CAMERA_PERIOD_VIDEO_S if self._sim.video_shown else _CAMERA_PERIOD_S
-        if not self._camera_on or time.monotonic() - self._last_picture < period:
+        if not self._camera_on or time.perf_counter() - self._last_picture < period:
             return
         yaw, pitch = (angle / 10 for angle in read_head(*self._sim.head_pose()))
         jpeg = draw_picture(self._sim.t, yaw, pitch)
         if not await self._lan.send(DataType.JPEG, jpeg):
             await self._send_to_server(encode(DataType.JPEG, jpeg))
-        self._last_picture = time.monotonic()
+        self._last_picture = time.perf_counter()
 
     def _log_message(
         self, data: bytes, reply: bytes | str | None, over_lan: bool, ok: bool = True

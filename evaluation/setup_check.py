@@ -197,11 +197,11 @@ def unknown():
 @item("続けて届いた命令は、50 ミリ秒に1つずつ順に処理する", BLE + "AppConfigServerWorker::onRunning, update")
 def one_by_one():
     with setup() as (d, _), Phone(d) as p:
-        start = time.monotonic()
+        start = time.perf_counter()
         for i in range(20):
             p.write(CONFIG, {"cmd": "handshake" if i % 2 else "getWifiStatus"})
         got = [p.state()["type"] for _ in range(20)]
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         return got == [3, 4] * 10 and .8 < took < 1.7, (got, took)
 
 

@@ -8,6 +8,10 @@ import numpy as np
 
 from .robot import StackchanRobot
 
+_VIEWER_PERIOD_S = 1 / 60
+#: Most simulated time (s) to catch up on at once; after a longer delay it lags behind.
+_MAX_CATCH_UP_S = 0.25
+
 
 def rollout(
     robot: StackchanRobot,
@@ -54,13 +58,16 @@ def launch_viewer(
     import mujoco.viewer
 
     with mujoco.viewer.launch_passive(robot.model, robot.data) as viewer:
-        start = time.time()
+        behind = 0.0  # real time not simulated yet
+        last = time.perf_counter()
         while viewer.is_running():
-            step_start = time.time()
-            if control is not None:
-                control(robot, time.time() - start)
-            robot.step()
+            now = time.perf_counter()
+            behind = min(behind + now - last, _MAX_CATCH_UP_S)
+            last = now
+            while behind >= robot.dt:
+                if control is not None:
+                    control(robot, robot.data.time)
+                robot.step()
+                behind -= robot.dt
             viewer.sync()
-            dt = robot.dt - (time.time() - step_start)
-            if dt > 0:
-                time.sleep(dt)
+            time.sleep(_VIEWER_PERIOD_S)

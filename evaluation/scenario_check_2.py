@@ -28,7 +28,7 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 ROOT = Path(__file__).resolve().parents[1]
-now = time.monotonic
+now = time.perf_counter
 PROCS: list[subprocess.Popen] = []
 TMP = tempfile.TemporaryDirectory(prefix="stackchan-check2-")
 

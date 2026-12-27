@@ -18,10 +18,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from stackchan_sim.console import print_safely
 from stackchan_sim.web import listening, m5stack_relay
 
 
 def main() -> None:
+    print_safely()
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

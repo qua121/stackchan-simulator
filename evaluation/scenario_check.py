@@ -31,7 +31,7 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 ROOT = Path(__file__).resolve().parents[1]
-now = time.monotonic
+now = time.perf_counter
 PROCS: list[subprocess.Popen] = []
 MEMORY = tempfile.TemporaryDirectory()  # 電源を切っても残る値
 AREAS = {"E": "続けた操作 (AI_StackChan2)", "S": "続けた操作 (遠隔操作)", "M": "続けた操作 (MCP)"}

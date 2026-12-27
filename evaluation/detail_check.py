@@ -195,9 +195,9 @@ async def gave_up():
 @item(AI2, "1つの接続で1つの要求に答えて切る", "ESP32WebServer.cpp _prepareHeader, handleClient (相手が切るのを2秒待つ)")
 async def one_each():
     with Device(speed=20) as d:
-        start = time.monotonic()
+        start = time.perf_counter()
         got = d.ask("GET /inline", timeout=3, stay=True)
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         return "connection: close" in got.lower() and 1.9 < took < 2.5, round(took, 2)
 
 
@@ -212,13 +212,13 @@ async def headers():
 async def timers_wait():
     with Device() as d:
         host, port = d.api_url.removeprefix("http://").split(":")
-        start = time.monotonic()
+        start = time.perf_counter()
         with socket.create_connection((host, int(port)), timeout=9) as stays:
             stays.sendall("GET /speech?say={} HTTP/1.1\r\nHost: x\r\n\r\n".format("あ" * 25).encode())  # 3 秒
             while b"OK" not in stays.recv(4096)[-2:]:
                 pass
             stays.recv(1)
-            closed = time.monotonic() - start
+            closed = time.perf_counter() - start
         d.get("/speech?say=" + "い" * 25)
         with socket.create_connection((host, int(port)), timeout=9) as late:
             time.sleep(1.7)
@@ -243,9 +243,9 @@ async def pause():
     with Device() as d:
         d.get("/speech?say=a")
         d.wait_until(lambda s: not s.speaking)
-        start = time.monotonic()
+        start = time.perf_counter()
         d.get("/face?expression=5")
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         return 0.12 < took < 0.35, round(took, 2)
 
 
@@ -263,12 +263,12 @@ async def pages():
 @item(AI2, "画面の右を押すと、音が鳴り終わる0.5秒後に表情が変わり、1秒後に話す", "main.cpp sw_tone, report_batt_level")
 async def beep():
     with Device() as d, connect(d.dashboard_url.replace("http", "ws") + "/ws") as ws:
-        start = time.monotonic()
+        start = time.perf_counter()
         ws.send(json.dumps({"type": "press", "area": "battery"}))
         d.wait_until(lambda s: s.expression == "happy", timeout=5)
-        face = time.monotonic() - start
+        face = time.perf_counter() - start
         d.wait_until(lambda s: s.speaking, timeout=5)
-        speech = time.monotonic() - start
+        speech = time.perf_counter() - start
         return 0.45 < face < 0.75 and 1.45 < speech < 1.8, (round(face, 2), round(speech, 2))
 
 
@@ -677,13 +677,13 @@ async def reboot_tool():
     async with Talk() as t:
         await t.connect()
         t.sim.create_reminder(600, "x", False)
-        start = time.monotonic()
+        start = time.perf_counter()
         await t.call("self.reboot")
         await asyncio.wait_for(t.ws.wait_closed(), 5)
-        closed = time.monotonic() - start
+        closed = time.perf_counter() - start
         while t.sim.reminders.active:
             await asyncio.sleep(0.01)
-        restarted = time.monotonic() - start
+        restarted = time.perf_counter() - start
         got = t.replies(), round(closed, 1), round(restarted, 1)
         return got[0] == [] and 0.9 < closed < 1.3 and 1.9 < restarted < 2.4, got
 
@@ -693,13 +693,13 @@ async def reboot_message():
     async with Talk() as t:
         await t.connect()
         t.sim.create_reminder(600, "x", False)
-        start = time.monotonic()
+        start = time.perf_counter()
         await t.ws.send('{"type":"system","command":"reboot"}')
         await asyncio.wait_for(t.ws.wait_closed(), 5)
-        closed, kept = time.monotonic() - start, len(t.sim.reminders.active)
+        closed, kept = time.perf_counter() - start, len(t.sim.reminders.active)
         while t.sim.reminders.active:
             await asyncio.sleep(0.01)
-        restarted = time.monotonic() - start
+        restarted = time.perf_counter() - start
         return closed < 0.3 and kept == 1 and 0.9 < restarted < 1.4, (round(closed, 1), kept, round(restarted, 1))
 
 
@@ -813,14 +813,14 @@ async def any_case():
 async def upgrade_in_talk():
     async with Talk() as t:
         await t.connect()
-        start = time.monotonic()
+        start = time.perf_counter()
         await t.call("self.upgrade_firmware", url="http://127.0.0.1:1/x")
         texts = []
-        while t.sim.conversation != "idle" and time.monotonic() - start < 12:
+        while t.sim.conversation != "idle" and time.perf_counter() - start < 12:
             if t.sim.speech_text not in texts[-1:]:
                 texts.append(t.sim.speech_text)
             await asyncio.sleep(0.01)
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         got = texts[-1], t.sim.speech_text, t.replies(), round(took, 1)
         return got[:3] == ("Upgrade failed", "", []) and 6.8 < took < 7.6, got
 
@@ -838,7 +838,7 @@ class Config:
             headers = {k.lower(): v for k, v in (line.split(": ", 1) for line in head[1:] if line)}
             body = await reader.readexactly(int(headers.get("content-length", 0)))
             path = head[0].split()[1]
-            self.asked.append((time.monotonic(), path, headers, body.decode()))
+            self.asked.append((time.perf_counter(), path, headers, body.decode()))
             if path.endswith("/activate"):
                 status, reply = (self.activate.pop(0) if len(self.activate) > 1 else self.activate[0]), {}
             else:
@@ -895,8 +895,8 @@ class Booted:
         self.server.close()
 
     async def wait(self, condition, seconds):
-        end = time.monotonic() + seconds
-        while not condition() and time.monotonic() < end:
+        end = time.perf_counter() + seconds
+        while not condition() and time.perf_counter() < end:
             await asyncio.sleep(0.01)
         return condition()
 

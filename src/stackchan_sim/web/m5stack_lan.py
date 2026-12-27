@@ -130,7 +130,7 @@ class LanLink:
             for host in hosts:
                 if await self._use(f"ws://{host}:{port}/ws"):
                     break
-            wait = self._attempted + _RETRY_S - time.monotonic()
+            wait = self._attempted + _RETRY_S - time.perf_counter()
             with contextlib.suppress(TimeoutError):  # at once if there is a new one
                 await asyncio.wait_for(self._announced.wait(), max(wait, 0.0))
 
@@ -148,7 +148,7 @@ class LanLink:
         except (OSError, ValueError, WebSocketException):  # TimeoutError is an OSError
             return False
         finally:
-            self._attempted = time.monotonic()
+            self._attempted = time.perf_counter()
         async with ws:
             _log.info("アプリに直接つながりました: %s", url)
             self._session = secrets.randbits(63)

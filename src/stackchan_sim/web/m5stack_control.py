@@ -96,7 +96,7 @@ class Control:
 
     def motion_arrived(self) -> None:
         """Note the time of a command for the head, even if it can't be read."""
-        now = time.monotonic()
+        now = time.perf_counter()
         self.sync_angle = now - self._last_motion > _ANGLE_SYNC_S
         self._last_motion = now
 

@@ -33,7 +33,7 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 ROOT = Path(os.environ.get("STACKCHAN_ROOT") or Path(__file__).parents[1]).resolve()
-now = time.monotonic
+now = time.perf_counter
 PROCS: list[subprocess.Popen] = []
 TMP = tempfile.TemporaryDirectory(prefix="stackchan-check4-")
 

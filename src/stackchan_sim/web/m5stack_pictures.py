@@ -65,13 +65,13 @@ async def _read(
 
     Raises TimeoutError if it goes on for more than ``seconds``.
     """
-    ends = time.monotonic() + seconds
+    ends = time.perf_counter() + seconds
     data = bytearray()
     async for chunk in response.aiter_bytes():
         data += chunk
         if len(data) > limit:
             return None
-        if time.monotonic() >= ends:
+        if time.perf_counter() >= ends:
             raise TimeoutError
     return bytes(data)
 

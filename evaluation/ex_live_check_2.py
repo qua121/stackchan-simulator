@@ -244,9 +244,9 @@ def start_timeout():
     with live(server, speed=5) as (d, dash, _):
         dash.press("listen")
         wait(lambda: "session.start" in server.kinds())
-        start = time.monotonic()
+        start = time.perf_counter()
         wait(lambda: "session.close" in server.kinds(), 6)
-        took = (time.monotonic() - start) * 5
+        took = (time.perf_counter() - start) * 5
         return 13 < took < 20, took
 
 
@@ -277,9 +277,9 @@ def again():
 @item(CONNECT, "60秒のあいだ会話の文字が届かなければ、会話を終える", "GPTLive.cpp processSessionLifecycle (SESSION_IDLE_TIMEOUT_MS)")
 def idle():
     with live(talking=True, speed=10) as (d, dash, server):
-        start = time.monotonic()
+        start = time.perf_counter()
         wait(lambda: "session.close" in server.kinds(), 9)
-        took = (time.monotonic() - start) * 10
+        took = (time.perf_counter() - start) * 10
         return 53 < took < 75, took
 
 
@@ -424,9 +424,9 @@ def memory_next():
 def mic_flow():
     with live(talking=True, speed=1) as (d, dash, server):
         time.sleep(.5)
-        before, start = len(server.audio), time.monotonic()
+        before, start = len(server.audio), time.perf_counter()
         time.sleep(3)
-        rate = (len(server.audio) - before) / (time.monotonic() - start)
+        rate = (len(server.audio) - before) / (time.perf_counter() - start)
         return {len(a) for a in server.audio} == {960} and 42 < rate < 58, (rate, {len(a) for a in server.audio})
 
 
@@ -435,10 +435,10 @@ def mic_same():
     with live(talking=True, speed=1) as (d, dash, server):
         time.sleep(.3)
         sent = [3000 + 100 * i for i in range(40)]
-        start = time.monotonic()
+        start = time.perf_counter()
         for i, value in enumerate(sent):
             mic(dash, pcm16([value] * 480))
-            time.sleep(max(0.0, start + .02 * (i + 1) - time.monotonic()))
+            time.sleep(max(0.0, start + .02 * (i + 1) - time.perf_counter()))
         time.sleep(.8)
         samples = struct.unpack(f"<{sum(map(len, server.audio)) // 2}h", b"".join(server.audio))
         got = [v for v, last in zip(samples, (0, *samples)) if v and v != last]
@@ -491,9 +491,9 @@ def speaking():
         before = d.status().speaking
         voice(server, tone(2))
         d.wait_until(lambda s: s.speaking, 3)
-        start = time.monotonic()
+        start = time.perf_counter()
         d.wait_until(lambda s: not s.speaking, 5)
-        took = time.monotonic() - start
+        took = time.perf_counter() - start
         return not before and 1.4 < took < 2.7, (before, took)
 
 
@@ -650,9 +650,9 @@ def mcp_timeout():
 
     mcp.server.RequestHandlerClass = Quiet
     with with_mcp(mcp, speed=20) as (d, dash, server):
-        start = time.monotonic()
+        start = time.perf_counter()
         got = error(ask(server, "weather", {"place": "函館"}, "c1", 5))
-        took = (time.monotonic() - start) * 20
+        took = (time.perf_counter() - start) * 20
         return got.startswith("MCP request timed out") and 26 < took < 48, (got, took)
 
 
@@ -681,9 +681,9 @@ def alarm_ends():
     with live(talking=True, speed=5) as (d, dash, server):
         ask(server, "timer", {"time": 10, "action": "alarm"}, "c1")
         wait(lambda: left(dash) is not None)
-        start = time.monotonic()
+        start = time.perf_counter()
         wait(lambda: dash.panel == "", 5)
-        took = (time.monotonic() - start) * 5
+        took = (time.perf_counter() - start) * 5
         time.sleep(.3)
         got = took, d.status().speech_text, server.kinds()
         return 7 < took < 14 and got[1:] == (TALKING, ["session.start", "response.item.create"]), got

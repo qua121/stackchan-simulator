@@ -65,12 +65,16 @@ export class Voice {
     this._start(buffer);
   }
 
+  setGain(gain) {
+    if (this._gain) this._gain.gain.value = gain;
+  }
+
   playPcm({ pcm, sample_rate: rate, gain }) {
     if (!this.playing) return;
     const samples = new Int16Array(toBytes(pcm).buffer);
     const buffer = this._context.createBuffer(1, samples.length, rate);
     buffer.getChannelData(0).set(Float32Array.from(samples, (s) => s / 32768));
-    this._gain.gain.value = gain;
+    this.setGain(gain);
     this._start(buffer);
   }
 

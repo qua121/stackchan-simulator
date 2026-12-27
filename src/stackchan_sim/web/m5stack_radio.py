@@ -34,8 +34,8 @@ from .traffic import CHANNEL_RADIO, Body
 _log = logging.getLogger("uvicorn.error")
 
 CHANNELS = range(1, 14)
-RECEIVER_IDS = range(1, 256)
-TARGET_IDS = range(256)  # 0 is everybody
+RECEIVER_IDS = range(1, 255)
+TARGET_IDS = range(255)  # 0 is everybody
 
 _PACKET_SIZE = 8
 _SEND_PERIOD_S = 0.05
@@ -107,7 +107,7 @@ class EspNowApp(RadioApp):
             raise ValueError("チャンネルは 1〜13 です")
         self._is_receiver = role == contract.ESPNOW_RECEIVER
         if robot_id not in (RECEIVER_IDS if self._is_receiver else TARGET_IDS):
-            raise ValueError("番号は、受信側では 1〜255、送信側では 0〜255 です")
+            raise ValueError("番号は、受信側では 1〜254、送信側では 0〜254 です")
         self._channel = channel
         self._id = robot_id
         self._stations: dict[WebSocket, int] = {}  # and their channels

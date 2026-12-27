@@ -115,6 +115,18 @@ def last_id():
         return at(ignored, START) and at(own, (500, 700)) and at(everyone, (-500, 300)), (ignored, own, everyone)
 
 
+@item(ESPNOW, "番号は、受ける役が 1〜254、送る役が 0〜254 から選ぶ", "app_espnow_ctrl.cpp start_advanced_page")
+def ids():
+    got = []
+    for role, number in (("receiver", 0), ("receiver", 254), ("receiver", 255), ("sender", 0), ("sender", 254), ("sender", 255)):
+        try:
+            with app("espnow", espnow_role=role, espnow_id=number):
+                got.append(True)
+        except ValueError:
+            got.append(False)
+    return got == [False, True, False, True, True, False], got
+
+
 @item(ESPNOW, "16ビットの端の角度は、符号を保って動ける範囲の端に止まる",
       "app_espnow_ctrl.cpp handle_received_data (int16_t) / servo.cpp update_angle_anim_target / hal_servo.cpp servo_init")
 def limits():

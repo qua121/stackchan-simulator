@@ -76,7 +76,7 @@ def main() -> None:
                     metavar="N", help="espnow のチャンネル (1〜13。既定は %(default)s)")
     ap.add_argument("--espnow-id", type=int, default=1, choices=m5stack_radio.TARGET_IDS,
                     metavar="N", help="espnow の自分の番号。送る側では相手の番号で、0 は全員 "
-                                      "(0〜255。既定は %(default)s)")
+                                      "(0〜254。既定は %(default)s)")
     ap.add_argument("--wifi", action="append", nargs="+", metavar="VALUE",
                     help="setup で見つかる Wi-Fi。名前、パスワード (ないときは \"\")、不具合の順。"
                          f"不具合は {'、'.join(m5stack_wifi.FAULTS)} か理由の番号 (1〜255)。"
@@ -91,7 +91,7 @@ def main() -> None:
                     help="設定を残さず、初期値で起動する")
     args = ap.parse_args()
     if args.espnow_role == contract.ESPNOW_RECEIVER and args.espnow_id == 0:
-        ap.error("受ける側の --espnow-id は 1〜255 です")
+        ap.error("受ける側の --espnow-id は 1〜254 です")
     networks = [_wifi_network(ap, *values) for values in args.wifi or []]
     if args.app == contract.APP_SETUP and not networks:
         networks = [m5stack_wifi.WifiNetwork("stackchan-test", "password")]

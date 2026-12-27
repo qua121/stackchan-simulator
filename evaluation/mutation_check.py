@@ -24,6 +24,8 @@ ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py", "live": "ex_live_check.
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/m5stack_radio.py", "RECEIVER_IDS = range(1, 255)", "RECEIVER_IDS = range(1, 256)",
+     "apps2", "番号は、受ける役が 1〜254、送る役が 0〜254 から選ぶ"),
     (f"{SRC}/web/simloop.py", "self.manual_tilt - math.radians(down)", "self.manual_tilt + math.radians(down)",
      "ex", "保存した首の中心とずれは、次の起動から効く。角度が増えると右と下を向く"),
     (f"{SRC}/web/ai_stackchan_ex/config.py", '"M5_SCS": (150, 90),', '"M5_SCS": (150, 150),',

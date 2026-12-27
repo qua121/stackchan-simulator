@@ -191,13 +191,29 @@ uv run python scripts/run_web_dashboard.py --chat-url ws://サーバー/xiaozhi/
 `Standby`、`Listening...`、`Speaking...` なら、LED と口もその状態になります。`--chat-token` を付けると、認証の
 文字列を送ります。
 
+実機は、起動時に設定サーバーへ本体の情報を送り、会話サーバーの接続先を受け取ります。自作の設定サーバーを
+試すときは、`--chat-url` の代わりにその URL を指定します。指定しない限り、外部の設定サーバーには
+問い合わせません。
+
+```sh
+uv run python scripts/run_web_dashboard.py --chat-config-url http://サーバー/xiaozhi/ota/
+```
+
+答えの `websocket` の `url`、`token`、`version`（音の形式）、`activation` の `challenge`、`firmware` の
+`force` を実機と同じように使います。答えがないときは10秒後から、間隔を倍にしながら10回まで聞きます。
+
 実機と違う点:
 
-- 接続先を直接指定します。実機は設定用のサーバーから接続先を受け取り、MQTT も使います。その登録や
-  認証には対応していないため、公式の会話サーバーにはつながりません。
+- MQTT には対応していません。設定サーバーが MQTT も返すと実機はそちらを選びますが、シミュレータは
+  WebSocket を使い、警告を出します。
+- 設定サーバーが登録の番号（`activation` の `code`）を返すと、実機は設定アプリで起動し直します。シミュレータは
+  番号を画面に出します。登録してから顔を押すと、もう一度問い合わせます。
+- 設定サーバーに送る情報のうち、MAC アドレスは 0 だけで、版は `0.0.0-simulator` です。新しい版が返っても、`force` が
+  なければ更新しません。`server_time` で時計を合わせることもしません。
 - マイクと声はブラウザで扱い、WebCodecs のあるブラウザ（Chrome、Edge など）が必要です。「マイクの
   音を送る」を選ばないと、無音を送ります。
-- 声での呼びかけ（ウェイクワード）と、サーバーからの通知（`notify`）には対応していません。
+- 声での呼びかけ（ウェイクワード）には対応していません。サーバーからの通知（`notify`）は、実機でも WebSocket では
+  再生されません（待機中だけの機能で、そのとき WebSocket は閉じています）。
 - 遠隔操作（`--server-url`）とは同時に使えません。実機でも、どちらか一方のアプリだけが動きます。
 
 ### M5Stack 製品版の遠隔操作
@@ -615,6 +631,7 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 | `src/stackchan_sim/ik.py` | 2 自由度 注視 逆運動学（解析解） |
 | `src/stackchan_sim/idle.py` | 待機中の首の動き（AI_StackChan2 の動作を参考） |
 | `src/stackchan_sim/web/m5stack_agent.py` | M5Stack 製品版の会話サーバーへの接続（本体側） |
+| `src/stackchan_sim/web/m5stack_activation.py` | 会話サーバーの接続先を設定サーバーに聞く手順（本体側） |
 | `src/stackchan_sim/web/m5stack_main.py` | M5Stack 製品版の、仕事を順番に処理する部分 |
 | `src/stackchan_sim/web/m5stack_lan.py` | 製品版の遠隔操作で、アプリと直接つなぐ接続 |
 | `src/stackchan_sim/web/m5stack_pictures.py` | 製品版の MCP ツールのうち、画像を送る、表示するもの |

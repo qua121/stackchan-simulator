@@ -21,7 +21,8 @@ from .simloop import SimLoop
 _log = logging.getLogger("uvicorn.error")
 
 UPGRADING_TEXT = "System is upgrading..."
-VERSION_TEXT = "New version (Manual upgrade)"
+VERSION_TEXT = "New version "
+_MANUAL = "(Manual upgrade)"
 SUCCESS_TEXT = "Upgrade successful, rebooting..."
 FAILED_TEXT = "Upgrade failed"
 
@@ -107,7 +108,8 @@ async def _download(sim: SimLoop, url: str) -> bytes | None:
     return bytes(data)
 
 
-async def _upgrade(sim: SimLoop, url: str) -> None:
+async def upgrade(sim: SimLoop, url: str, version: str = "") -> None:
+    """Download the firmware and restart, or show for a while that it failed."""
     sim.upgrading = True
     sim.hang_up()  # noticed only when this is over
     sim.wake_up()
@@ -115,7 +117,7 @@ async def _upgrade(sim: SimLoop, url: str) -> None:
     sim.show_face("neutral")
     sim.alert(UPGRADING_TEXT, contract.SOUND_UPGRADE)
     await asyncio.sleep(_NOTICE_S)
-    sim.speech_text = VERSION_TEXT
+    sim.speech_text = VERSION_TEXT + (version or _MANUAL)
     await asyncio.sleep(_BEFORE_DOWNLOAD_S)
     image = await _download(sim, url)
     if image is None or not await asyncio.to_thread(is_firmware, image):
@@ -132,7 +134,7 @@ async def _upgrade(sim: SimLoop, url: str) -> None:
 
 def upgrade_firmware(sim: SimLoop, url: str) -> bool:
     """Start the upgrade; like on the device, the result only shows on the screen."""
-    sim.main_task.schedule(functools.partial(_upgrade, sim, url))
+    sim.main_task.schedule(functools.partial(upgrade, sim, url))
     return True
 
 

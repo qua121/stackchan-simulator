@@ -2,7 +2,7 @@
 
     uv run python scripts/run_web_dashboard.py [--host H] [--port P]
         [--profile {report,m5stack,rt,cad}]
-        [--server-url URL | --chat-url URL | --app {espnow,dance,setup}]
+        [--server-url URL | --chat-url URL | --chat-config-url URL | --app {espnow,dance,setup}]
         [--espnow-role {receiver,sender}] [--espnow-channel N] [--espnow-id N]
         [--wifi SSID [PASSWORD [FAULT]]]
         [--chat-token TOKEN] [--no-browser]
@@ -10,7 +10,8 @@
 
 M5Stack 製品版の MCP ツールも /mcp で使えます。--server-url を付けると、製品版の本体として
 遠隔操作サーバーに接続します。--chat-url を付けると、画面を押したときに会話サーバー
-(xiaozhi の WebSocket) に接続します。--app を付けると、製品版の無線のアプリを開き、電波の代わりの
+(xiaozhi の WebSocket) に接続します。--chat-config-url では、その接続先を起動時に設定サーバーへ
+問い合わせます。--app を付けると、製品版の無線のアプリを開き、電波の代わりの
 WebSocket (/radio/espnow か /radio/ble) で命令を受けます。setup の周りの Wi-Fi は
 --wifi で決めます。
 """
@@ -57,7 +58,7 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--profile", choices=params.MASS_PROFILES,
                     help="起動時の機体構成 (m5stack は M5Stack 製品版。既定は report、"
-                         "--server-url、--chat-url、--app を付けたときは m5stack)")
+                         "--server-url、--chat-url、--chat-config-url、--app を付けたときは m5stack)")
     server = ap.add_mutually_exclusive_group()  # the device opens one app at a time
     server.add_argument("--server-url",
                         help="M5Stack 製品版の本体として接続する遠隔操作サーバー "
@@ -65,6 +66,9 @@ def main() -> None:
     server.add_argument("--chat-url",
                         help="M5Stack 製品版の本体として接続する会話サーバー "
                              "(例: ws://127.0.0.1:8000/xiaozhi/v1/)")
+    server.add_argument("--chat-config-url",
+                        help="会話サーバーの接続先を教える設定サーバー。起動時に、本体と同じ手順で"
+                             "問い合わせる (例: http://127.0.0.1:8002/xiaozhi/ota/)")
     server.add_argument("--app", choices=contract.PRODUCT_APPS,
                         help="M5Stack 製品版で開く無線のアプリ "
                              "(espnow は ESP-NOW の遠隔操作、dance は BLE のダンス、"
@@ -82,7 +86,8 @@ def main() -> None:
                          f"不具合は {'、'.join(m5stack_wifi.FAULTS)} か理由の番号 (1〜255)。"
                          "繰り返して指定できる")
     ap.add_argument("--chat-token", default="",
-                    help="会話サーバーに送る認証の文字列 (ないときは送らない)")
+                    help="会話サーバーに送る認証の文字列 (ないときは送らない。"
+                         "設定サーバーが文字列を返したら、そちらを使う)")
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--memory-file", type=Path, default=MEMORY_FILE,
                     help="音量、声、役割、本体の名前を次の起動まで残すファイル "
@@ -106,12 +111,14 @@ def main() -> None:
 
     manager = ConnectionManager()
     profile = args.profile or (
-        "m5stack" if args.server_url or args.chat_url or args.app else "report"
+        "m5stack" if args.server_url or args.chat_url or args.chat_config_url or args.app else "report"
     )
     memory = DeviceMemory(None if args.no_memory else args.memory_file)
     sim = SimLoop(manager.broadcast, profile=profile, memory=memory)
     remote = RemoteClient(sim, args.server_url) if args.server_url else None
-    agent = AgentClient(sim, args.chat_url, args.chat_token) if args.chat_url else None
+    agent = None
+    if args.chat_url or args.chat_config_url:
+        agent = AgentClient(sim, args.chat_url or "", args.chat_token, args.chat_config_url or "")
     radio = None
     if args.app:
         radio = m5stack_apps.create_app(sim, args.app, role=args.espnow_role,

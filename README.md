@@ -656,10 +656,9 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 
 - **顔は 3D ヘッドの本体モニターに表示**されます（組み立て後の実機のように一体表示。
   独立した顔パネルは廃止）。[m5stack-avatar](https://github.com/meganetaaan/m5stack-avatar)
-  の既定フェイス（白パーツ/黒背景・塗り円の目＋自動瞬き・矩形の口・矩形の眉・呼吸・
-  表情）に忠実な 320×240 オフスクリーン描画を、頭部前面のスクリーン面にテクスチャと
-  して貼っています。m5stack-avatar のソースコードや画像アセットは含まず、概念に基づく
-  独自実装の近似です。
+  の既定の顔と同じ位置、大きさ、動きで 320×240 に描き、頭部前面のスクリーン面に
+  貼っています。表情ごとの飾り（ハート、汗、怒りの印、縦の線、泡）も出ます。
+  m5stack-avatar のソースコードや画像アセットは含みません。
 - **視線モード**を GUI で切替できます（追従＝pan/tilt 連動／サッケード＝本家風ランダム
   ／両立）。
 - **音声対話**: 「音声を再生」で発話テキストをブラウザ読み上げ（口パク連動）、
@@ -762,4 +761,4 @@ pytest を使わない場合は、`with Emulator() as stackchan:`
 - AI_StackChan2（[robo8080](https://github.com/robo8080/AI_StackChan2)） — 互換
   API の挙動参考。
 - m5stack-avatar（[meganetaaan](https://github.com/meganetaaan/m5stack-avatar)） —
-  顔表現の概念参考。
+  顔の位置、大きさ、動きの参考。

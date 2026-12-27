@@ -103,6 +103,18 @@ class StackchanRobot:
         self.data.ctrl[self.pan_aid] = pan
         self.data.ctrl[self.tilt_aid] = tilt
 
+    def free_pan(self) -> None:
+        """Let the pan joint turn on and on, beyond its range."""
+        self.model.jnt_limited[self.pan_jid] = 0
+        self.model.actuator_ctrllimited[self.pan_aid] = 0
+
+    def unwind_pan(self) -> float:
+        """Count whole turns off the pan angle; returns by how much it changed (rad)."""
+        change = -2 * np.pi * round(self.pan / (2 * np.pi))
+        self.data.qpos[self.pan_qadr] += change
+        self.data.ctrl[self.pan_aid] += change
+        return change
+
     def step(self, n: int = 1) -> None:
         for _ in range(n):
             mujoco.mj_step(self.model, self.data)

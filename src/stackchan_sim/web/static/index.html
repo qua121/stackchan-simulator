@@ -145,8 +145,11 @@
             <button class="btn" id="monologue-btn" aria-pressed="false">独り言</button>
             <button class="btn" id="head-btn" aria-pressed="false">首を正面に固定</button>
             <button class="btn" id="battery-btn">電池残量を話す</button>
+            <button class="btn" data-ex-area="wakeword">ウェイクワードの切り替え</button>
+            <button class="btn" data-ex-area="wakeword_new">ウェイクワードを登録</button>
+            <button class="btn" data-ex-area="wakeword_voice">ウェイクワードを話す</button>
           </div>
-          <p class="hint" id="ai2-hint">独り言は 40〜69 秒おきに LLM を呼び出します。首の固定は待機モードで効きます。</p>
+          <p class="hint" id="ai2-hint">独り言は 40〜69 秒おきに LLM を呼び出します。首の固定は待機モードで効きます。声は聞き分けません。「ウェイクワードを話す」が、登録した言葉を話したことになります。</p>
           <div id="ex-controls" hidden>
             <div class="screen-buttons">
               <button class="btn" data-ex-area="previous_page">前のページ（右へはじく）</button>

@@ -17,7 +17,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
 from . import contract
-from .esp32_http import CLOSE, KNOWN_METHODS, Args, Unreadable, read_args
+from .esp32_http import CLOSE, KNOWN_METHODS, TURN, Args, Unreadable, read_args
 from .simloop import SimLoop
 from .traffic import CHANNEL_HTTP, LogHttp
 
@@ -108,6 +108,8 @@ class _DeviceServer:
             return
         body = _Body(receive)
         await body.read()  # before the wait, as its sender may leave meanwhile
+        if turn := scope.get("extensions", {}).get(TURN):
+            await turn()
         async with self._lock:
             await self._sim.wait_until_free()
             await body.read()

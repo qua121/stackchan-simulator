@@ -501,7 +501,7 @@ function bindControls() {
   for (const [btn, area] of [[dom.monologueBtn, 'monologue'], [dom.headBtn, 'head'], [dom.batteryBtn, 'battery']]) {
     btn.addEventListener('click', () => wsSend({ type: 'press', area }));
   }
-  for (const btn of dom.exControls.querySelectorAll('[data-ex-area]')) {
+  for (const btn of document.querySelectorAll('[data-ex-area]')) {
     btn.addEventListener('click', () => wsSend({ type: 'press', area: btn.dataset.exArea }));
   }
   const sendBattery = () => wsSend({

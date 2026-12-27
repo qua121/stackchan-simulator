@@ -15,6 +15,21 @@ SIZE = (320, 240)
 _STREAM_QUALITY = 20
 _BARS = ("#c0c0c0", "#c0c000", "#00c0c0", "#00c000", "#c000c0", "#c00000", "#0000c0")
 _MARK_PX_PER_S = 40
+_MAX_PIXELS = 4_000_000  # a limit of this simulator, not of the device
+
+
+def can_show(jpeg: bytes) -> bool:
+    """Whether the device can decode the picture, which has to be a baseline JPEG."""
+    try:
+        with Image.open(io.BytesIO(jpeg), formats=["JPEG"]) as picture:
+            if picture.info.get("progressive"):
+                return False
+            if picture.width * picture.height > _MAX_PIXELS:
+                return False
+            picture.load()
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        return False
+    return True
 
 
 def draw_picture(

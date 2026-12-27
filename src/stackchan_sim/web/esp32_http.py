@@ -10,9 +10,12 @@ that cannot be read gets no answer at all.
 
 from __future__ import annotations
 
+import asyncio
 import re
+from weakref import WeakKeyDictionary
 
 from uvicorn.protocols.http.auto import AutoHTTPProtocol
+from uvicorn.server import ServerState
 
 Args = list[tuple[str, str]]
 
@@ -21,7 +24,11 @@ KNOWN_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 BODY_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 #: Name of the ASGI extension that closes the connection without an answer.
 CLOSE = "stackchan.close"
+#: Name of the ASGI extension that waits until the device deals with the connection.
+TURN = "stackchan.turn"
 
+_DATA_WAIT_S = 1.0
+_CLOSE_WAIT_S = 2.0
 _MAX_FORM_ARGS = 32
 _HEX = re.compile(rb"[0-9A-Fa-f]*")
 
@@ -137,18 +144,63 @@ def read_args(
     return [*split_args(query), ("plain", _text(body.partition(b"\0")[0]))]
 
 
-class _Http10Transport:
-    """Answers with the status line of HTTP/1.0, which uvicorn cannot."""
+class _Line:
+    """The connections of a server: the device deals with one until that has ended."""
 
-    def __init__(self, transport):
+    def __init__(self) -> None:
+        self._waiting: list[DeviceHttpProtocol] = []
+
+    def join(self, connection: DeviceHttpProtocol) -> None:
+        self._waiting.append(connection)
+        if len(self._waiting) == 1:
+            connection.begin_turn()
+
+    def leave(self, connection: DeviceHttpProtocol) -> None:
+        if connection not in self._waiting:
+            return
+        was_first = self._waiting[0] is connection
+        self._waiting.remove(connection)
+        if was_first and self._waiting:
+            self._waiting[0].begin_turn()
+
+
+_lines: WeakKeyDictionary[ServerState, _Line] = WeakKeyDictionary()
+
+
+class _DeviceTransport:
+    """The connection as the device treats it.
+
+    It leaves closing to the client for a while. In answers to HTTP/1.0 it writes that
+    version, which uvicorn cannot.
+    """
+
+    def __init__(self, transport: asyncio.Transport):
         self._transport = transport
         self._started = False
+        self._closing: asyncio.TimerHandle | None = None
+        self.http10 = False
 
     def write(self, data: bytes) -> None:
-        if not self._started and data.startswith(b"HTTP/1.1 "):
+        if self.http10 and not self._started and data.startswith(b"HTTP/1.1 "):
             data = b"HTTP/1.0" + data[8:]
         self._started = True
         self._transport.write(data)
+
+    def close(self) -> None:
+        if self._closing is None and not self._transport.is_closing():
+            loop = asyncio.get_running_loop()
+            self._closing = loop.call_later(_CLOSE_WAIT_S, self._transport.close)
+
+    def close_now(self) -> None:
+        self.cancel()
+        self._transport.close()
+
+    def cancel(self) -> None:
+        if self._closing is not None:
+            self._closing.cancel()
+
+    def is_closing(self) -> bool:
+        return self._closing is not None or self._transport.is_closing()
 
     def __getattr__(self, name: str):
         return getattr(self._transport, name)
@@ -161,21 +213,79 @@ class DeviceHttpProtocol(AutoHTTPProtocol):
     close a connection without an answer. It answers one request per connection, in the
     HTTP version of the request, and treats HEAD and unknown methods as GET: these get a
     body too.
+
+    It deals with one connection at a time. A client that sends no request is dropped
+    after a second, one that does not close after the answer after two; until then the
+    others wait.
     """
 
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(self, config, server_state, *args, **kwargs) -> None:
+        super().__init__(config, server_state, *args, **kwargs)
         self._request_line: bytes | None = b""  # None once it was passed on
+        self._line = _lines.setdefault(server_state, _Line())
+        self._turn = asyncio.Event()
+        self._silence: asyncio.TimerHandle | None = None
+        self._requested = False
+        self._handling = False
+        self._lost = False
         app = self.app
 
-        async def closable(scope, receive, send) -> None:
-            if scope["type"] == "http":
-                scope.setdefault("extensions", {})[CLOSE] = self.transport.close
-            await app(scope, receive, send)
+        async def device_app(scope, receive, send) -> None:
+            if scope["type"] != "http":
+                await app(scope, receive, send)
+                return
+            self._stop_timer()
+            self._requested = self._handling = True
+            extensions = scope.setdefault("extensions", {})
+            extensions[CLOSE] = self.transport.close_now
+            extensions[TURN] = self._turn.wait
+            try:
+                await app(scope, receive, send)
+            finally:
+                self._handling = False
+                if self._lost:
+                    self._line.leave(self)
 
-        self.app = closable
+        self.app = device_app
+
+    def connection_made(self, transport) -> None:
+        super().connection_made(_DeviceTransport(transport))
+        self._line.join(self)
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        self._stop_timer()
+        self.transport.cancel()
+        super().connection_lost(exc)
+        self._lost = True
+        # A request is handled even if its sender has left; it may be about to start.
+        self.loop.call_soon(self._leave_unless_handling)
+
+    def _leave_unless_handling(self) -> None:
+        if not self._handling:
+            self._line.leave(self)
+
+    def shutdown(self) -> None:
+        super().shutdown()
+        if self.transport.is_closing():
+            self.transport.close_now()
+
+    def begin_turn(self) -> None:
+        self._turn.set()
+        self._expect_data()
+
+    def _expect_data(self) -> None:
+        """Give up on a client that sends nothing more of its request for a while."""
+        self._stop_timer()
+        if self._turn.is_set() and not self._requested:
+            self._silence = self.loop.call_later(_DATA_WAIT_S, self.transport.close_now)
+
+    def _stop_timer(self) -> None:
+        if self._silence is not None:
+            self._silence.cancel()
+            self._silence = None
 
     def data_received(self, data: bytes) -> None:
+        self._expect_data()
         if self._request_line is not None:
             data = self._request_line + data
             if b"\n" not in data and len(data) < 65536:
@@ -186,8 +296,7 @@ class DeviceHttpProtocol(AutoHTTPProtocol):
             method, space, target = line.partition(b" ")
             if space and method.decode("latin-1") not in KNOWN_METHODS:
                 line = b"GET " + target
-            if line.rstrip().endswith(b"HTTP/1.0"):
-                self.transport = _Http10Transport(self.transport)
+            self.transport.http10 = line.rstrip().endswith(b"HTTP/1.0")
             line = b"".join(
                 bytes([c]) if c < 0x80 else b"%%%02X" % c for c in line
             )

@@ -32,7 +32,7 @@ from websockets.exceptions import WebSocketException
 
 from ..m5stack_motion import read_head, spring_for_speed
 from . import contract
-from .m5stack_camera import draw_picture
+from .m5stack_camera import can_show, draw_picture
 from .m5stack_control import Control, ints, parse_color, read_json
 from .m5stack_lan import LanLink, parse_endpoint, send_in_time
 from .m5stack_pictures import MAC
@@ -56,7 +56,6 @@ _SEND_TIMEOUT_S = 1.0
 _TICK_S = 0.02
 _CAMERA_PERIOD_S = 0.35
 _CAMERA_PERIOD_VIDEO_S = 0.7  # while showing received pictures
-_JPEG_START = b"\xff\xd8"
 _BUBBLE_S = 6.0
 _TOAST_S = 12.0
 _SPEAKING_S = 2.0
@@ -335,7 +334,7 @@ class RemoteClient:
                 self._sim.speech_text = ""
                 self._start(self._sim.broadcast_state())
         elif kind == DataType.JPEG:
-            if payload.startswith(_JPEG_START):
+            if can_show(payload):
                 self._start(self._sim.set_video_frame(payload))
         elif kind == DataType.APP_LAN_ADDRESS:
             if endpoint := parse_endpoint(payload):

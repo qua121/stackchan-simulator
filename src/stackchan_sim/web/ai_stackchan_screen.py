@@ -1,12 +1,12 @@
-"""Touch screen of the AI_StackChan2 firmware: the four areas that do something.
+"""Touch screen and buttons of the AI_StackChan2 firmware.
 
 Written for this project from the observable behaviour of ``robo8080/AI_StackChan2``
 (3022de6, ``main.cpp``): the top starts a voice conversation, the left edge toggles
 talking to itself, the right edge says the battery level and the middle keeps the head
-facing forward.
+facing forward. Button A switches the wake word on and off, button B registers one.
 
-Not modelled: the wake word (buttons A and B) and the sound of the beep when an area is
-pressed. The time it takes is.
+Voices are not told apart: contract.AREA_WAKEWORD_VOICE stands for the user saying the
+registered word. The sound of the beep is not modelled; the time it takes is.
 """
 
 from __future__ import annotations
@@ -23,6 +23,10 @@ from .simloop import SimLoop
 LISTENING_TEXT = "御用でしょうか？"
 RECORDED_TEXT = "わかりました"  # while the speech is recognised
 NOT_HEARD_TEXT = "聞き取れませんでした"
+WAKE_WORD_ON_TEXT = "ウェイクワード有効"
+WAKE_WORD_OFF_TEXT = "ウェイクワード無効"
+REGISTERING_TEXT = "ウェイクワード登録開始"
+REGISTERED_TEXT = "ウェイクワード登録終了"
 MONOLOGUE_ON_TEXT = "独り言始めます。"
 MONOLOGUE_OFF_TEXT = "独り言やめます。"
 #: What it asks itself, as if the user had said it.
@@ -35,11 +39,19 @@ MONOLOGUE_TOPICS = (
 _BEEP_S = 0.5  # the device waits for its beep; not for the middle area
 _ANNOUNCE_S = 1.0  # happy face before an announcement
 _NOT_HEARD_S = 2.0
+_REGISTER_BEEPS_S = 1.5
+_TURN_FORWARD_S = 0.5  # before it asks for the wake word
+_PLAYBACK_S = 1.0  # it repeats the new wake word, however long that is
+_NOTICE_S = 1.0
 _MONOLOGUE_S = (40, 69)
 _POLL_S = 0.05
 # The device records for 3.75 s. Here the browser decides when the user has finished;
 # this only ends the wait if its answer never comes.
 _LISTEN_TIMEOUT_S = 15.0
+
+_WAKE_WORD_AREAS = (
+    contract.AREA_WAKEWORD, contract.AREA_WAKEWORD_NEW, contract.AREA_WAKEWORD_VOICE,
+)
 
 
 class Screen:
@@ -52,6 +64,11 @@ class Screen:
         self._chat = chat
         self._rng = rng or random.Random()
         self._heard: asyncio.Future[str] | None = None  # while listening
+        self._wake_word_on = False
+        # The number of utterances when registering a wake word began: the next one
+        # cancels it. None unless registering.
+        self._registering_at: int | None = None
+        sim.on_reset.append(self._forget_wake_word)
 
     async def press(self, area: str) -> None:
         """Do what the area does. Like the device, a busy robot does not notice."""
@@ -66,17 +83,18 @@ class Screen:
             sim.head_fixed = not sim.head_fixed
             await sim.broadcast_state()
             return
-        if area == contract.AREA_LISTEN and sim.speaking:
+        if sim.speaking and area in (contract.AREA_LISTEN, contract.AREA_WAKEWORD_VOICE):
+            return
+        if area in _WAKE_WORD_AREAS:
+            with sim.occupy():
+                await self._use_wake_word(area)
             return
         if area == contract.AREA_LISTEN:  # an answer may come during the beep
             self._heard = asyncio.get_running_loop().create_future()
         with sim.occupy():
             await asyncio.sleep(_BEEP_S)
             if area == contract.AREA_LISTEN:
-                if text := await self._listen():
-                    await self._answer(text)
-                else:
-                    await self._show_not_heard()
+                await self._talk()
             elif area == contract.AREA_BATTERY:
                 charging = "充電中、" if sim.battery_charging else ""
                 await self._announce(
@@ -91,6 +109,65 @@ class Screen:
                 await sim.broadcast_state()
                 await self._announce(MONOLOGUE_OFF_TEXT)
 
+    async def _talk(self) -> None:
+        if text := await self._listen():
+            await self._answer(text)
+        else:
+            await self._show_not_heard()
+
+    # -- wake word --------------------------------------------------------- #
+    @property
+    def _awaits_new_word(self) -> bool:
+        return self._registering_at == self._sim.utterances
+
+    def _forget_wake_word(self) -> None:
+        """Begin as after switching on. A registered word stays in the memory."""
+        self._wake_word_on = False
+        self._registering_at = None
+
+    async def _use_wake_word(self, area: str) -> None:
+        if area == contract.AREA_WAKEWORD_NEW:
+            await self._begin_registering()
+        elif area == contract.AREA_WAKEWORD_VOICE:
+            await self._hear_wake_word()
+        elif not self._awaits_new_word:
+            await asyncio.sleep(_BEEP_S)
+            # While it speaks, the wake word is off for the moment: this puts it on.
+            self._wake_word_on = self._sim.speaking or not self._wake_word_on
+            await self._notify(WAKE_WORD_ON_TEXT if self._wake_word_on else WAKE_WORD_OFF_TEXT)
+
+    async def _begin_registering(self) -> None:
+        sim = self._sim
+        await asyncio.sleep(_REGISTER_BEEPS_S)
+        sim.monologue_at = None
+        self._wake_word_on = False
+        sim.head_fixed = True
+        await sim.broadcast_state()
+        await asyncio.sleep(_TURN_FORWARD_S)
+        # The end of an utterance cancels it as well.
+        self._registering_at = None if sim.speaking else sim.utterances
+        sim.speech_text = REGISTERING_TEXT
+
+    async def _hear_wake_word(self) -> None:
+        sim = self._sim
+        if self._awaits_new_word:
+            await asyncio.sleep(_PLAYBACK_S)
+            sim.memory.store(wake_word=True)
+            await self._notify(REGISTERED_TEXT)
+            self._registering_at = None
+            sim.head_fixed = False
+            await sim.broadcast_state()
+        elif self._wake_word_on and sim.memory["wake_word"]:
+            self._heard = asyncio.get_running_loop().create_future()
+            await asyncio.sleep(_BEEP_S)
+            await self._talk()
+
+    async def _notify(self, text: str) -> None:
+        self._sim.speech_text = text
+        await asyncio.sleep(_NOTICE_S)
+        self._sim.speech_text = ""
+
+    # -- voice ------------------------------------------------------------- #
     def recorded(self) -> None:
         """The microphone stopped; what was said is being recognised."""
         if self._sim.listening:

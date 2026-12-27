@@ -224,8 +224,3 @@ class ExScreen(Screen):
             self._sim.speech_text = f"ウェイクワード#{known[0]}"
             self._heard = asyncio.get_running_loop().create_future()
             await self._talk()
-
-    async def _notify(self, text: str) -> None:
-        self._sim.speech_text = text
-        await asyncio.sleep(_NOTICE_S)
-        self._sim.speech_text = ""

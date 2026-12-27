@@ -24,6 +24,22 @@ ONE_ITEM = {"ex": "ex_check.py", "ex2": "ex_check_2.py", "live": "ex_live_check.
 
 # (ファイル, 元の文字列, 壊した文字列, 照合する部分, 不一致になるはずの項目)
 MUTATIONS = [
+    (f"{SRC}/web/m5stack_remote.py", "if can_show(payload):", "if payload[:2] == b'\\xff\\xd8':",
+     "scenario5", "映像モードにする前に写真が届き、映像の間に電話が来る"),
+    (f"{SRC}/web/esp32_http.py", "_CLOSE_WAIT_S = 2.0", "_CLOSE_WAIT_S = 0.0",
+     "scenario5", "つないだまま何も送らない客と、答えを受け取っても切らない客"),
+    (f"{SRC}/web/esp32_http.py", "if len(self._waiting) == 1:", "if True:",
+     "scenario5", "つないだまま何も送らない客と、答えを受け取っても切らない客"),
+    (f"{SRC}/web/ai_stackchan_screen.py", "return self._registering_at == self._sim.utterances", "return self._registering_at is not None",
+     "ai2", "ウェイクワードの登録の途中で話すと、登録は取りやめになる"),
+    (f"{SRC}/web/ai_stackchan_screen.py", "        elif not self._awaits_new_word:", "        else:",
+     "ai2", "ウェイクワードの有効化と登録"),
+    (f"{SRC}/web/ai_stackchan_screen.py", "sim.memory.store(wake_word=True)", "sim.memory._values.update(wake_word=True)",
+     "ai2", "登録したウェイクワードは、電源を入れ直しても残る"),
+    (f"{SRC}/m5stack_motion.py", "MAX_ROTATION = 1000", "MAX_ROTATION = 1500",
+     "product", "連続回転の速さは値に比例し (±1000 まで)、0 で止まり、上下は回らず、角度の指定で戻る"),
+    (f"{SRC}/web/simloop.py", "        self._robot.free_pan()\n", "",
+     "product", "連続回転の速さは値に比例し (±1000 まで)、0 で止まり、上下は回らず、角度の指定で戻る"),
     (f"{SRC}/web/m5stack_radio.py", "self._longest = max(self._longest, len(data))", "self._longest = max(20, len(data))",
      "setup", "通知の1つの長さは、それまでの一番長い書き込みに合わせ、短い書き込みでは縮めない"),
     (f"{SRC}/web/m5stack_radio.py", "and name in self._subscribed:", "and name:",

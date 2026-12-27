@@ -224,7 +224,7 @@ async def ai2():
         w = [max(x) - min(x) for x in zip(*p[300:])]; return 20 < w[0] <= 31 and 12 < w[1] <= 21, w
     await item(U, "待機中に首を左右15度、上下10度まで動かす", "main.cpp:705-735", idle())
     await screen(U)
-    for n, s in [                 ("ウェイクワードの有効化と登録", "1240-1290"), 
+    for n, s in [
                  ("音声合成に失敗したあとの /chat は busy を返す", "380-388"), ("Wi-Fi 未接続時の SmartConfig", "796-830"),
                  ("SD カードの wifi.txt と apikey.txt", "900-985"),
                  ("stack-chan.local の名前で接続", "23-25"), ("VOICEVOX の音声を実際に鳴らす", "Voicevox_tts")]:
@@ -235,7 +235,8 @@ async def screen(U):
     topics = "あなたは誰 楽しい 怒った 可愛い 悲しい 眠い ジョークを言って 泣きたい 怒ったぞ こんにちは お疲れ様 詩を書いて 疲れた お腹空いた 嫌いだ 苦しい 俳句を作って 歌をうたって".split()
     asked = []
     async def backend(messages): asked.append((sim._t, messages[-1]["content"])); await asyncio.sleep(.3); return "はい"
-    m = ConnectionManager(); sim = SimLoop(m.broadcast, speed=20)
+    folder = TemporaryDirectory(); memory = Path(folder.name) / "memory.json"
+    m = ConnectionManager(); sim = SimLoop(m.broadcast, speed=20, memory=DeviceMemory(memory))
     s, t = await start(create_app(sim=sim, manager=m, chat=backend), PORT + 4)
     async with connect(f"ws://127.0.0.1:{PORT + 4}/ws", max_queue=None) as ws:
         async def drain():
@@ -268,6 +269,28 @@ async def screen(U):
             await send(type="user_utterance", text=""); await until(lambda: sim.expression == 4); t0 = time.monotonic(); c = sim.speech_text; await until(lambda: sim.expression == 0)
             d = time.monotonic() - t0; return a == (1, "御用でしょうか？", True) and b == "天気は" and c == "聞き取れませんでした" and 1.8 < d < 2.3, (a, b, c, d)
         await item(U, "画面の上を押して音声で会話", "main.cpp:1170-1215", listen())
+        async def texts(area, seconds=2.6):
+            """押した後の吹き出しの移り変わり。"""
+            await until(lambda: not sim.speaking); last = sim.speech_text; await press(area); end = time.monotonic() + seconds; got = []
+            while time.monotonic() < end:
+                await asyncio.sleep(.02)
+                if sim.speech_text != last: last = sim.speech_text; got.append(last)
+            return got
+        async def wake():
+            before = await texts("wakeword_voice", 1); a = await texts("wakeword"); unknown = await texts("wakeword_voice", 1); off = await texts("wakeword")
+            await texts("monologue"); new = await texts("wakeword_new", 3); fixed, mono = sim.head_fixed, sim.monologue_at; ignored = await texts("wakeword", 1.8)
+            done = await texts("wakeword_voice", 4); free = sim.head_fixed; still_off = await texts("wakeword_voice", 1); await texts("wakeword"); await press("wakeword_voice"); await until(lambda: sim.listening, 3); heard = sim.speech_text
+            await send(type="user_utterance", text="今日は"); await until(lambda: sim.last_speech == "はい" and sim.speaking); said = asked[-1][1]; await until(lambda: not sim.speaking)
+            await press("wakeword_voice"); await until(lambda: sim.listening, 3); again = sim.listening; await send(type="user_utterance", text=""); await until(lambda: not sim.occupied)
+            got = before, a, unknown, off, new, fixed, mono, ignored, done, free, still_off, heard, said, again
+            return got == ([], ["ウェイクワード有効", ""], [], ["ウェイクワード無効", ""], ["ウェイクワード登録開始"], True, None, [], ["ウェイクワード登録終了", ""], False, [], "御用でしょうか？", "今日は", True), got
+        await item(U, "ウェイクワードの有効化と登録", "main.cpp:1226-1262, 1330-1348; WakeWord.cpp", wake())
+        async def cancelled():
+            await texts("wakeword_new", 3); await press("battery"); await until(lambda: sim.speaking); await until(lambda: not sim.speaking); a = await texts("wakeword_voice", 1.5); fixed = sim.head_fixed
+            await press("head"); return a == [] and fixed is True, (a, fixed)
+        await item(U, "ウェイクワードの登録の途中で話すと、登録は取りやめになる", "main.cpp:1302-1323 (mode = 0)", cancelled())
+        async def kept(): return DeviceMemory(memory)["wake_word"] is True, DeviceMemory(memory)["wake_word"]
+        await item(U, "登録したウェイクワードは、電源を入れ直しても残る", "WakeWord.cpp wakeword_regist, wakeword_init", kept())
         reader.cancel()
     s.should_exit = True; await t
 
@@ -434,6 +457,18 @@ async def product():
     async def rotate():
         await motion({"yawServo": {"angle": 0, "speed": 800}, "pitchServo": {"angle": 200}}, (0, 20)); a = deg()[0]; await send(frame(4, J({"yawServo": {"rotate": 500}})), 1); b = deg()[0]; return abs(a - b) > 5, (a, b)
     await item(W, "左右の連続回転", "json_helper.cpp:78-82", rotate())
+    async def turning():
+        """1秒に回る角度。端 (128度) を越えても回る。"""
+        total, last, t0 = 0, deg()[0], sim._t
+        while sim._t < t0 + 1:
+            await asyncio.sleep(.01); now = deg()[0]; total += (now - last + 180) % 360 - 180; last = now
+        return total / (sim._t - t0)
+    async def speeds():
+        got = []
+        for v in (500, 250, -500, 5000, 0): await send(frame(4, J({"yawServo": {"rotate": v}, "pitchServo": {"rotate": 500}}))); await asyncio.sleep(.4); got.append(await turning())
+        tilt = deg()[1]; await send(frame(4, J({"yawServo": {"angle": 300, "speed": 800}}))); await asyncio.sleep(2.5); end = deg()[0]; h = got[0]
+        return h > 90 and abs(got[1] / h - .5) < .1 and abs(got[2] / h + 1) < .1 and abs(got[3] / h - 2) < .2 and abs(got[4]) < 1 and abs(tilt - 20) < 1 and abs(end - 30) < 1, (got, tilt, end)
+    await item(W, "連続回転の速さは値に比例し (±1000 まで)、0 で止まり、上下は回らず、角度の指定で戻る", "hal_servo.cpp ScsServo::rotate, set_angle_impl", speeds())
     async def text():
         await send(frame(7, J({"name": "Kua", "content": "Hello there"}))); a = (sim.speech_text, sim.expression, sim.avatar.talkers > 0)
         await asyncio.sleep(2.2); b = sim.expression; await asyncio.sleep(4.2)

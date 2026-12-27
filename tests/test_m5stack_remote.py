@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
+import math
 import time
 
 import pytest
+from PIL import Image
 from websockets.asyncio.server import serve
 
+from stackchan_sim.m5stack_motion import read_head
 from stackchan_sim.web import contract, m5stack_control, m5stack_remote
 from stackchan_sim.web.m5stack_remote import DataType, RemoteClient, encode
 from stackchan_sim.web.simloop import SimLoop
@@ -72,11 +76,51 @@ def test_motion_control(client, sim) -> None:
     assert sim._motion.yaw._spring.options[0] == 650.0
     assert sim._motion.pitch._spring.options[0] == 170.0
     _send(client, DataType.CONTROL_MOTION, {
-        "yawServo": {"rotate": 500, "angle": 0},  # rotation is not simulated
+        "yawServo": {"rotate": 500, "angle": 0},  # not while it moves
         "pitchServo": {"angle": 100, "spring": {"stiffness": 50, "damping": "x"}},
     })
     assert _device_angles(sim) == (300, 100)
     assert sim._motion.pitch._spring.options == (50.0, 26.0)
+
+
+def _picture(**options) -> bytes:
+    stored = io.BytesIO()
+    Image.new("RGB", (32, 24), "red").save(stored, "JPEG", **options)
+    return stored.getvalue()
+
+
+def test_yaw_turns_on_and_on(client, sim) -> None:
+    def advance() -> None:  # 0.01 s
+        steps = round(0.01 / sim._robot.dt)
+        sim._advance(steps)
+        sim._t += steps * sim._robot.dt
+
+    def turn(rotate: int, seconds: float = 1.0) -> float:
+        """The angle (deg) that it turns to the left, also beyond the measured range."""
+        _send(client, DataType.CONTROL_MOTION, {
+            "yawServo": {"rotate": rotate}, "pitchServo": {"rotate": rotate},
+        })
+        total, last = 0.0, sim._robot.pan
+        for _ in range(round(seconds * 100)):
+            advance()
+            step = (last - sim._robot.pan + math.pi) % math.tau - math.pi
+            total, last = total + step, sim._robot.pan
+            assert abs(read_head(sim._robot.pan, 0)[0]) <= 1280
+        return math.degrees(total)
+
+    full = math.degrees(sim._robot.servo_spec.no_load_speed_rad_s)
+    tilt = sim._robot.tilt
+    turn(500)
+    assert turn(500) == pytest.approx(full / 2, rel=0.03)
+    turn(-3000)
+    assert turn(-3000) == pytest.approx(-full, rel=0.03)
+    turn(0)
+    assert turn(0) == pytest.approx(0, abs=0.5)
+    assert sim._robot.tilt == pytest.approx(tilt, abs=0.02)
+    _send(client, DataType.CONTROL_MOTION, {"yawServo": {"angle": 300, "speed": 800}})
+    for _ in range(300):
+        advance()
+    assert math.degrees(sim._robot.pan) == pytest.approx(-30, abs=1)
 
 
 def test_dashboards_hear_that_a_dance_leaves_idle_mode() -> None:
@@ -312,7 +356,10 @@ def test_camera_streams_until_stopped_and_received_pictures_reach_the_page() -> 
                 pass
             await ws.send(encode(DataType.VIDEO_MODE_ON))
             await ws.send(encode(DataType.JPEG, b"not a picture"))
-            await ws.send(encode(DataType.JPEG, b"\xff\xd8picture"))
+            await ws.send(encode(DataType.JPEG, b"\xff\xd8broken"))
+            await ws.send(encode(DataType.JPEG, _picture()[:-200]))
+            await ws.send(encode(DataType.JPEG, _picture(progressive=True)))
+            await ws.send(encode(DataType.JPEG, _picture()))
             await ws.send(encode(DataType.PING))
             pictures.put_nowait(await ws.recv())  # no more pictures before the pong
 
@@ -329,7 +376,7 @@ def test_camera_streams_until_stopped_and_received_pictures_reach_the_page() -> 
         assert last == encode(DataType.PONG)
         assert shown[0] == contract.video_frame(b"")
         assert shown[1]["video_shown"] is True
-        assert shown[2:] == [contract.video_frame(b"\xff\xd8picture")]
+        assert shown[2:] == [contract.video_frame(_picture())]
         sim.reset()
         assert sim.state_message()["video_shown"] is False
         assert sim.video_frame == b""

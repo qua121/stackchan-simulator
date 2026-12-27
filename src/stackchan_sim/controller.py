@@ -31,6 +31,10 @@ class ServoController:
     def reset_command(self) -> None:
         self._cmd[:] = (self.robot.pan, self.robot.tilt)
 
+    def shift_pan(self, change: float) -> None:
+        """Follow a change of the pan angle that is not a movement."""
+        self._cmd[0] += change
+
     def command(self, pan_goal: float, tilt_goal: float) -> tuple[float, float]:
         """Advance the rate-limited command one timestep toward the goal."""
         dt = self.robot.dt

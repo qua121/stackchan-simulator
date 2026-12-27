@@ -79,3 +79,19 @@ def test_the_uuid_is_made_once(tmp_path) -> None:
     first = DeviceMemory(path).uuid
     assert len(first) == 36 and DeviceMemory(path).uuid == first
     assert DeviceMemory().uuid != first
+
+
+def test_an_empty_role_is_remembered_as_one(path) -> None:
+    import httpx
+
+    async def yes(messages) -> str:
+        return "はい"
+
+    answers = []
+    for _ in range(2):
+        with Emulator(memory_file=path, like_device=True, chat_backend=yes, speed=20) as emulator:
+            for method, route in (("GET", "chat?text=a"), ("POST", "role_set")):
+                response = httpx.request(method, f"{emulator.api_url}/{route}", timeout=30)
+                if method == "GET":
+                    answers.append("はい" in response.text)
+    assert answers == [False, True]

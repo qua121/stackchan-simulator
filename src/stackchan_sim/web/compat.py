@@ -50,7 +50,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
 from . import llm
-from .conversation import converse, request_messages
+from .conversation import FIRST_MESSAGES, converse, request_messages
 from .device_http import (
     ANY_METHOD,
     HEAD,
@@ -148,7 +148,9 @@ def _to_capped(value: str, maximum: int) -> int:
 
 def _chat_json(sim: SimLoop) -> str:
     """The device's latest chat request document, pretty-printed."""
-    messages = sim.chat_messages or request_messages(sim)
+    if sim.chat_messages is None:  # it asked without a role; see request_messages()
+        return "null"
+    messages = sim.chat_messages or request_messages(sim) or FIRST_MESSAGES
     doc = {"model": _DEVICE_CHAT_MODEL, "messages": messages}
     return json.dumps(doc, ensure_ascii=False, indent=2).replace("\n", "\r\n")
 

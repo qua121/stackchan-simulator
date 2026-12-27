@@ -9,6 +9,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from stackchan_sim.web import contract, conversation
+from stackchan_sim.web.ai import llm_openai
 from stackchan_sim.web.compat import create_compat_app
 from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.simloop import SimLoop
@@ -334,3 +335,58 @@ def test_an_answer_with_half_a_surrogate_pair_is_sent() -> None:
 
     r = TestClient(create_compat_app(SimLoop(_noop), backend)).get("/chat?text=x")
     assert r.status_code == 200 and "<body>a?</body>" in r.text
+
+
+def _new_like_device(monkeypatch, backend=None) -> tuple[TestClient, SimLoop]:
+    monkeypatch.setattr(conversation, "FAILURE_SECONDS", 0.0)
+    sim = SimLoop(_noop)
+    sim.like_device = True
+    return TestClient(create_compat_app(sim, backend)), sim
+
+
+def test_like_device_needs_a_role_to_answer(monkeypatch) -> None:
+    async def backend(messages: list[dict]) -> str:
+        return "はい"
+
+    client, _sim = _new_like_device(monkeypatch, backend)
+    assert _pre_json(client.get("/role_get").text)["messages"] == [{"role": "user", "content": ""}]
+    assert "<body>わかりません</body>" in client.get("/chat", params={"text": "a"}).text
+    assert "<pre>null</pre>" in client.get("/role_get").text
+    client.post("/role_set", content=b"")  # an empty one is enough
+    assert "<body>はい</body>" in client.get("/chat", params={"text": "a"}).text
+
+
+def test_like_device_shows_no_bubble_with_speech(monkeypatch) -> None:
+    client, sim = _new_like_device(monkeypatch)
+    client.get("/speech", params={"say": "こんにちは"})
+    assert (sim.speech_text, sim.last_speech, sim.speaking) == ("", "こんにちは", True)
+
+
+def test_like_device_uses_the_key_it_was_given(monkeypatch) -> None:
+    requests: list[tuple[str | None, bytes]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        requests.append((request.headers.get("authorization"), request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "はい"}}]})
+
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(
+        llm_openai.httpx,
+        "AsyncClient",
+        lambda **_: client_class(transport=httpx.MockTransport(answer)),
+    )
+    backend = llm_openai.OpenAICompatChat("http://llm", "configured", "m")
+    client, sim = _new_like_device(monkeypatch, backend)
+    client.get("/chat", params={"text": "a"})
+    assert requests == [("Bearer configured", b"null")]
+
+    client.post("/role_set", content=b"")
+    for keys in ({"openai": "sk-new"}, {"voicevox": "v"}):  # the latter clears it
+        client.post("/apikey_set", data=keys)
+        client.get("/chat", params={"text": "a"})
+    assert [key for key, _ in requests[1:]] == ["Bearer sk-new", "Bearer"]
+    assert "sk-new" not in str(sim.traffic.entries)
+
+    sim.like_device = False
+    client.get("/chat", params={"text": "a"})
+    assert requests[-1][0] == "Bearer configured"

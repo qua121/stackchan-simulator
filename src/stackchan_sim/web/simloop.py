@@ -162,11 +162,15 @@ class SimLoop:
         self.on_reset: list[Callable[[], None]] = []
         self.on_hang_up: Callable[[], None] | None = None
         self.role = self.memory["role"]
+        self.role_saved = bool(self.role or self.memory["role_saved"])
         # Conversation so far, and the messages of the latest request (reported
-        # by /role_get). See web/conversation.py.
+        # by /role_get; None if it had none). See web/conversation.py.
         self.chat_history: list[dict[str, str]] = []
-        self.chat_messages: list[dict[str, str]] = []
+        self.chat_messages: list[dict[str, str | None]] | None = []
         self.api_keys: dict[str, str] = {}
+        # Follow the AI_StackChan2 firmware also where that is a nuisance: no bubble with
+        # what it says, no answers before a role was set, and the LLM key of /apikey_set.
+        self.like_device = False
 
         # AI_StackChan2's touch screen; see web/ai_stackchan_screen.py.
         self.listening = False
@@ -826,16 +830,18 @@ class SimLoop:
 
     # -- avatar / speech / device settings (HTTP-compat layer) ------------- #
     def speak(
-        self, text: str, voice: int | str | None = None, *, bubble: bool = True
+        self, text: str, voice: int | str | None = None, *, bubble: bool | None = None
     ) -> float:
         """Begin a (silent) utterance: happy face, text + lip-sync until its end.
 
-        Without ``bubble`` the bubble stays as it is.
+        If ``bubble`` is false the bubble stays as it is, by default if ``like_device``.
 
         Returns the chosen utterance duration in seconds. Audio is not produced;
         this emulates the interface so external apps behave as with a real device.
         """
         text = str(text)
+        if bubble is None:
+            bubble = not self.like_device
         self.show_face("happy", text if bubble else self.speech_text)
         self.speaking = True
         self.utterances += 1
@@ -934,7 +940,8 @@ class SimLoop:
     def set_role(self, role: str) -> None:
         """Set the role and, like the device, forget the conversation."""
         self.role = str(role)
-        self.memory.store(role=self.role)
+        self.role_saved = True
+        self.memory.store(role=self.role, role_saved=True)
         self.chat_history = []
         self.chat_messages = []
 

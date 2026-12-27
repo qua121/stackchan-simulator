@@ -6,7 +6,8 @@
 
     uv run python scripts/run_device_emulator.py [--host H] [--port P]
         [--dashboard-port P] [--firmware NAME] [--profile NAME] [--speed N]
-        [--no-idle-motion] [--camera FILE] [--no-browser] [--memory-file FILE | --no-memory]
+        [--no-idle-motion] [--like-device] [--camera FILE] [--no-browser]
+        [--memory-file FILE | --no-memory]
 
 例(外部アプリからの利用):
     curl "http://127.0.0.1/speech?say=こんにちは"
@@ -48,6 +49,9 @@ def main() -> None:
                     help="互換 API を再現するファームウェア (既定は %(default)s)")
     ap.add_argument("--no-idle-motion", action="store_true",
                     help="待機中の首の動きを止めて起動する (手動モード)")
+    ap.add_argument("--like-device", action="store_true",
+                    help="不便な動きも AI_StackChan2 の実機に合わせる (役割を一度も設定していないと "
+                         "会話に答えない、話す文を吹き出しに出さない、LLM に /apikey_set の鍵を使う)")
     ap.add_argument("--profile", choices=params.MASS_PROFILES,
                     default=params.DEFAULT_PROFILE,
                     help="機体構成 (m5stack は M5Stack 製品版。既定は %(default)s)")
@@ -81,9 +85,11 @@ def main() -> None:
         host=args.host,
         port=args.port,
         dashboard_port=args.dashboard_port,
-        chat_backend=llm.from_env(ai_stackchan_ex.DEFAULT_MODEL) if is_ex else llm.from_env(),
+        chat_backend=llm.from_env(ai_stackchan_ex.DEFAULT_MODEL) if is_ex
+        else llm.from_env(needs_key=not args.like_device),
         live_url=live_url,
         camera_file=args.camera,
+        like_device=args.like_device,
         memory_file=None if args.no_memory else args.memory_file,
     )
     try:

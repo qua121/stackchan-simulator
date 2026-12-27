@@ -87,6 +87,8 @@ async def ai2():
         if mode["v"] == "garbage": return json.loads("<html>")["choices"]
         return "一行目\n二行目"
     m = ConnectionManager(); sim = SimLoop(m.broadcast)
+    sim.like_device = bool(os.environ.get("CHECK_LIKE_DEVICE"))
+    sim.set_role("")  # 実機は一度も役割を設定していないと答えない (scenario_check_2.py で確かめる)
     servers = [await start(create_app(sim=sim, manager=m), PORT),
                await start(create_compat_app(sim, backend), PORT + 1)]
     A = "HTTP (AI_StackChan2)"
@@ -282,7 +284,7 @@ async def screen(U):
             return got
         async def wake():
             before = await texts("wakeword_voice", 1); a = await texts("wakeword"); unknown = await texts("wakeword_voice", 1); off = await texts("wakeword")
-            await texts("monologue"); new = await texts("wakeword_new", 3); fixed, mono = sim.head_fixed, sim.monologue_at; ignored = await texts("wakeword", 1.8)
+            await texts("monologue", 2); new = await texts("wakeword_new", 3); fixed, mono = sim.head_fixed, sim.monologue_at; ignored = await texts("wakeword", 1.8)
             done = await texts("wakeword_voice", 4); free = sim.head_fixed; still_off = await texts("wakeword_voice", 1); await texts("wakeword"); await press("wakeword_voice"); await until(lambda: sim.listening, 3); heard = sim.speech_text
             await send(type="user_utterance", text="今日は"); await until(lambda: sim.last_speech == "はい" and sim.speaking); said = asked[-1][1]; await until(lambda: not sim.speaking)
             await press("wakeword_voice"); await until(lambda: sim.listening, 3); again = sim.listening; await send(type="user_utterance", text=""); await until(lambda: not sim.occupied)
@@ -962,9 +964,13 @@ def main():
     ap.add_argument("--part", action="append", choices=PARTS, help="この部分だけ照合する")
     ap.add_argument("--port", type=int, default=18000, help="使うポートの先頭 (50個使う)")
     ap.add_argument("--json", type=Path, help="結果を保存するファイル")
+    ap.add_argument("--like-device", action="store_true",
+                    help="--like-device を付けて起動したシミュレータを測る (点数の記録には使わない)")
     ap.add_argument("--worker", choices=PARTS, help=argparse.SUPPRESS)
     args = ap.parse_args()
     PORT = args.port
+    if args.like_device:
+        os.environ["CHECK_LIKE_DEVICE"] = "1"  # 部分ごとの別のプロセスにも伝わる
     if args.worker:
         nums = run_precisely(PARTS[args.worker]()) or {}
         print(json.dumps({"items": RESULTS, "numbers": nums}))

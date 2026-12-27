@@ -85,6 +85,9 @@ class Emulator:
     ``wifi_networks`` are those that its setup app finds, each ``(ssid, password, fault)``
     as in ``web.m5stack_wifi.WifiNetwork``. The product's camera sees the picture in
     ``camera_file``, which may change meanwhile, or else a test picture.
+    With ``like_device`` it also has the traits of an AI_StackChan2 that are a nuisance in
+    development: it answers nothing until ``/role_set`` was called once, shows no bubble
+    with what it says, and calls the LLM server with the key of ``/apikey_set``.
     """
 
     def __init__(
@@ -106,6 +109,7 @@ class Emulator:
         espnow_id: int = 1,
         wifi_networks: Iterable[tuple] = (),
         camera_file: Path | str | None = None,
+        like_device: bool = False,
     ) -> None:
         if firmware not in FIRMWARES:
             raise ValueError(f"unknown firmware: {firmware!r}")
@@ -117,6 +121,7 @@ class Emulator:
             memory=DeviceMemory(memory_file),
             firmware=firmware,
         )
+        self._sim.like_device = like_device
         if camera_file is not None:
             self._sim.camera = Camera(Path(camera_file))
         if idle_motion:

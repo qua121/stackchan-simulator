@@ -32,6 +32,7 @@ from websockets.exceptions import ConnectionClosed
 
 ROOT = Path(__file__).resolve().parents[1]
 now = time.perf_counter
+LIKE_DEVICE = ["--like-device"] if os.environ.get("CHECK_LIKE_DEVICE") else []  # compat_check.py が決める
 PROCS: list[subprocess.Popen] = []
 MEMORY = tempfile.TemporaryDirectory()  # 電源を切っても残る値
 AREAS = {"E": "続けた操作 (AI_StackChan2)", "S": "続けた操作 (遠隔操作)", "M": "続けた操作 (MCP)"}
@@ -222,7 +223,7 @@ class Emu:
         env.update(STACKCHAN_LLM_BASE_URL=f"http://127.0.0.1:{self.llm.port}",
                    STACKCHAN_LLM_API_KEY="dummy", STACKCHAN_LLM_MODEL="gpt-4o-mini")
         self.proc = launch("run_device_emulator.py", "--port", self.api,
-                           "--dashboard-port", self.dash, *memory(self.dash), *extra, env=env)
+                           "--dashboard-port", self.dash, *memory(self.dash), *extra, *LIKE_DEVICE, env=env)
         self.tel = Telemetry(self.dash)
         await self.tel.start()
         for _ in range(100):
@@ -338,6 +339,7 @@ async def e_methods(e: Emu, c: Checks):
       "処理され、最後は Sleepy。発話中は Happy。応答の見出しは共通の HEAD", "順序は 0.2 秒")
 async def e_thinking(e: Emu, c: Checks):
     await e.quiet()
+    await e.http.post("/role_set", content=b"")  # 一度は設定しないと、実機は答えない
     e.llm.reply = lambda m: e.llm.good("一行目です。\n二行目です。", 1.5)
     t0 = now()
     chat = asyncio.create_task(e.get("/chat", text="元気ですか"))

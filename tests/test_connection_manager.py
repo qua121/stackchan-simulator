@@ -45,9 +45,24 @@ def test_a_page_that_sleeps() -> None:
         assert asleep.closed is None
         asleep.awake.set()  # it finds the connection closed, and connects again
         await asyncio.sleep(0.01)
-        assert asleep.closed is not None
+        assert asleep.closed == 1013  # "try again later"
         assert len(asleep.received) == 1
         assert other.closed is None
+
+    run(main())
+
+
+def test_a_page_may_be_ten_seconds_late() -> None:
+    async def main() -> None:
+        manager, page = ConnectionManager(), Page()
+        await manager.connect(page)
+        page.awake.clear()
+        for number in range(600):  # at 60 a second
+            await manager.broadcast({"n": number})
+        await asyncio.sleep(0.01)
+        page.awake.set()
+        await asyncio.sleep(0.01)
+        assert len(page.received) == 600 and page.closed is None
 
     run(main())
 

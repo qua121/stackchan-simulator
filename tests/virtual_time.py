@@ -36,6 +36,13 @@ class _Selector:
     def __getattr__(self, name: str) -> Any:
         return getattr(self._selector, name)
 
+    @property
+    def _has_sockets(self) -> bool:
+        """Whether something can arrive, besides at the socket that wakes the loop itself."""
+        if sys.platform == "win32":
+            return len(self._selector._cache) > 1  # what it waits for
+        return len(self._selector.get_map()) > 1
+
     def select(self, timeout: float | None = None) -> Any:
         if timeout is None or self._loop.threads:
             # A thread wakes the loop when it has finished.
@@ -43,7 +50,7 @@ class _Selector:
         if self._loop.connecting and timeout > 0:
             events = self._selector.select(_CONNECT_S)
         else:
-            events = self._selector.select(min(timeout, _DELIVERY_S))
+            events = self._selector.select(min(timeout, _DELIVERY_S) if self._has_sockets else 0)
         if not events:
             self._loop.now += timeout
         return events
@@ -76,6 +83,13 @@ class _Loop(_BaseLoop):
         future = super().run_in_executor(executor, func, *args)
         future.add_done_callback(self._thread_ended)
         return future
+
+    async def shutdown_default_executor(self, timeout: float | None = None) -> None:
+        self.threads += 1  # it waits in one for the others
+        try:
+            await super().shutdown_default_executor(timeout)
+        finally:
+            self.threads -= 1
 
     def _thread_ended(self, _future: asyncio.Future) -> None:
         self.threads -= 1

@@ -116,11 +116,12 @@ class EspNowApp(RadioApp):
     async def _work(self) -> None:
         if self._is_receiver:
             await super()._work()
-        next_send = self._sim.t
+        next_send = last_t = self._sim.t
         while True:
             await asyncio.sleep(0.005)
-            if self._sim.t < next_send - _SEND_PERIOD_S:
+            if self._sim.t < last_t:
                 next_send = self._sim.t  # the simulation was started again
+            last_t = self._sim.t
             if self._sim.t >= next_send:
                 next_send = max(next_send + _SEND_PERIOD_S, self._sim.t)
                 await self._broadcast(self._pose(), self._channel)
@@ -288,10 +289,10 @@ class BleApp(RadioApp):
             )
             while True:
                 await ws.send_json(self._answer(await ws.receive_json()))
+        except (KeyError, ValueError, RecursionError):  # binary, or not JSON
+            await ws.close(code=1003)
         except (WebSocketDisconnect, RuntimeError):  # RuntimeError: closed from here
             pass
-        except (KeyError, ValueError):  # binary, or not JSON
-            await ws.close(code=1003)
         finally:
             self._central = None
             self._subscribed.clear()

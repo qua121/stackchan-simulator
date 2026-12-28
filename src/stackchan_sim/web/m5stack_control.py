@@ -32,7 +32,7 @@ def ints(values: Any, *names: str) -> dict[str, int]:
     return {
         name: values[name]
         for name in names
-        if type(values.get(name)) is int and abs(values[name]) < 2**31
+        if type(values.get(name)) is int and -(2**31) <= values[name] < 2**31
     }
 
 

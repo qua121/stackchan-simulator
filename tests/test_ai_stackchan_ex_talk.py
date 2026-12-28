@@ -335,6 +335,7 @@ def test_a_function_of_the_developer_as_the_llm(failure, says) -> None:
     async def scenario(device: Device) -> None:
         await device.robot.chat("x")
         assert device.spoken == ([says] if says else [])
+        assert [text for face, text in device.shown if face == "sad"] == device.spoken
         failed = [e["title"] for e in device.sim.traffic.entries if not e["ok"]]
         assert failed == (["エラー"] if says else [])
 
@@ -519,3 +520,36 @@ def test_a_restart_while_a_server_answers(monkeypatch) -> None:
         assert device.robot.started and not device.sim.occupied
 
     _use(scenario)
+
+
+def test_only_servers_that_are_on_are_connected_and_none_without_an_llm() -> None:
+    servers = [
+        {"name": name, "disabled": name == "off", "url": "u", "port": 1} for name in ("on", "off")
+    ]
+
+    async def ignore(_message: dict) -> None:
+        return None
+
+    for kind, connected in ((0, 1), (3, 0)):
+        robot = Robot(SimLoop(ignore), None)
+        robot.config.save({"ex": {"llm": {"type": kind, "mcpServers": servers}}})
+        robot.sim.reset()
+        assert len(robot._servers) == connected
+
+
+def test_the_pages_are_told_at_once_what_a_function_or_the_timer_changed() -> None:
+    states = []
+
+    async def scenario(device: Device) -> None:
+        async def keep(message: dict) -> None:
+            if message["type"] == contract.MSG_STATE:
+                states.append(message["brightness"])
+
+        device.sim._broadcast = keep
+        await device.robot.chat("x")
+        assert states[0] == 50
+        device.robot.start_timer(0.5, tools.SHUTDOWN)
+        await asyncio.sleep(3)
+        assert states[-1] == 0
+
+    _use(scenario, Llm(_calls("set_brightness", '{"brightness": 63}'), _says("はい")))

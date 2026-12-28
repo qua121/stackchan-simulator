@@ -23,7 +23,9 @@ import base64
 import contextlib
 import dataclasses
 import json
+import logging
 import math
+import os
 from collections.abc import Coroutine
 from pathlib import Path
 
@@ -39,6 +41,8 @@ from .m5stack_radio import CHANNELS, BleApp, EspNowApp, RadioApp
 from .m5stack_remote import RemoteClient
 from .simloop import SimLoop
 from .traffic import CHANNEL_MCP, LogHttp
+
+_log = logging.getLogger("uvicorn.error")
 
 _HERE = Path(__file__).resolve().parent
 _PROJECT_ROOT = _HERE.parents[2]
@@ -105,6 +109,18 @@ def _to_text(message: dict) -> str:
     return text.encode(errors="replace").decode()
 
 
+async def _receive(ws: WebSocket) -> dict | None:
+    """The next message of a page, or None if it is no JSON object."""
+    event = await ws.receive()
+    if event["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(event["code"])
+    try:
+        message = json.loads(event.get("text") or "")
+    except (ValueError, RecursionError):
+        return None
+    return message if isinstance(message, dict) else None
+
+
 def _dispatch(loop: SimLoop, msg: dict) -> bool:
     """Apply a client message to the sim loop.
 
@@ -161,6 +177,16 @@ def _dispatch(loop: SimLoop, msg: dict) -> bool:
     else:
         raise ValueError(f"unknown message type: {mtype!r}")
     return True
+
+
+class _Pages(StaticFiles):
+    """Static files; what Windows does not take as a file name is simply not there."""
+
+    def lookup_path(self, path: str) -> tuple[str, os.stat_result | None]:
+        try:
+            return super().lookup_path(path)
+        except OSError:
+            return "", None
 
 
 def _is_foreign(ws: WebSocket) -> bool:
@@ -224,10 +250,12 @@ def create_app(
             yield
         finally:
             sim.stop()
-            for task in [*tasks, *screen_tasks]:
+            tasks += screen_tasks
+            for task in tasks:
                 task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
+            for result in await asyncio.gather(*tasks, return_exceptions=True):
+                if isinstance(result, Exception):
+                    _log.error("途中で止まっていた処理があります", exc_info=result)
 
     app.router.lifespan_context = lifespan
     app.state.sim = sim
@@ -243,15 +271,11 @@ def create_app(
 
     @app.get("/meshes/{name}")
     async def meshes(name: str) -> Response:
-        # Reject anything that is not a bare filename (path-traversal safe).
-        if name != Path(name).name or not name.lower().endswith(".stl"):
-            return PlainTextResponse("not found", status_code=404)
-        path = (_MESH_DIR / name).resolve()
-        if path.parent != _MESH_DIR.resolve() or not path.is_file():
-            return PlainTextResponse("not found", status_code=404)
-        return Response(
-            content=path.read_bytes(), media_type="model/stl"
-        )
+        # Only names from the directory itself: no other path, however it is written.
+        for path in _MESH_DIR.glob("*.stl"):
+            if path.name == name:
+                return Response(content=path.read_bytes(), media_type="model/stl")
+        return PlainTextResponse("not found", status_code=404)
 
     @app.get("/api/recording.csv")
     async def recording_csv() -> Response:
@@ -313,7 +337,11 @@ def create_app(
             if sim.video_frame:
                 manager.send(ws, contract.video_frame(sim.video_frame))
             while True:
-                msg = await ws.receive_json()
+                msg = await _receive(ws)
+                if msg is None:
+                    text = "JSON のオブジェクトではないメッセージです"
+                    manager.send(ws, {"type": contract.MSG_ERROR, "message": text})
+                    continue
                 if msg.get("type") == contract.MSG_CLEAR_TRAFFIC:
                     sim.traffic.clear()
                     await manager.broadcast(
@@ -339,7 +367,7 @@ def create_app(
                 # These take a while; other messages go on meanwhile.
                 action = None
                 if msg.get("type") == contract.MSG_USER_UTTERANCE:
-                    action = screen.hear(str(msg.get("text", "")))
+                    action = screen.hear(str(msg.get("text") or ""))
                 elif msg.get("type") == contract.MSG_PRESS:
                     area = msg.get("area")
                     if remote is not None and area in contract.REMOTE_AREAS:
@@ -365,7 +393,7 @@ def create_app(
         except WebSocketDisconnect:
             pass
         except Exception:
-            pass
+            _log.exception("画面からのメッセージを処理できませんでした")
         finally:
             manager.disconnect(ws)
             if touching:  # the finger on that page is gone with it
@@ -374,7 +402,7 @@ def create_app(
     # Mount static frontend last so API routes take precedence. The directory is
     # built by another agent; create a placeholder if missing so startup works.
     _STATIC_DIR.mkdir(parents=True, exist_ok=True)
-    app.mount("/", StaticFiles(directory=str(_STATIC_DIR), html=True), name="static")
+    app.mount("/", _Pages(directory=str(_STATIC_DIR), html=True), name="static")
 
     return app
 

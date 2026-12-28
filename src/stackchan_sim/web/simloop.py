@@ -530,12 +530,13 @@ class SimLoop:
         ``spring`` and ``sync`` (start from the measured pose at standstill, else
         keep the present momentum) only apply to the M5Stack product configuration.
         """
-        self._leave_recording()
         limits = self._robot.limits
-        if pan is not None:
-            self.manual_pan = min(max(float(pan), limits.pan_min), limits.pan_max)
-        if tilt is not None:
-            self.manual_tilt = min(max(float(tilt), limits.tilt_min), limits.tilt_max)
+        # Both first: a wrong value must change nothing.
+        new_pan = self.manual_pan if pan is None else float(pan)
+        new_tilt = self.manual_tilt if tilt is None else float(tilt)
+        self._leave_recording()
+        self.manual_pan = min(max(new_pan, limits.pan_min), limits.pan_max)
+        self.manual_tilt = min(max(new_tilt, limits.tilt_min), limits.tilt_max)
         if self._motion is not None:
             yaw, pitch = to_device(self.manual_pan, self.manual_tilt)
             now_yaw, now_pitch = to_device(self._robot.pan, self._robot.tilt)
@@ -592,12 +593,12 @@ class SimLoop:
         """
         if not self.is_product:
             raise ValueError("首を手で持つ操作は M5Stack 製品版の構成でだけ使えます")
-        self._leave_recording()
         limits = self._robot.limits
         if pan is not None:
             pan = min(max(float(pan), limits.pan_min), limits.pan_max)
         if tilt is not None:
             tilt = min(max(float(tilt), limits.tilt_min), limits.tilt_max)
+        self._leave_recording()
         self._hand = pan, tilt
 
     @property
@@ -859,8 +860,7 @@ class SimLoop:
         self._leave_recording()
 
     def set_gains(self, kp: float, kv: float) -> None:
-        self.kp = float(kp)
-        self.kv = float(kv)
+        self.kp, self.kv = float(kp), float(kv)
         set_pd_gains(self._robot, self.kp, self.kv)
 
     def set_servo(self, servo: str) -> None:

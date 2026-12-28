@@ -230,8 +230,21 @@ async def ai2():
         w = [max(x) - min(x) for x in zip(*p[300:])]; return 20 < w[0] <= 31 and 12 < w[1] <= 21, w
     await item(U, "待機中に首を左右15度、上下10度まで動かす", "main.cpp:705-735", idle())
     await screen(U)
+    async def busy():
+        async def answer(_messages): return "はい"
+        s = SimLoop(ConnectionManager().broadcast); s.speech_fails = True
+        s.set_role("猫"); running = asyncio.create_task(s.run())
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(create_compat_app(s, answer)), base_url="http://device") as h:
+            async def ask():
+                t = (await h.get("/chat", params={"text": "a"})).text; return t[t.index("<body>") + 6:t.index("</body>")]
+            got = [await ask(), s.expression, s.speaking, await ask()]; s.speech_fails = False
+            got.append(await ask()); await h.get("/speech", params={"say": "あ"})
+            while s.speaking: await asyncio.sleep(.02)
+            got.append(await ask())
+        running.cancel(); return got == ["はい", 1, False, "busy", "busy", "はい"], got
+    await item(U, "音声合成に失敗したあとの /chat は busy を返す", "main.cpp:380-388", busy())
     for n, s in [
-                 ("音声合成に失敗したあとの /chat は busy を返す", "380-388"), ("Wi-Fi 未接続時の SmartConfig", "796-830"),
+                 ("Wi-Fi 未接続時の SmartConfig", "796-830"),
                  ("SD カードの wifi.txt と apikey.txt", "900-985"),
                  ("stack-chan.local の名前で接続", "23-25"), ("VOICEVOX の音声を実際に鳴らす", "Voicevox_tts")]:
         rec(U, n, "main.cpp:" + s, None, "コードを読んで判断。該当する実装なし")

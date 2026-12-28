@@ -265,6 +265,14 @@ class Emulator:
         """What the robot is doing now."""
         return self._read(self._sim.status)
 
+    def set_speech_fails(self, fails: bool) -> None:
+        """Let the speech service of AI_StackChan2 give no sound from now on, or work again.
+
+        After an answer that it could not speak, ``/chat`` gives "busy" until something
+        else was spoken, such as by ``/speech``.
+        """
+        self._read(lambda: setattr(self._sim, "speech_fails", fails))
+
     def wait_until(
         self, condition: Callable[[Status], object], timeout: float = 10.0
     ) -> Status:

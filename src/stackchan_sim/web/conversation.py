@@ -26,6 +26,7 @@ THINKING_TEXT = "考え中…"
 FAILURE_TEXT = "わかりません"
 UNREADABLE_TEXT = "エラーです"  # the reply of the LLM server is not JSON or too long
 FAILURE_SECONDS = 1.0
+BUSY_TEXT = "busy"  # while it still wants to say something
 
 
 def request_messages(sim: SimLoop) -> list[dict[str, str | None]] | None:
@@ -56,6 +57,12 @@ def request_messages(sim: SimLoop) -> list[dict[str, str | None]] | None:
     return result
 
 
+def _remember(history: list[dict[str, str]], text: str) -> None:
+    """The device takes every other text for its own, also after an unanswered one."""
+    role = "assistant" if len(history) % 2 else "user"
+    history.append({"role": role, "content": text})
+
+
 async def _ask(sim: SimLoop, backend: ChatBackend) -> str | None:
     messages = sim.chat_messages
     if isinstance(backend, OpenAICompatChat):
@@ -70,14 +77,17 @@ async def converse(sim: SimLoop, backend: ChatBackend | None, text: str) -> str:
     """Answer ``text``, start speaking the answer and return it.
 
     Without a backend the input is echoed (a simulator stub, not device
-    behaviour). A failing backend gives one of the device's fixed failure replies.
+    behaviour). A failing backend gives one of the device's fixed failure replies, and an
+    earlier answer that could not be spoken "busy".
     """
     with sim.occupy():
-        sim.chat_history.append({"role": "user", "content": text})
+        _remember(sim.chat_history, text)
         if len(sim.chat_history) > MAX_TURNS * 2:
             del sim.chat_history[:2]
         history = sim.chat_history  # replaced, not mutated, when the role changes
         sim.chat_messages = request_messages(sim)
+        if sim.speech_stuck:
+            return BUSY_TEXT
 
         if backend is None and sim.chat_messages is not None:
             sim.show_face("neutral")  # as after thinking
@@ -97,7 +107,7 @@ async def converse(sim: SimLoop, backend: ChatBackend | None, text: str) -> str:
                 sim.show_face(contract.EXPRESSION_BY_INDEX[contract.EXPRESSION_NEUTRAL])
         # A lone surrogate cannot be sent as UTF-8.
         reply = reply.replace("\n", " ").encode(errors="replace").decode()
-        history.append({"role": "assistant", "content": reply})
+        _remember(history, reply)
         if reply:
-            sim.speak(reply)
+            sim.speak(reply, waits=True)
         return reply

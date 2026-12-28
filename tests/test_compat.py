@@ -356,6 +356,11 @@ def test_like_device_needs_a_role_to_answer(monkeypatch) -> None:
     assert "<body>はい</body>" in client.get("/chat", params={"text": "a"}).text
 
 
+def test_like_device_greets_as_the_device(monkeypatch) -> None:
+    client, _sim = _new_like_device(monkeypatch)
+    assert "hello from m5stack!" in client.get("/").text
+
+
 def test_like_device_shows_no_bubble_with_speech(monkeypatch) -> None:
     client, sim = _new_like_device(monkeypatch)
     client.get("/speech", params={"say": "こんにちは"})

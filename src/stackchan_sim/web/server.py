@@ -152,6 +152,8 @@ def _dispatch(loop: SimLoop, msg: dict) -> bool:
         return False
     elif mtype == contract.MSG_SET_BATTERY:
         loop.set_battery(msg["level"], msg["charging"])
+    elif mtype == contract.MSG_SET_SPEECH_FAILS:
+        loop.speech_fails = bool(msg["on"])
     elif mtype == contract.MSG_PAUSE:
         loop.pause()
     elif mtype == contract.MSG_SEEK:

@@ -202,7 +202,8 @@ class Screen:
             await self._answer(text)
 
     async def _answer(self, text: str) -> None:
-        await converse(self._sim, self._chat, text)
+        if not self._sim.speech_stuck:
+            await converse(self._sim, self._chat, text)
 
     async def run(self) -> None:
         """Talk to itself now and then, while that is on, until cancelled."""
@@ -212,7 +213,7 @@ class Screen:
             if sim.monologue_at is None or sim.t < sim.monologue_at:
                 continue
             self._plan_monologue()
-            if not (sim.speaking or sim.occupied):
+            if not (sim.speaking or sim.occupied or sim.speech_stuck):
                 await converse(sim, self._chat, self._rng.choice(MONOLOGUE_TOPICS))
 
     def _plan_monologue(self) -> None:
@@ -221,7 +222,7 @@ class Screen:
     async def _announce(self, text: str) -> None:
         self._sim.show_face("happy")
         await asyncio.sleep(_ANNOUNCE_S)
-        self._sim.speak(text)
+        self._sim.speak(text, waits=True)
 
     async def _listen(self) -> str:
         """What the user says; empty if nothing was understood."""

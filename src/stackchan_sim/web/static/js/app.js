@@ -54,6 +54,7 @@ const dom = {
   screenCard: $('screen-card'), monologueBtn: $('monologue-btn'), headBtn: $('head-btn'),
   batteryBtn: $('battery-btn'), batterySlider: $('battery-slider'), batteryValue: $('battery-value'),
   chargingToggle: $('charging-toggle'),
+  speechFailsRow: $('speech-fails-row'), speechFailsToggle: $('speech-fails-toggle'),
   audioHint: $('audio-hint'),
   gaugePanHost: $('gauge-pan-host'),
   gaugeTiltHost: $('gauge-tilt-host'),
@@ -271,7 +272,8 @@ function onState(m) {
     if (m.listening && !m.recording) state.audio?.stopListening(); // 本体が録音を終えた
     dom.monologueBtn.setAttribute('aria-pressed', m.monologue);
     dom.headBtn.setAttribute('aria-pressed', m.head_fixed);
-    dom.ai2Buttons.hidden = dom.ai2Hint.hidden = m.page !== null;
+    dom.ai2Buttons.hidden = dom.ai2Hint.hidden = dom.speechFailsRow.hidden = m.page !== null;
+    dom.speechFailsToggle.checked = m.speech_fails;
     dom.exControls.hidden = m.page === null;
     dom.exPanel.textContent = m.panel;
     dom.exPanel.hidden = !m.panel;
@@ -560,6 +562,9 @@ function bindControls() {
   });
   dom.batterySlider.addEventListener('input', sendBattery);
   dom.chargingToggle.addEventListener('change', sendBattery);
+  dom.speechFailsToggle.addEventListener('change', () => {
+    wsSend({ type: 'set_speech_fails', on: dom.speechFailsToggle.checked });
+  });
 
   // 構成 / サーボ
   dom.profileSelect.addEventListener('change', () => {

@@ -140,6 +140,13 @@ document.querySelector("form").onsubmit = async (event) => {
 )
 
 
+_DEVICE_ROOT = (
+    '<html><head><meta charset="UTF-8"/></head><body><pre>hello from m5stack!\n'
+    "&boxdr;&boxh;&boxh;&boxh;&boxdl;\n&boxv;&#729;_&#729;&boxv;\n"
+    "&boxur;&boxh;&boxh;&boxh;&boxul;</pre></body></html>"
+)
+
+
 def _to_capped(value: str, maximum: int) -> int:
     """Parse as the device's unsigned size: negatives wrap, so they hit the cap."""
     number = to_int(value)
@@ -172,6 +179,8 @@ def create_compat_app(
 
     @app.api_route("/", methods=ANY_METHOD)
     async def root() -> Response:
+        if sim.like_device:
+            return html_page(_DEVICE_ROOT)
         return html_page(
             '<html><head><meta charset="UTF-8"/></head><body><pre>'
             "hello from stackchan simulator!\n"

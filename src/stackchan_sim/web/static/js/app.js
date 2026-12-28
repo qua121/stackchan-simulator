@@ -295,6 +295,11 @@ function onState(m) {
       state.face.setupId = m.setup_id;
       dom.laserNote.hidden = !m.laser;
       state.face.panel = m.panel;
+      state.face.page = m.page;
+      state.face.setPageTurn(m.page_turn);
+      // AI_StackChan_Ex だけが、残りが少ないときに電池の印を出す
+      const low = m.page !== null && m.battery_level > 0 && m.battery_level < 95;
+      state.face.battery = low ? { level: m.battery_level, charging: m.battery_charging } : null;
       state.face.setCall(m.call);
     }
     state.conversation = m.conversation;

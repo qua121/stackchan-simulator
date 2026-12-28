@@ -3,8 +3,8 @@
 Which areas each page has is in ``contract.EX_AREAS``. A wake word is not recognised by
 its sound: ``wakeword_voice`` stands for the user saying it.
 
-Not modelled: the look of the QR code (its address is shown), the slide between pages,
-the head sensor of the official product, and the memory and MAC address among the status.
+Not modelled: the QR code itself (only the address below it), the head sensor of
+the official product, and the memory and MAC address among the status.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ _MAX_VOLUME = 255
 
 _BEEP_S = (0.3, 0.5)  # before and after a beep begins
 _NOTICE_S = 1.0
+_SLIDE_S = 0.3  # the face moves out 60 px every 50 ms before the page changes
 _REGISTER_BEEPS_S = (0.5, 1.5)  # after each of its two beeps begins
 _PLAYBACK_S = 1.0  # it repeats the new wake word, however long that is
 _POLL_S = 0.05
@@ -134,6 +135,12 @@ class ExScreen(Screen):
     # -- pages ------------------------------------------------------------- #
     async def _turn_page(self, step: int) -> None:
         sim, page = self._sim, self._sim.page
+        sim.page_turn = step
+        await sim.broadcast_state()
+        try:
+            await asyncio.sleep(_SLIDE_S)
+        finally:
+            sim.page_turn = 0
         sim.page = _PAGES[(_PAGES.index(sim.page) + step) % len(_PAGES)]
         # Its window stays open, so that the next page cannot use it.
         self._qr_shown = self._qr_shown and page == contract.PAGE_TALK

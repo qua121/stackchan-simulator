@@ -93,6 +93,27 @@ class Talk:
 START, STOP = ({"type": "tts", "state": state} for state in ("start", "stop"))
 
 
+def test_what_is_left_of_a_speech_is_not_played_after_the_next_one_began() -> None:
+    async def scenario(talk: Talk) -> None:
+        talk.pages.clear()
+        await talk.say(START, b"sound")
+        kinds = [m["type"] for m in talk.pages if m["type"] in ("audio", "stop_audio")]
+        assert kinds == [contract.MSG_STOP_AUDIO, contract.MSG_AUDIO]
+
+    Talk().play(scenario)
+
+
+def test_a_restart_ends_the_sound(monkeypatch) -> None:
+    async def scenario(talk: Talk) -> None:
+        await talk.say(START, b"sound")
+        talk.pages.clear()
+        await talk.say({"type": "system", "command": "reboot"})
+        await asyncio.sleep(5)
+        assert contract.MSG_STOP_AUDIO in [m["type"] for m in talk.pages]
+
+    Talk().play(scenario)
+
+
 # -- the beginning ------------------------------------------------------------------- #
 def test_what_the_device_says_first() -> None:
     async def scenario(talk: Talk) -> None:

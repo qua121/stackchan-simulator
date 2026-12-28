@@ -56,9 +56,10 @@ class NoAnswer(Response):
 
 
 def to_int(value: str) -> int:
-    """Parse like the device: leading integer, 0 when there is none."""
-    match = re.match(r"\s*([+-]?[0-9]+)", value)
-    return int(match.group(1)) if match else 0
+    """Parse like the device: leading integer of 32 bits, 0 when there is none."""
+    match = re.match(r"\s*([+-]?)0*([0-9]{0,11})", value)
+    number = int(match[1] + (match[2] or "0"))
+    return min(max(number, -(2**31)), 2**31 - 1)
 
 
 def request_args(request: Request) -> Args:

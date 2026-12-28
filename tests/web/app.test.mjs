@@ -76,7 +76,7 @@ beforeEach(() => {
   setGlobal('location', { protocol: 'http:', host: 'robot:8000' });
   setGlobal('performance', { now: () => now });
   setGlobal('WebSocket', Socket);
-  setGlobal('fetch', async (path) => { calls.push(['fetch', path]); return { json: async () => structuredClone(answer) }; });
+  setGlobal('fetch', async (path) => { calls.push(['fetch', path]); return { ok: answer !== null, json: async () => structuredClone(answer) }; });
   const canvas = page.createElement('canvas');
   setGlobal('fakes', {
     RobotScene: class { constructor(host) {
@@ -198,6 +198,33 @@ test('what the browser cannot do is switched off', async () => {
 
 // --- the connection -------------------------------------------------------- //
 
+test('asks again for the model until the server gives it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const fetched = [];
+  globalThis.fetch = async (path) => {
+    fetched.push(path);
+    if (fetched.length === 1) throw new TypeError('no connection');
+    return { ok: fetched.length > 3, json: async () => {
+      if (fetched.length === 3) throw new SyntaxError('not JSON');
+      return structuredClone(model);
+    } };
+  };
+  await start();
+  for (const wait of [500, 1000, 2000]) {
+    assert.equal(sockets.length, 0);
+    assert.equal($('conn-indicator').getAttribute('data-state'), 'closed');
+    t.mock.timers.tick(wait - 1);
+    await settle();
+    const before = fetched.length;
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(fetched.length, before + 1);
+  }
+  assert.deepEqual(fetched, Array(4).fill('/api/model'));
+  assert.equal(sockets.length, 1);
+  assert.equal($('profile-select').value, model.default_profile);
+});
+
 test('connects again, later and later, up to every 8 s', async (t) => {
   const waits = [];
   t.mock.method(globalThis, 'setTimeout', (again, ms) => { waits.push([again, ms]); });
@@ -217,6 +244,10 @@ test('connects again, later and later, up to every 8 s', async (t) => {
   sockets.at(-1).listeners.error();
   assert.equal(sockets.at(-1).closed, true);
   assert.equal(waits.at(-1)[1], 500);
+  waits.at(-1)[0]();
+  sockets.at(-1).open();
+  $('shake-btn').click();
+  assert.deepEqual(sent(), [{ type: 'shake' }]); // on the new connection
 });
 
 test('nothing is sent while there is no connection', async () => {
@@ -296,12 +327,17 @@ test('the face gets the expression, the look and the range of the head', async (
     expression: 4, mouthOpen: 0.5, pan: 0.1, tilt: 0.2, eyes: [0.3, 0.4], speech: 'やあ', avatar: null, gazeMode: 'follow',
     panRange: Math.max(-lim.pan_min, lim.pan_max), tiltRange: { min: lim.tilt_min, max: lim.tilt_max },
   }]);
-  const [, saccade, both] = $('gaze-mode-toggle').querySelectorAll('.segmented__btn');
+  const [follow, saccade, both] = $('gaze-mode-toggle').querySelectorAll('.segmented__btn');
   saccade.click();
   telemetry();
   assert.equal(last('update')[0].gazeMode, 'saccade');
   both.click();
   assert.deepEqual($('gaze-mode-toggle').querySelectorAll('.is-active'), [both]);
+  for (const [button, mode] of [[both, 'both'], [follow, 'follow']]) {
+    button.click();
+    telemetry();
+    assert.equal(last('update')[0].gazeMode, mode);
+  }
   assert.deepEqual(sent(), []); // only the picture changes
 });
 
@@ -443,6 +479,9 @@ test('the modes', async () => {
   assert.deepEqual(shown(), [false, false, true, true, false]);
   assert.deepEqual(last('setGazeMode'), [false]);
   assert.deepEqual(sent(), []);
+  manual.click();
+  idle.click();
+  assert.deepEqual(sent(), [{ type: 'set_mode', mode: 'manual' }, { type: 'set_mode', mode: 'idle' }]);
 });
 
 test('the point to look at, from the sliders', async () => {
@@ -451,6 +490,22 @@ test('the point to look at, from the sliders', async () => {
   assert.deepEqual(sent(), [{ type: 'set_gaze', x: 0.3, y: -0.25, z: 0.1 }]);
   assert.equal($('gaze-y-value').textContent, '-0.250 m');
   assert.deepEqual(last('setGazeTarget'), [0.3, -0.25, 0.1]);
+  $('gaze-z').enter(0.3);
+  $('gaze-x').enter(0.2);
+  assert.deepEqual(sent(), [{ type: 'set_gaze', x: 0.3, y: -0.25, z: 0.3 }, { type: 'set_gaze', x: 0.2, y: -0.25, z: 0.3 }]);
+});
+
+test('the sliders offer what the server takes', async () => {
+  await start();
+  const ends = (id) => [$(id).min, $(id).max].map(Number);
+  assert.deepEqual([ends('speed-slider'), ends('battery-slider')], [[0, 1000], [0, 100]]);
+  assert.deepEqual([ends('kp-slider')[0], ends('kv-slider')[0]], [0, 0]);
+});
+
+test('the links to what can be saved', async () => {
+  await start();
+  const links = page.querySelectorAll('a').map((a) => a.getAttribute('href'));
+  for (const path of ['/api/recording.csv', '/api/traffic.json']) assert.ok(links.includes(path), path);
 });
 
 test('a click on the floor is a point to look at, in that mode', async () => {
@@ -603,7 +658,8 @@ test('the screen of AI_StackChan2 and the pages of AI_StackChan_Ex', async () =>
   assert.deepEqual([$('ai2-buttons').hidden, $('ai2-hint').hidden, $('speech-fails-row').hidden, $('ex-controls').hidden], [false, false, false, true]);
   assert.equal($('speech-fails-toggle').checked, true);
   $('speech-fails-toggle').enter(false);
-  assert.deepEqual(sent(), [{ type: 'set_speech_fails', on: false }]);
+  $('speech-fails-toggle').enter(true);
+  assert.deepEqual(sent(), [{ type: 'set_speech_fails', on: false }, { type: 'set_speech_fails', on: true }]);
   state({ ...EX, page: 'status', panel: 'IP', page_turn: -1 });
   assert.deepEqual([$('ai2-buttons').hidden, $('ai2-hint').hidden, $('speech-fails-row').hidden, $('ex-controls').hidden], [true, true, true, false]);
   assert.deepEqual([$('ex-panel').textContent, $('ex-panel').hidden, face.panel, face.page], ['IP', false, 'IP', 'status']);
@@ -624,8 +680,10 @@ test('the screen of AI_StackChan2 and the pages of AI_StackChan_Ex', async () =>
 
 test('reads aloud when asked to', async () => {
   await start();
-  $('tts-toggle').enter(true);
-  assert.deepEqual(last('setTtsEnabled'), [true]);
+  for (const on of [true, false]) {
+    $('tts-toggle').enter(on);
+    assert.deepEqual(last('setTtsEnabled'), [on]);
+  }
 });
 
 test('listens, and sends what was heard', async () => {
@@ -685,8 +743,10 @@ test('the talk with a server', async () => {
     voice.onPcm('BB');
     assert.deepEqual(sent(), conversation === 'listening' ? [{ type: 'mic_audio', opus: 'AA' }, { type: 'mic_pcm', pcm: 'BB' }] : []);
   }
-  $('talk-sound-toggle').enter(true);
-  assert.deepEqual(last('setPlaying'), [true]);
+  for (const on of [true, false]) {
+    $('talk-sound-toggle').enter(on);
+    assert.deepEqual(last('setPlaying'), [on]);
+  }
 });
 
 test('the realtime build of AI_StackChan_Ex uses the other microphone', async () => {
@@ -720,6 +780,16 @@ test('a microphone that may not be used is switched off again', async () => {
   assert.equal($('talk-mic-toggle').checked, false);
   assert.match($('talk-hint').textContent, /denied/);
   assert.equal(count('stopMic'), 1);
+});
+
+test('the same in the realtime build', async () => {
+  await start();
+  state({ ...EX_LIVE, conversation: 'idle' });
+  voice.startPcmMic = async () => { throw new Error('denied'); };
+  $('talk-mic-toggle').enter(true);
+  await settle();
+  assert.equal($('talk-mic-toggle').checked, false);
+  assert.match($('talk-hint').textContent, /denied/);
 });
 
 // --- the recording --------------------------------------------------------- //

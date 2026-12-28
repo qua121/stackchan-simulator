@@ -191,6 +191,13 @@ def test_servo_profile_and_gains() -> None:
     {"type": "set_gaze", "x": 1, "y": 1, "z": None},
     {"type": "set_gains", "kp": 9, "kv": "x"},
     {"type": "set_gains", "kp": 9, "kv": None},
+    {"type": "set_gains", "kp": -0.1, "kv": 0.1},
+    {"type": "set_gains", "kp": 9, "kv": -0.1},
+    {"type": "set_gains", "kp": "nan", "kv": 0.1},
+    {"type": "set_gains", "kp": 9, "kv": "inf"},
+    {"type": "set_target", "pan": "nan", "tilt": 0.5},
+    {"type": "set_target", "pan": 0.5, "tilt": "-inf"},
+    {"type": "set_gaze", "x": 1, "y": 1, "z": "NaN"},
     {"type": "play"},
     {"type": "seek", "index": 0},
     {"type": "touch", "intensity": 3},
@@ -310,6 +317,70 @@ def test_a_hand_on_the_product() -> None:
     play(scenario, "m5stack")
 
 
+@pytest.mark.parametrize("hand", [
+    {"pan": "nan", "tilt": 0.5}, {"pan": 0.5, "tilt": "nan"}, {"pan": 0.5, "tilt": "x"},
+    {"pan": "inf", "tilt": None}, {"pan": 0.5},
+])
+def test_a_hand_that_is_no_place_leaves_the_head_alone(hand: dict) -> None:
+    async def scenario(dashboard: Dashboard) -> None:
+        page = await dashboard.page()
+        page.send(contract.MSG_HOLD_HEAD, pan=0.1, tilt=0.3)
+        await page.got()
+        page.send(contract.MSG_HOLD_HEAD, **hand)
+        assert await page.error()
+        telemetry = await page.got(contract.MSG_TELEMETRY)
+        assert telemetry[0]["t"] < telemetry[-1]["t"]
+        assert telemetry[-1]["hand"] == pytest.approx([0.1, 0.3])
+
+    play(scenario, "m5stack")
+
+
+def test_a_wrong_target_leaves_the_product_alone() -> None:
+    async def scenario(dashboard: Dashboard) -> None:
+        sim, page = dashboard.sim, await dashboard.page()
+        before = sim.manual_pan, sim.manual_tilt
+        page.send(contract.MSG_SET_TARGET, pan="nan", tilt=0.5)
+        assert await page.error()
+        assert (sim.manual_pan, sim.manual_tilt) == before
+
+    play(scenario, "m5stack")
+
+
+def test_a_page_that_goes_lets_go_only_of_what_it_holds() -> None:
+    async def scenario(dashboard: Dashboard) -> None:
+        sim = dashboard.sim
+        first, second = await dashboard.page(), await dashboard.page()
+        touched = []
+        sim.touch = touched.append
+
+        async def hand() -> list:
+            return (await second.got(contract.MSG_TELEMETRY))[-1]["hand"]
+
+        for page, pan in ((first, 0.1), (second, 0.2)):
+            page.send(contract.MSG_HOLD_HEAD, pan=pan, tilt=0.3)
+            page.send(contract.MSG_TOUCH, intensity=[1, 0, 0])
+            await page.got()
+        first.leave()  # the second page has taken over from it
+        assert await hand() == pytest.approx([0.2, 0.3])
+        assert touched == [[1, 0, 0]] * 2
+        third = await dashboard.page()
+        third.send(contract.MSG_HOLD_HEAD, pan=0.4, tilt=None)
+        await third.got()
+        third.leave()
+        assert await hand() is None
+
+        third = await dashboard.page()
+        third.send(contract.MSG_HOLD_HEAD, pan=0.4, tilt=None)
+        third.send(contract.MSG_SET_PROFILE, profile="report")  # which no hand can hold
+        await third.got()
+        third.leave()
+        await second.got()
+        second.send(contract.MSG_SET_MODE, mode=contract.MODE_IDLE)
+        assert (await second.state())["profile"] == "report"
+
+    play(scenario, "m5stack")
+
+
 def test_battery_speech_and_reminder() -> None:
     async def scenario(dashboard: Dashboard) -> None:
         sim, page = dashboard.sim, await dashboard.page()
@@ -330,6 +401,53 @@ def test_battery_speech_and_reminder() -> None:
 
 
 # -- the recording ------------------------------------------------------------------- #
+def test_recordings_that_overlap_with_other_commands() -> None:
+    async def scenario(dashboard: Dashboard) -> None:
+        page = await dashboard.page()
+
+        async def do(type_: str, **fields) -> tuple[str, int]:
+            page.send(type_, **fields)
+            state = await page.state()
+            return state["rec_state"], state["rec_len"]
+
+        await do(contract.MSG_REC_START)
+        for index in (None, "x"):
+            page.send(contract.MSG_SEEK, index=index)
+            assert await page.error()
+        page.send(contract.MSG_SEEK)
+        assert await page.error()
+        state, length = await do(contract.MSG_PLAY)  # ends the recording
+        assert state == contract.REC_PLAYING and length > 20
+        await do(contract.MSG_SEEK, index=length - 1)
+        state, again = await do(contract.MSG_REC_START)
+        assert state == contract.REC_RECORDING and again < length  # a new one
+        await page.got()
+        state, length = await do(contract.MSG_REC_STOP)
+        assert state == contract.REC_IDLE
+        page.send(contract.MSG_PLAY)
+        frames = await page.got(contract.MSG_TELEMETRY)
+        first = next(f["frame_idx"] for f in frames if f["rec_state"] == contract.REC_PLAYING)
+        assert first < 5  # from its start
+
+    play(scenario)
+
+
+def test_a_reset_ends_the_recording_because_its_time_starts_again() -> None:
+    async def scenario(dashboard: Dashboard) -> None:
+        page = await dashboard.page()
+        page.send(contract.MSG_REC_START)
+        await page.got()
+        page.send(contract.MSG_RESET)
+        state = await page.state()
+        assert state["rec_state"] == contract.REC_IDLE and state["rec_len"] > 10
+        await page.got()
+        rows = (await dashboard.http.get("/api/recording.csv")).text.splitlines()[1:]
+        times = [float(row.split(",")[0]) for row in rows]
+        assert len(times) == state["rec_len"] and times == sorted(times)
+
+    play(scenario)
+
+
 def test_recording() -> None:
     async def scenario(dashboard: Dashboard) -> None:
         page = await dashboard.page()

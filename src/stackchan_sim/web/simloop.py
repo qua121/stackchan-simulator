@@ -61,6 +61,14 @@ _AFTER_SPEECH_S = 0.2  # AI_StackChan2 changes from the speaker to the microphon
 _SNAPSHOT_TIMEOUT_S = 3.0
 
 
+def _finite(value: float | str) -> float:
+    """``value`` as a number; a text such as "nan" is one for ``float`` but not here."""
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("numbers must be finite")
+    return number
+
+
 class SimLoop:
     """Encapsulates the MuJoCo simulation and its telemetry broadcast."""
 
@@ -529,8 +537,8 @@ class SimLoop:
         """
         limits = self._robot.limits
         # Both first: a wrong value must change nothing.
-        new_pan = self.manual_pan if pan is None else float(pan)
-        new_tilt = self.manual_tilt if tilt is None else float(tilt)
+        new_pan = self.manual_pan if pan is None else _finite(pan)
+        new_tilt = self.manual_tilt if tilt is None else _finite(tilt)
         self._leave_recording()
         self.manual_pan = min(max(new_pan, limits.pan_min), limits.pan_max)
         self.manual_tilt = min(max(new_tilt, limits.tilt_min), limits.tilt_max)
@@ -592,9 +600,9 @@ class SimLoop:
             raise ValueError("首を手で持つ操作は M5Stack 製品版の構成でだけ使えます")
         limits = self._robot.limits
         if pan is not None:
-            pan = min(max(float(pan), limits.pan_min), limits.pan_max)
+            pan = min(max(_finite(pan), limits.pan_min), limits.pan_max)
         if tilt is not None:
-            tilt = min(max(float(tilt), limits.tilt_min), limits.tilt_max)
+            tilt = min(max(_finite(tilt), limits.tilt_min), limits.tilt_max)
         self._leave_recording()
         self._hand = pan, tilt
 
@@ -853,11 +861,14 @@ class SimLoop:
         self.head_fixed = fixed
 
     def set_gaze(self, x: float, y: float, z: float) -> None:
-        self.gaze_target = np.array([float(x), float(y), float(z)], dtype=float)
+        self.gaze_target = np.array([_finite(x), _finite(y), _finite(z)], dtype=float)
         self._leave_recording()
 
     def set_gains(self, kp: float, kv: float) -> None:
-        self.kp, self.kv = float(kp), float(kv)
+        new_kp, new_kv = _finite(kp), _finite(kv)
+        if min(new_kp, new_kv) < 0:  # that would drive the head away from its target
+            raise ValueError(f"gains must not be negative: {kp!r}, {kv!r}")
+        self.kp, self.kv = new_kp, new_kv
         set_pd_gains(self._robot, self.kp, self.kv)
 
     def set_servo(self, servo: str) -> None:
@@ -1033,6 +1044,8 @@ class SimLoop:
         self._hand = (None, None)
 
     def reset(self) -> None:
+        if self.rec_state == contract.REC_RECORDING:
+            self.rec_stop()  # its time would go back to 0
         self._leave_recording()
         self.manual_pan = 0.0
         self.manual_tilt = params.TILT_NEUTRAL

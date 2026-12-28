@@ -25,7 +25,9 @@ def sim() -> SimLoop:
 
 @pytest.mark.parametrize(
     "text, number",
-    [("5", 5), (" \t-12x", -12), ("+3", 3), ("", 0), ("x5", 0), ("4.9", 4), ("- 1", 0)],
+    [("5", 5), (" \t-12x", -12), ("+3", 3), ("", 0), ("x5", 0), ("4.9", 4), ("- 1", 0),
+     ("2147483648", 2147483647), ("9" * 5000, 2147483647), ("-" + "9" * 5000, -2147483648),
+     ("0" * 5000 + "3", 3)],
 )
 def test_numbers_are_read_as_far_as_they_go(text, number) -> None:
     assert to_int(text) == number

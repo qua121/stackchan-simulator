@@ -2,7 +2,7 @@
 
 Covers the AI_StackChan2-compatible HTTP API, the MCP tools and the connection to a
 remote control server, so that a developer can see what their app sent and what came
-back. The dashboard's own messages are not logged. API keys are never kept.
+back. The dashboard's own messages are not logged. API keys and passwords are never kept.
 """
 
 from __future__ import annotations
@@ -17,11 +17,11 @@ CAPACITY = 200  # entries kept
 _MAX_BODY = 4000  # bytes kept of each body
 _MAX_PARSED = 200_000  # bytes of a body looked at to describe it
 
-# An API key setting, also when misspelt: the path, or an argument in a URL, a
+# A password or an API key setting, also when misspelt: the path, or an argument in a URL, a
 # urlencoded body, a multipart body, JSON or the page of an unknown path, which also
 # lists those of an earlier request.
 _API_KEY = re.compile(
-    r"api[_-]?key|(openai|voicevox|sttapikey)[\"']?\s*[=:]"
+    r"password(\\?[\"']|&quot;)?\s*[=:]|api[_-]?key|(openai|voicevox|sttapikey)[\"']?\s*[=:]"
     r"|name=\"?(openai|voicevox|sttapikey)\b",
     re.IGNORECASE,
 )
@@ -189,7 +189,7 @@ class LogHttp:
                 or _API_KEY.search(response.text)
             ):
                 url = re.split(r"[?&=]", url)[0]
-                sent = returned = "（API キーを含むことがあるため記録しません）"
+                sent = returned = "（API キーかパスワードを含むことがあるため記録しません）"
             elif self._channel == CHANNEL_MCP:
                 url = f"{url} {_rpc_name(request.text)}".rstrip()
                 if scope["method"] in ("GET", "DELETE"):

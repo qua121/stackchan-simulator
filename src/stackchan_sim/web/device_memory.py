@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from uuid import uuid4
 
@@ -35,6 +36,10 @@ _DEFAULTS: dict[str, int | bool | str] = {
     "ex_config": "",  # JSON without the secrets; "" until something is saved
     "uuid": "",  # random; made when it is first needed
 }
+
+# Settings with keys or passwords. A request without a body gives the device the text of
+# the one before, so they can get into another value, such as the role.
+_SECRETS = re.compile(r"\"(apikey|password)\"\s*:|\b(openai|voicevox|sttapikey)=")
 
 
 class DeviceMemory:
@@ -69,11 +74,19 @@ class DeviceMemory:
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             temporary.write_text(
-                json.dumps(self._values, ensure_ascii=False, indent=2), encoding="utf-8"
+                json.dumps(self._public(), ensure_ascii=False, indent=2), encoding="utf-8"
             )
             os.replace(temporary, self._path)
         except OSError as exc:  # like the device, go on with the new values
             _log.warning("設定を保存できませんでした: %s", exc)
+
+    def _public(self) -> dict[str, int | bool | str]:
+        """The values without those that hold a secret, which end with the program."""
+        return {
+            name: value
+            for name, value in self._values.items()
+            if not (isinstance(value, str) and _SECRETS.search(value))
+        }
 
 
 def _read(path: Path) -> dict[str, int | bool | str]:

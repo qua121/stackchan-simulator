@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { FakeAudioContext, load, setGlobal } from './browser.mjs';
+import { facts } from './facts.mjs';
 
 let playSound;
 
@@ -92,10 +93,8 @@ test('an unknown sound is ignored', async () => {
   assert.equal(FakeAudioContext.all.length, 0);
 });
 
-// tests/test_browser.py passes the names in
-const names = JSON.parse(process.env.STACKCHAN_SOUNDS ?? '[]');
-test('every sound of the server can be played', { skip: !names.length && 'run by pytest' }, async () => {
-  for (const name of names) {
+test('every sound of the server can be played', async () => {
+  for (const name of facts.sounds) {
     await playSound(name, 100);
     const [context] = FakeAudioContext.all;
     assert.ok(context?.started.length, name);

@@ -1,13 +1,33 @@
 // The parts of a browser that the dashboard's modules use, for tests in Node.js.
 import { readFileSync } from 'node:fs';
 
-const JS = new URL('../../src/stackchan_sim/web/static/js/', import.meta.url);
+const WEB = new URL('../../src/stackchan_sim/web/', import.meta.url);
+const JS = new URL('static/js/', WEB);
+const ADDONS = new URL('static/vendor/', WEB);
 let loads = 0;
 
-/** Import a module of the dashboard afresh. Works without a package.json, in any Node.js. */
-export function load(name) {
-  const source = `${readFileSync(new URL(name, JS), 'utf8')}\n// ${loads++}`;
-  return import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+/** A file of the web interface, such as 'static/index.html'. */
+export const read = (path) => readFileSync(new URL(path, WEB), 'utf8');
+
+const asUrl = (source) => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+const urls = new Map(); // of three.js, which has to be one and the same for all
+
+/** Put the places of the imported modules into a source, as the import map of the page does. */
+function resolve(source, directory, fakes) {
+  return source.replace(/( from )(['"])([^'"\n]+)\2/g, (_, from, quote, name) => {
+    if (fakes[name]) return `${from}'${asUrl(resolve(fakes[name], directory, {}))}'`; // it may import the real one
+    const file = name === 'three' ? new URL('three.module.js', ADDONS)
+      : new URL(name.replace('three/addons/', ADDONS.href), directory);
+    if (!urls.has(file.href)) urls.set(file.href, asUrl(resolve(readFileSync(file, 'utf8'), file, fakes)));
+    return `${from}'${urls.get(file.href)}'`;
+  });
+}
+
+/** Import a module of the dashboard afresh. Works without a package.json, in any Node.js.
+ *  `fakes` are sources to use in place of the modules that it imports. */
+export function load(name, fakes = {}) {
+  const file = new URL(name, JS);
+  return import(asUrl(`${resolve(readFileSync(file, 'utf8'), file, fakes)}\n// ${loads++}`));
 }
 
 export function setGlobal(name, value) {

@@ -37,6 +37,13 @@ function read(input) {
 function write(input, value) {
   if (input.type === 'checkbox') input.checked = !!value;
   else input.value = value ?? '';
+  // 選べない値も、そのまま保存できるように残す
+  if (input.tagName === 'SELECT' && value !== undefined && input.value !== String(value)) {
+    const option = document.createElement('option');
+    option.value = option.textContent = value;
+    input.append(option);
+    input.value = value;
+  }
 }
 
 const fields = () => [...form.elements].filter((input) => input.name);
@@ -44,6 +51,7 @@ const fields = () => [...form.elements].filter((input) => input.name);
 async function load() {
   const config = await (await fetch('/config', { cache: 'no-store' })).json();
   config.server = config.ex.llm.mcpServers;
+  form.querySelector('option[value="0"]').textContent = config.ui.openaiServiceLabel;
   for (const input of fields()) {
     write(input, input.name.split('.').reduce((value, key) => value?.[key], config));
   }

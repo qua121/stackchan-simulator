@@ -240,15 +240,21 @@ function onTelemetry(m) {
   if (state.audio) state.audio.syncSpeech(m.spoken_text);
 
   // 数値表示
-  dom.roPan.textContent = `${(m.pan * RAD2DEG).toFixed(1)}°`;
-  dom.roTilt.textContent = `${(m.tilt * RAD2DEG).toFixed(1)}°`;
-  dom.roPanVel.textContent = `${(m.pan_vel * RAD2DEG).toFixed(1)}°/s`;
-  dom.roTiltVel.textContent = `${(m.tilt_vel * RAD2DEG).toFixed(1)}°/s`;
+  dom.roPan.textContent = `${degrees(m.pan)}°`;
+  dom.roTilt.textContent = `${degrees(m.tilt)}°`;
+  dom.roPanVel.textContent = `${degrees(m.pan_vel)}°/s`;
+  dom.roTiltVel.textContent = `${degrees(m.tilt_vel)}°/s`;
   dom.roGazeErr.textContent = (m.gaze_err == null) ? '—' : `${m.gaze_err.toFixed(2)}°`;
   dom.roTime.textContent = `${m.t.toFixed(2)} s`;
 
   // 記録・再生状態
   updateRecState(m.rec_state, m.frame_idx, m.rec_len);
+}
+
+// 止まっているときに「-0.0」と出さない
+function degrees(rad) {
+  const text = (rad * RAD2DEG).toFixed(1);
+  return text === '-0.0' ? '0.0' : text;
 }
 
 function onState(m) {
@@ -465,7 +471,7 @@ function bindControls() {
     slider.addEventListener('pointerdown', () => { state.pressing = true; });
   }
   for (const type of ['pointerup', 'pointercancel']) {
-    window.addEventListener(type, () => { state.pressing = false; });
+    window.addEventListener(type, () => { state.pressing = state._timelineDragging = false; });
   }
 
   // 手動: pan/tilt (deg -> rad)
@@ -582,7 +588,6 @@ function bindControls() {
   dom.playBtn.addEventListener('click', () => wsSend({ type: 'play' }));
   dom.pauseBtn.addEventListener('click', () => wsSend({ type: 'pause' }));
   dom.timeline.addEventListener('pointerdown', () => { state._timelineDragging = true; });
-  dom.timeline.addEventListener('pointerup', () => { state._timelineDragging = false; });
   dom.timeline.addEventListener('input', () => {
     wsSend({ type: 'seek', index: parseInt(dom.timeline.value, 10) });
   });
@@ -722,9 +727,7 @@ async function init() {
   initManual();
   syncGazeLabels();
 
-  await state.scene.build(state.model, dom.profileSelect.value);
-
-  // 顔を 3D ヘッドのスクリーン面に貼り付け（組み立て後の実機のように一体表示）
+  // 顔を 3D ヘッドのスクリーン面に貼り付け（組み立て後の実機のように一体表示）。形の読み込みは待たない
   state.scene.attachFaceCanvas(state.face.canvas);
 
   bindControls();

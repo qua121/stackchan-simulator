@@ -186,6 +186,7 @@ class SimLoop:
         self.head_shift = (0, 0)
         self.screen_brightness = 100
         self.page: str | None = None
+        self.page_turn = 0  # while the face slides out: 1 to the next page, or -1
         self.panel = ""
         # How far speech from its server opens the mouth (0..1); None without such speech.
         # See web/ai_stackchan_ex/live.py, which then sets ``speaking`` too.
@@ -1120,6 +1121,7 @@ class SimLoop:
             profile=self.profile,
             firmware=self.firmware,
             page=self.page,
+            page_turn=self.page_turn,
             panel=self.panel,
             kp=self.kp,
             kv=self.kv,

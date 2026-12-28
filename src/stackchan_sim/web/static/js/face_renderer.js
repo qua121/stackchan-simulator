@@ -48,6 +48,9 @@ const CALL = {
 // 製品版の初期設定の色
 const SETUP = { background: '#edf4ff', button: '#b8d3fd', text: '#26206a' };
 
+// AI_StackChan_Ex の状態のページの色
+const STATUS = { back: '#080808', line: '#bdbebd', tab: '#e6e3e6', active: '#008e8c' };
+
 export class FaceRenderer {
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -64,7 +67,11 @@ export class FaceRenderer {
     this._preview = null;           // その画像 (Image)
     this.toast = '';                // 画面の上に出すエラーの文
     this.setupId = null;            // 製品版の初期設定が、顔の代わりに出す本体の番号
-    this.panel = '';                // AI_StackChan_Ex が顔に重ねる小さな画面の文
+    this.panel = '';                // AI_StackChan_Ex が顔に重ねる窓の文
+    this.page = null;               // その今のページ
+    this.battery = null;            // その電池の印 ({level, charging})
+    this._pageTurn = 0;             // ページを変える間、1 か -1
+    this._pageTurnStart = 0;
     this._call = null;              // 通話の相手と状態
     this._callStart = 0;            // 出た時刻 (performance.now)
     this.avatar = null;             // 製品版の顔の部品（null なら本家風の顔）
@@ -147,18 +154,83 @@ export class FaceRenderer {
     }
   }
 
-  // 1行なら左上の小さな枠に、それより長ければ画面いっぱいに出す
+  setPageTurn(step) {
+    if (step && !this._pageTurn) this._pageTurnStart = performance.now();
+    this._pageTurn = step;
+  }
+
+  // ページが変わる前に、顔が 50 ms ごとに 60 px ずつ外へ動く
+  _slide(now) {
+    return -this._pageTurn * 60 * Math.floor((now - this._pageTurnStart) / 50);
+  }
+
+  // AI_StackChan_Ex が顔に重ねる窓
   _drawPanel() {
     const ctx = this.ctx;
-    const lines = this.panel.trimEnd().split('\n');
-    ctx.font = '16px sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    const [w, h] = lines.length > 1 ? [W, H] : [ctx.measureText(lines[0]).width + 20, 40];
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#000';
-    lines.forEach((line, i) => ctx.fillText(line, 10, 20 + i * 20));
+    // QR コードは描かず、その下に出る住所だけを出す。めくった先のページにも残る
+    const isAddress = this.panel.startsWith('http');
+    if (this.page === 'status' && !isAddress) {
+      this._drawStatus();
+      return;
+    }
+    const [y, w, h] = isAddress ? [210, W, 30] : [0, this.page === 'volume' ? 150 : 200, 50];
+    ctx.fillStyle = BG;
+    ctx.fillRect(0, y, w, h);
+    ctx.font = '20px sans-serif';
+    ctx.fillStyle = FG;
+    ctx.fillText(this.panel, 0, y + 11, w);
+  }
+
+  _drawStatus() {
+    const ctx = this.ctx;
+    const box = (x, y, w, h, r, fill, line) => {
+      ctx.beginPath();
+      ctx.roundRect(x + 0.5, y + 0.5, w - 1, h - 1, r);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.strokeStyle = line;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    };
+    ctx.fillStyle = STATUS.back;
+    ctx.fillRect(0, 0, W, H);
+    box(2, 2, W - 4, H - 4, 6, FG, STATUS.line);
+    ctx.font = '15px monospace';
+    const active = this.panel.startsWith('Service:') ? 1 : 0;
+    ['System', 'AI Service'].forEach((name, i) => {
+      const on = i === active;
+      box(6 + 156 * i, 6, 152, 28, 5, on ? STATUS.active : STATUS.tab, on ? STATUS.active : STATUS.line);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = on ? FG : BG;
+      ctx.fillText(name, 6 + 156 * i + 76, 21);
+    });
+    ctx.textAlign = 'left';
+    ctx.fillStyle = BG;
+    this.panel.split('\n').forEach((line, i) => ctx.fillText(line, 10, 48 + i * 20));
+  }
+
+  // 右上の電池。残りは右から塗る
+  _drawBattery({ level, charging }) {
+    const ctx = this.ctx;
+    const [x, y] = [285, 5];
+    ctx.strokeStyle = ctx.fillStyle = FG;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 5.5, 4, 4);
+    ctx.strokeRect(x + 5.5, y + 0.5, 29, 14);
+    const width = Math.trunc((30 * level) / 100);
+    ctx.fillRect(x + 35 - width, y, width, 15);
+    if (!charging) return;
+    // 稲妻
+    ctx.beginPath();
+    for (const [dx, dy] of [[20, 0], [15, 8], [18, 8], [18, 15], [23, 7], [20, 7]]) {
+      ctx.lineTo(x + dx + 0.5, y + dy + 0.5);
+    }
+    ctx.closePath();
+    ctx.fillStyle = BG;
+    ctx.fill();
+    ctx.stroke();
   }
 
   _drawToast() {
@@ -234,7 +306,17 @@ export class FaceRenderer {
     }
 
     if (this.avatar) this._drawProduct(this.avatar);
-    else this._draw(breath);
+    else {
+      const { ctx } = this;
+      ctx.fillStyle = BG;
+      ctx.fillRect(0, 0, W, H);
+      ctx.save();
+      if (this._pageTurn) ctx.translate(this._slide(now), 0);
+      this._draw(breath);
+      if (this.battery) this._drawBattery(this.battery);
+      if (this.panel) this._drawPanel();
+      ctx.restore();
+    }
     if (this.videoShown && this._video) {
       // 実機と同じく、拡大縮小せずに画面の中央へ置く
       const { width, height } = this._video;
@@ -248,7 +330,6 @@ export class FaceRenderer {
       this.ctx.drawImage(this._preview, 0, (H - h) / 2, W, h);
     }
     if (this.toast) this._drawToast();
-    if (this.panel) this._drawPanel();
     if (this._onChange) this._onChange();
   }
 

@@ -64,6 +64,8 @@ Server -> client messages:
     {"type": "state", "mode": ..., "servo": ..., "profile": ...,
                       "firmware": <one of FIRMWARES>,
                       "page": <key of EX_AREAS; null unless AI_StackChan_Ex>,
+                      "page_turn": 0 | 1 | -1,  # the face slides out: to the next page
+                                  # (to the left) or the previous one
                       "panel": <text of the window over the face; "" if hidden>,
                       "kp": ..., "kv": ..., "rec_state": ...,
                       "rec_len": <int>, "listening": <bool>,
@@ -417,7 +419,7 @@ def telemetry_frame(
 
 def state_frame(
     *, mode: str, servo: str, profile: str, firmware: str,
-    page: str | None, panel: str, kp: float, kv: float,
+    page: str | None, page_turn: int, panel: str, kp: float, kv: float,
     rec_state: str, rec_len: int, listening: bool, recording: bool, monologue: bool,
     head_fixed: bool, brightness: int, video_shown: bool, preview_shown: bool,
     call: dict | None, toast: str, setup_id: str | None, laser: bool, conversation: str | None,
@@ -434,6 +436,7 @@ def state_frame(
         "profile": profile,
         "firmware": firmware,
         "page": page,
+        "page_turn": page_turn,
         "panel": panel,
         "kp": kp,
         "kv": kv,

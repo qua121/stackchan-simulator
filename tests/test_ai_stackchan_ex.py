@@ -174,3 +174,20 @@ def test_saved_centre_shifts_the_head_from_the_next_start(
     assert robot.sim.head_shift == (0, 0)
     robot.sim.reset()
     assert robot.sim.head_shift == shift
+
+
+def test_the_face_slides_out_before_the_page_changes(robot) -> None:
+    screen = ExScreen(robot)
+
+    async def turn() -> list[tuple[str, int]]:
+        seen = []
+        for area in (contract.AREA_NEXT_PAGE, contract.AREA_PREVIOUS_PAGE):
+            press = asyncio.create_task(screen.press(area))
+            await asyncio.sleep(0.1)
+            state = robot.sim.state_message()
+            seen.append((state["page"], state["page_turn"]))
+            await press
+        return seen
+
+    assert run_precisely(turn()) == [("talk", 1), ("status", -1)]
+    assert (robot.sim.page, robot.sim.page_turn) == ("talk", 0)

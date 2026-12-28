@@ -87,7 +87,8 @@ class McpClient:
             for tool in tools[:MAX_TOOLS]
             if isinstance(tool, dict)
         ]
-        self._names = [str(tool.get("name")) for tool in self.tools]
+        names = [tool.get("name") for tool in self.tools]
+        self._names = [n if isinstance(n, str) else arduino_json.dumps(n) for n in names]
 
     async def call(self, tool: str, args: Any) -> str:
         """The server's answer as it came; empty if there is no connection."""

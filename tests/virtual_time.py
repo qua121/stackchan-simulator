@@ -9,9 +9,11 @@ programs live in real time.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import ctypes
 import sys
 import time
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Iterator
 from typing import Any, TypeVar
 from unittest import mock
 
@@ -65,8 +67,21 @@ class _Loop(_BaseLoop):
         self.threads -= 1
 
 
+@contextlib.contextmanager
+def _short_waits() -> Iterator[None]:
+    """Let Windows wait as briefly as asked; it takes up to 16 ms otherwise."""
+    if sys.platform != "win32":
+        yield
+        return
+    ctypes.windll.winmm.timeBeginPeriod(1)
+    try:
+        yield
+    finally:
+        ctypes.windll.winmm.timeEndPeriod(1)
+
+
 def run(work: Coroutine[Any, Any, _T]) -> _T:
     """``asyncio.run`` on such a clock, which ``time.perf_counter`` shows too."""
     loop = _Loop()
-    with mock.patch.object(time, "perf_counter", loop.time):
+    with _short_waits(), mock.patch.object(time, "perf_counter", loop.time):
         return asyncio.run(work, loop_factory=lambda: loop)

@@ -13,6 +13,8 @@ from virtual_time import run
 from stackchan_sim.web.ai_stackchan_ex import mcp_client
 from stackchan_sim.web.ai_stackchan_ex.mcp_client import McpClient
 
+pytestmark = pytest.mark.usefixtures("dead_proxy")
+
 _ENDPOINT = "event: endpoint\r\ndata: /messages/?session_id=1\r\n\r\n"
 
 

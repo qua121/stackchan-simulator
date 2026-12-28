@@ -13,6 +13,8 @@ from stackchan_sim.web import contract, m5stack_activation, m5stack_agent, m5sta
 from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.simloop import SimLoop
 
+pytestmark = pytest.mark.usefixtures("dead_proxy")
+
 
 class Device:
     """A simulator whose configuration server gives ``answers``, the last one repeatedly."""

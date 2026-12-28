@@ -13,6 +13,8 @@ from stackchan_sim.web.ai import llm_openai
 from stackchan_sim.web.ai.base import UnreadableReply
 from stackchan_sim.web.ai.llm_openai import OpenAICompatChat, chat_from_env
 
+pytestmark = pytest.mark.usefixtures("dead_proxy")
+
 
 def test_chat_from_env_none_when_unconfigured(monkeypatch) -> None:
     monkeypatch.delenv("STACKCHAN_LLM_BASE_URL", raising=False)

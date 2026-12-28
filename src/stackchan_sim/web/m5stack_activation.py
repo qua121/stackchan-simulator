@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import httpx
 
 from . import cjson, m5stack_mcp
+from .proxy import http_client
 from .simloop import SimLoop
 
 _TIMEOUT_S = 15.0
@@ -55,7 +56,7 @@ def _headers(sim: SimLoop) -> dict[str, str]:
 
 async def _post(sim: SimLoop, url: str, body: str) -> httpx.Response:
     try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT_S) as http:
+        async with http_client(url, _TIMEOUT_S) as http:
             return await http.post(url, headers=_headers(sim), content=body)
     except Exception as exc:  # an odd address fails in many ways; the device tries again
         raise ConfigError(type(exc).__name__) from exc

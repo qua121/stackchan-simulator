@@ -23,6 +23,7 @@ from typing import Any
 
 import httpx
 
+from ..proxy import http_client
 from .base import UnreadableReply
 
 #: Memory in which AI_StackChan2 holds the parsed answer.
@@ -79,7 +80,7 @@ class OpenAICompatChat:
             headers["Content-Type"] = b"application/json"
         else:
             body = {"json": document}
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
+        async with http_client(self._url, self._timeout) as client:
             return await client.post(self._url, headers=headers, **body)
 
     async def __call__(

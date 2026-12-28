@@ -10,6 +10,8 @@ Differences from the official server:
 * A client is identified by the query parameter ``mac`` (12 characters, by default
   :data:`DEFAULT_MAC`), not by an encrypted ``Authorization`` token, which is ignored.
   Anyone who can reach the relay can therefore drive the robot.
+* A client that connects again takes the place of its old connection, which is closed.
+  The official server leaves it open, and closes the new one when the old one ends.
 * The device name is the last one set through the relay, not one from a database.
 * The other HTTP interfaces of the server are not provided.
 """
@@ -37,14 +39,22 @@ _MAC_LENGTH = 12
 _PING_PERIOD_S = 5.0
 _EXPIRY_PERIOD_S = 15.0
 _EXPIRE_AFTER_S = 15.0
-_QUEUE_SIZE = 256  # messages waiting for a slow client; further ones are dropped
+_QUEUE_SIZE = 100  # messages waiting for a slow client; further ones are dropped
 
 _ONLINE = encode(DataType.DEVICE_ONLINE, b"Your StackChan has been launched.")
 _OFFLINE = encode(DataType.DEVICE_OFFLINE, b"Your StackChan is offline.")
 _RECONNECTED = encode(DataType.TEXT_MESSAGE, b"The equipment has been reconnected.")
 _IN_CALL = encode(DataType.IN_CALL, b"The other party is currently in a call")
 
+# The official server reads a message into a buffer of this size, or of the size of a
+# longer message (measured with its version of Go or a later one).
+_BUFFER_SIZE = 512
+
 Message = bytes | str
+
+
+class _TooLong(Exception):
+    """A header gives a length that makes the official server fail."""
 
 
 class _Connection:
@@ -77,7 +87,14 @@ class _Connection:
             await asyncio.wait(tasks)
         if not sender.cancelled():
             sender.exception()  # a failed send only means that the client has gone
-        if not receiver.cancelled() and (error := receiver.exception()):
+        if receiver.cancelled() or (error := receiver.exception()) is None:
+            return
+        if isinstance(error, _TooLong):
+            _log.warning(
+                "メッセージの長さの値が大きすぎるため、公式サーバーと同じく切断します: %s",
+                error,
+            )
+        else:
             _log.error("命令を中継できませんでした", exc_info=error)
 
     async def _receive(self, on_message: Callable[[Message], None]) -> None:
@@ -116,10 +133,19 @@ class _App(_Client):
     device_id: str = ""
 
 
+def _remove(apps: list[_App], app: _App) -> bool:
+    """Take ``app`` off the list; return whether it was there."""
+    was_there = app in apps
+    apps[:] = [other for other in apps if other is not app]
+    return was_there
+
+
 @dataclass(eq=False)
 class _Device(_Client):
-    camera: list[_App] = field(default_factory=list)  # apps that get its pictures
-    audio: list[_App] = field(default_factory=list)  # apps that get its sound
+    # The apps that get its pictures and its sound. As on the official server, one can be
+    # there twice, and then gets everything twice.
+    camera: list[_App] = field(default_factory=list)
+    audio: list[_App] = field(default_factory=list)
     caller: _App | None = None
     photo_app: _App | None = None
     phone_screen: bool = False
@@ -130,8 +156,7 @@ class _Device(_Client):
             (self.camera, DataType.STOP_CAMERA),
             (self.audio, DataType.STOP_AUDIO),
         ):
-            if app in apps:
-                apps.remove(app)
+            _remove(apps, app)
             if not apps:
                 self.send(encode(stop))
 
@@ -146,6 +171,7 @@ class Relay:
 
     # -- connections -------------------------------------------------------- #
     async def serve_device(self, ws: WebSocket, mac: str) -> None:
+        await ws.accept()  # first: meanwhile, silent clients may be dropped
         device = self._devices.setdefault(mac, _Device(mac))
         _log.info("本体が接続しました: %s", mac)
 
@@ -164,6 +190,7 @@ class Relay:
         _log.info("本体が切断しました: %s", mac)
 
     async def serve_app(self, ws: WebSocket, mac: str, device_id: str) -> None:
+        await ws.accept()
         for app in self._apps_of(mac):
             if app.device_id == device_id:
                 break
@@ -187,7 +214,6 @@ class Relay:
         on_open: Callable[[], None],
         on_message: Callable[[Message], None],
     ) -> None:
-        await ws.accept()
         connection, previous = _Connection(ws), client.connection
         if previous is not None:
             _log.warning("同じ番号の新しい接続に切り替えます: %s", client.mac)
@@ -231,10 +257,8 @@ class Relay:
                     (device.camera, DataType.STOP_CAMERA),
                     (device.audio, DataType.STOP_AUDIO),
                 ):
-                    if app in apps:
-                        apps.remove(app)
-                        if not apps:
-                            device.send(encode(stop))
+                    if _remove(apps, app) and not apps:
+                        device.send(encode(stop))
         for device in [d for d in self._devices.values() if d.expired]:
             del self._devices[device.mac]
             dropped.append(device)
@@ -294,14 +318,13 @@ class Relay:
 
     @staticmethod
     def _accept_call(device: _Device, caller: _App, message: bytes) -> None:
-        for apps, start in (
-            (device.camera, DataType.START_CAMERA),
-            (device.audio, DataType.START_AUDIO),
-        ):
-            if caller not in apps:
-                apps.append(caller)
-                if len(apps) == 1:
-                    device.send(encode(start))
+        device.camera.append(caller)
+        if len(device.camera) == 1:
+            device.send(encode(DataType.START_CAMERA))
+        if caller not in device.audio:
+            device.audio.append(caller)
+            if len(device.audio) == 1:
+                device.send(encode(DataType.START_AUDIO))
         caller.send(message)
 
     @staticmethod
@@ -382,13 +405,13 @@ class Relay:
         camera = kind in (DataType.START_CAMERA, DataType.STOP_CAMERA)
         apps = device.camera if camera else device.audio
         if kind in (DataType.START_CAMERA, DataType.START_AUDIO):
-            if app not in apps:
+            is_new = app not in apps
+            if is_new or not camera:
                 apps.append(app)
+            if is_new:
                 device.send(message)
-        elif app in apps:
-            apps.remove(app)
-            if not apps:
-                device.send(message)
+        elif _remove(apps, app) and not apps:
+            device.send(message)
 
 
 #: From the device: answers to a heartbeat, and commands only an app may give.
@@ -420,11 +443,16 @@ _STREAM_SWITCHES = {
 
 
 def _is_complete(message: bytes) -> bool:
-    """Whether the header is there and gives the right length."""
-    return (
-        len(message) >= HEADER_SIZE
-        and int.from_bytes(message[1:HEADER_SIZE], "big") == len(message) - HEADER_SIZE
-    )
+    """Whether the header is there and gives the right length.
+
+    Raises :class:`_TooLong` where the official server reads past the end of its buffer.
+    """
+    if len(message) < HEADER_SIZE:
+        return False
+    size = int.from_bytes(message[1:HEADER_SIZE], "big")
+    if HEADER_SIZE + size > max(_BUFFER_SIZE, len(message)):
+        raise _TooLong(f"{size} (実際は {len(message) - HEADER_SIZE})")
+    return size == len(message) - HEADER_SIZE
 
 
 def create_app() -> FastAPI:

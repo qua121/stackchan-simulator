@@ -234,9 +234,13 @@ export class FaceRenderer {
     for (const [dx, dy] of [[20, 0], [15, 8], [18, 8], [18, 15], [23, 7], [20, 7]]) {
       ctx.lineTo(x + dx + 0.5, y + dy + 0.5);
     }
-    ctx.closePath();
     ctx.fillStyle = BG;
     ctx.fill();
+    ctx.beginPath(); // 縁のうち、横の2本は描かない
+    for (const [x1, y1, x2, y2] of [[20, 0, 15, 8], [20, 0, 20, 7], [18, 15, 23, 7], [18, 8, 18, 15]]) {
+      ctx.moveTo(x + x1 + 0.5, y + y1 + 0.5);
+      ctx.lineTo(x + x2 + 0.5, y + y2 + 0.5);
+    }
     ctx.stroke();
   }
 
@@ -312,7 +316,8 @@ export class FaceRenderer {
       this._nextSaccade = now + 500 + Math.random() * 2000;
     }
 
-    if (this.avatar) this._drawProduct(this.avatar);
+    // AI_StackChan_Ex は、どの機体構成でも自分の顔、窓、電池の印を描く
+    if (this.avatar && this.page === null) this._drawProduct(this.avatar);
     else {
       const { ctx } = this;
       ctx.fillStyle = BG;
@@ -321,8 +326,11 @@ export class FaceRenderer {
       if (this._pageTurn) ctx.translate(this._slide(now), 0);
       this._draw(breath);
       if (this.battery) this._drawBattery(this.battery);
-      if (this.panel) this._drawPanel();
+      // QR コードの住所だけは、めくる間も動かない
+      const isAddress = this.panel?.startsWith('http');
+      if (this.panel && !isAddress) this._drawPanel();
       ctx.restore();
+      if (isAddress) this._drawPanel();
     }
     if (this.videoShown && this._video) {
       // 実機と同じく、拡大縮小せずに画面の中央へ置く

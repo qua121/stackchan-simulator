@@ -11,6 +11,7 @@ served too. In pytest, use the ``stackchan`` fixture (see :mod:`.pytest_plugin`)
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import socket
 import threading
@@ -25,11 +26,13 @@ import uvicorn
 from . import params
 from .web import contract, m5stack_apps, m5stack_mcp
 from .web.ai import ChatBackend
+from .web.ai.llm_openai import OpenAICompatChat
 from .web.ai_stackchan_ex import ExScreen, LiveRobot, LiveScreen, Robot, create_ex_app
 from .web.ai_stackchan_screen import Screen
 from .web.compat import create_compat_app
 from .web.esp32_http import DeviceHttpProtocol
 from .web.contract import FIRMWARES, Status
+from .web.conversation import NotText
 from .web.device_memory import DeviceMemory
 from .web.listening import address, listen, run_precisely
 from .web.m5stack_camera import Camera
@@ -46,18 +49,55 @@ async def _echo(messages: list[dict[str, str]]) -> str:
     return messages[-1]["content"]
 
 
+async def _in_thread(function: Callable, *args: object) -> object:
+    """What ``function`` returns. Unlike ``asyncio.to_thread`` it does not keep the program
+    from ending, and a ``StopIteration`` arrives, as the cause of a ``RuntimeError``."""
+    loop = asyncio.get_running_loop()
+    future = loop.create_future()
+
+    def finish(result: object, error: BaseException | None) -> None:
+        if future.done():  # nobody waits any more
+            return
+        if error is None:
+            future.set_result(result)
+        else:
+            future.set_exception(error)
+
+    def work() -> None:
+        result, error = None, None
+        try:
+            result = function(*args)
+        except StopIteration as exc:
+            error = RuntimeError("StopIteration")  # a future cannot hold the original
+            error.__cause__ = exc
+        except BaseException as exc:
+            error = exc
+        with contextlib.suppress(RuntimeError):  # the emulator has stopped
+            loop.call_soon_threadsafe(finish, result, error)
+
+    threading.Thread(target=work, name="stackchan-chat", daemon=True).start()
+    return await future
+
+
 def _backend(chat: Callable | None) -> ChatBackend:
     """``chat`` as an async function; an ordinary one must not hold up the simulation."""
     if chat is None:
         return _echo
     if not callable(chat):
         raise TypeError(f"chat_backend には関数を渡してください: {chat!r}")
-    if inspect.iscoroutinefunction(chat) or inspect.iscoroutinefunction(type(chat).__call__):
+    is_async = inspect.iscoroutinefunction(chat) or inspect.iscoroutinefunction(
+        type(chat).__call__
+    )
+    if isinstance(chat, OpenAICompatChat):
         return chat
 
     async def call(messages: list[dict[str, str]]) -> str | None:
-        answer = await asyncio.to_thread(chat, messages)
-        return await answer if inspect.isawaitable(answer) else answer
+        answer = chat(messages) if is_async else await _in_thread(chat, messages)
+        if inspect.isawaitable(answer):
+            answer = await answer
+        if not isinstance(answer, (str, type(None))):
+            raise NotText(type(answer).__name__)
+        return answer
 
     return call
 

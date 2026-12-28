@@ -15,7 +15,14 @@ from stackchan_sim.web.compat import create_compat_app
 from stackchan_sim.web.m5stack_remote import DataType, RemoteClient, encode
 from stackchan_sim.web.server import create_app
 from stackchan_sim.web.simloop import SimLoop
-from stackchan_sim.web.traffic import CAPACITY, Body, LogHttp, TrafficLog
+from stackchan_sim.web.traffic import (
+    CAPACITY,
+    Body,
+    LogHttp,
+    TrafficLog,
+    public_text,
+    public_url,
+)
 
 
 async def _noop(_msg: dict) -> None:
@@ -168,3 +175,24 @@ def test_size_is_limited() -> None:
         log.add("http", str(i))
     assert len(log.entries) == CAPACITY and log.entries[0]["title"] == "5"
     assert str(Body("あ".encode() * 2000)) == "あ" * 1333 + "…（全 6000 バイト）"
+
+
+@pytest.mark.parametrize(
+    "url, shown",
+    [
+        ("http://us:pw@h:1/v1?key=k#f", "http://h:1/v1?***"),
+        ("http://h/v1", "http://h/v1"),
+        ("127.0.0.1:8080/v1", "127.0.0.1:8080/v1"),
+        ("us:pw@h:1/v1", "***"),
+        ("http:/us:pw@h/v1", "***"),
+        ("http://us:p/w@h/v1", "***"),
+        ("http://us:p#w@h/v1", "***"),
+        ("http://us:p?w@h/v1", "***"),
+        ("http://[", "***"),
+    ],
+)
+def test_urls_without_secrets(url, shown) -> None:
+    assert public_url(url) == shown
+    if "://" in url:
+        assert public_text(f"for url '{url}' (x)") == f"for url '{shown}' (x)"
+    assert public_text(f"{url} isn't valid", url) == f"{shown} isn't valid"

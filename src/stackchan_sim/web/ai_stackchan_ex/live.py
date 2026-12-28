@@ -37,7 +37,7 @@ from websockets.exceptions import WebSocketException
 from .. import arduino_json, contract
 from ..proxy import proxy_for
 from ..simloop import SimLoop
-from ..traffic import CHANNEL_AGENT
+from ..traffic import CHANNEL_AGENT, public_text
 from . import tools
 from .config import LLM_CHATGPT, LLM_GEMINI
 from .robot import ALARM_S, POLL_S, USER_INFO, WITH_MEMORY, WITHOUT_MEMORY, Robot
@@ -447,8 +447,9 @@ class LiveSession:
         except (OSError, ValueError, WebSocketException) as exc:  # ValueError: address
             if not self._warned:
                 self._warned = True
-                _log.warning("会話サーバーに接続できませんでした: %s", exc)
-                sim.traffic.add(CHANNEL_AGENT, "エラー", response=str(exc), ok=False)
+                reason = public_text(str(exc), self._url)
+                _log.warning("会話サーバーに接続できませんでした: %s", reason)
+                sim.traffic.add(CHANNEL_AGENT, "エラー", response=reason, ok=False)
             self._retry_at = sim.t + _RECONNECT_S
             return
         self._warned = False
@@ -818,14 +819,16 @@ class LiveScreen(ExScreen):
 
     async def _turn_page(self, step: int) -> None:
         robot = self._robot
+        start = robot.start_count
         if self._sim.page == contract.PAGE_TALK:
-            start = robot.start_count
             await robot.session.pause()
             if start != robot.start_count:
                 return  # restarted meanwhile
             robot.hide_window()
         text = self._sim.speech_text
         await super()._turn_page(step)
+        if start != robot.start_count:
+            return
         if self._sim.page == contract.PAGE_TALK:
             self._sim.speech_text = text
             robot.session.resume()

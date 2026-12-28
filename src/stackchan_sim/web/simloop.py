@@ -184,6 +184,7 @@ class SimLoop:
         # then keeps it from talking with anybody until it has said something else.
         self.speech_fails = False
         self.speech_stuck = False
+        self.wake_word_sleeps = False  # since the main loop's last speech gave no sound
         # AI_StackChan_Ex can put the idle head beside the home pose (deg; to the robot's
         # right, down), change the brightness (percent) and put a small window over the
         # face; see web/ai_stackchan_ex/robot.py.
@@ -392,7 +393,7 @@ class SimLoop:
             self.show_face("neutral", self.speech_text if self._keeps_bubble else "")
             if self.firmware == contract.FIRMWARE_AI2 and not self.is_product:
                 self._pause_ends = self._t + _AFTER_SPEECH_S
-            self.speech_stuck = False
+            self.speech_stuck = self.wake_word_sleeps = False
             self._reactions.forget_expression(contract.EXPRESSION_NEUTRAL)
             return 0.0
         return 0.5 + 0.5 * math.sin(2.0 * math.pi * 8.0 * self._t)
@@ -877,6 +878,7 @@ class SimLoop:
         self.manual_pan = min(max(self.manual_pan, limits.pan_min), limits.pan_max)
         self.manual_tilt = min(max(self.manual_tilt, limits.tilt_min), limits.tilt_max)
         self.monologue_at = None
+        self.speech_stuck = self.wake_word_sleeps = False
         self.head_fixed = False
         self._rebuild()
 
@@ -906,8 +908,13 @@ class SimLoop:
         if voice is not None:
             self.set_voice(voice)
         if self.speech_fails and self.firmware == contract.FIRMWARE_AI2 and not self.is_product:
-            self.show_face("happy", self.speech_text)
-            self.speech_stuck = self.speech_stuck or waits
+            if self.speaking:  # that goes on
+                self.set_expression(contract.EXPRESSION_BY_INDEX.index("happy"))
+            else:
+                self.show_face("happy", self.speech_text)
+            if waits:
+                self.speech_stuck = self.wake_word_sleeps = True
+                self.utterances += 1
             return 0.0
         self.show_face("happy", text if bubble else self.speech_text)
         self.speaking = True
@@ -1041,7 +1048,7 @@ class SimLoop:
         self._restart_motion()
         self.expression = contract.EXPRESSION_NEUTRAL
         self.speech_text = ""
-        self.speaking = self.speech_stuck = False
+        self.speaking = self.speech_stuck = self.wake_word_sleeps = False
         self._speech_until = self._pause_ends = 0.0
         self.last_speech = self._spoken_text = ""
         self.monologue_at = None

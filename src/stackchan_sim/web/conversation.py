@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import traceback
 
 import httpx
 
@@ -17,7 +18,7 @@ from . import contract
 from .ai.base import ChatBackend, UnreadableReply
 from .ai.llm_openai import OpenAICompatChat
 from .simloop import SimLoop
-from .traffic import CHANNEL_LLM, public_url
+from .traffic import CHANNEL_LLM, public_text, public_url
 
 _log = logging.getLogger("uvicorn.error")
 
@@ -37,6 +38,10 @@ BUSY_TEXT = "busy"  # while it still wants to say something
 
 class NoRole(ValueError):
     """A new device has nothing to ask the LLM server until a role is set."""
+
+
+class NotText(TypeError):
+    """The developer's function gave something else; ``str()`` names its type."""
 
 
 def request_messages(sim: SimLoop) -> list[dict[str, str | None]] | None:
@@ -85,22 +90,34 @@ def _reason(exc: Exception) -> str:
         if "/v1/v1/" in url:
             text += " (STACKCHAN_LLM_BASE_URL の終わりの /v1 は要りません)"
         return text
+    if isinstance(exc, httpx.InvalidURL):
+        return "LLM サーバーの住所が正しくありません"
+    if isinstance(exc, NotText):
+        return f"chat_backend が文字列ではなく {exc} を返しました"
     if isinstance(exc, json.JSONDecodeError):
         return "応答が JSON ではありません"
     if isinstance(exc, UnreadableReply):
         return "応答が長すぎて、本体のメモリーに入りません"
     if isinstance(exc, NoRole):
         return "役割を一度も設定していません (/role_set を送ると答えます)"
-    return f"{type(exc).__name__} が起きました"
+    cause = exc.__cause__ if isinstance(exc, RuntimeError) else None
+    name = type(cause if isinstance(cause, StopIteration) else exc).__name__
+    return f"{name} が起きました"
 
 
 def report_failure(sim: SimLoop, backend: ChatBackend | None, exc: Exception) -> None:
     """Tell the developer why the device says that it does not know."""
-    reason = _reason(exc)
+    details = ""
     # The error of a function that the developer wrote is shown with its place.
     own = backend is not None and not isinstance(backend, OpenAICompatChat)
-    _log.warning("LLM から答えを得られませんでした: %s", reason,
-                 exc_info=exc if own and not isinstance(exc, (NoRole, UnreadableReply)) else None)
+    if own and not isinstance(exc, (NoRole, NotText, UnreadableReply)):
+        details = "\n" + public_text("".join(traceback.format_exception(exc))).rstrip()
+    tell_failure(sim, _reason(exc), details)
+
+
+def tell_failure(sim: SimLoop, reason: str, details: str = "") -> None:
+    """Put the ``reason`` into the terminal, there with ``details``, and into the traffic."""
+    _log.warning("LLM から答えを得られませんでした: %s%s", reason, details)
     sim.traffic.add(CHANNEL_LLM, "エラー", response=reason, ok=False)
 
 

@@ -135,12 +135,15 @@ class ExScreen(Screen):
     # -- pages ------------------------------------------------------------- #
     async def _turn_page(self, step: int) -> None:
         sim, page = self._sim, self._sim.page
+        start = self._robot.start_count
         sim.page_turn = step
         await sim.broadcast_state()
         try:
             await asyncio.sleep(_SLIDE_S)
         finally:
             sim.page_turn = 0
+        if start != self._robot.start_count:
+            return  # restarted meanwhile
         sim.page = _PAGES[(_PAGES.index(sim.page) + step) % len(_PAGES)]
         # Its window stays open, so that the next page cannot use it.
         self._qr_shown = self._qr_shown and page == contract.PAGE_TALK

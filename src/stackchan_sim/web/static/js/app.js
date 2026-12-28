@@ -272,7 +272,8 @@ function onState(m) {
     if (m.listening && !m.recording) state.audio?.stopListening(); // 本体が録音を終えた
     dom.monologueBtn.setAttribute('aria-pressed', m.monologue);
     dom.headBtn.setAttribute('aria-pressed', m.head_fixed);
-    dom.ai2Buttons.hidden = dom.ai2Hint.hidden = dom.speechFailsRow.hidden = m.page !== null;
+    dom.ai2Buttons.hidden = dom.ai2Hint.hidden = m.page !== null;
+    dom.speechFailsRow.hidden = m.page !== null || m.profile === 'm5stack';
     dom.speechFailsToggle.checked = m.speech_fails;
     dom.exControls.hidden = m.page === null;
     dom.exPanel.textContent = m.panel;

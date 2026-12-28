@@ -41,6 +41,13 @@ def test_a_wrong_value_ends_with_the_reason(options, message) -> None:
     assert message in result.stderr
 
 
+def test_a_wrong_address_is_shown_without_its_password() -> None:
+    result = _run("run_web_dashboard.py", "--chat-url", "http://me:my-password@h/x?token=my-token")
+    assert result.returncode == 2
+    assert "http://h/x?***" in result.stderr
+    assert "my-" not in result.stderr
+
+
 @pytest.mark.parametrize(
     "options, message",
     [
@@ -63,3 +70,6 @@ def test_a_missing_key_of_the_llm_server_is_pointed_out() -> None:
     assert "STACKCHAN_LLM_API_KEY がない" in _run("run_device_emulator.py", *options, **env).stdout
     env["STACKCHAN_LLM_API_KEY"] = "x"
     assert "注意" not in _run("run_device_emulator.py", *options, **env).stdout
+    env["STACKCHAN_LLM_API_KEY"] = ""  # this firmware does not use that server
+    options += ["--firmware", "ai-stackchan-ex-realtime"]
+    assert "LLM" not in _run("run_device_emulator.py", *options, **env).stdout

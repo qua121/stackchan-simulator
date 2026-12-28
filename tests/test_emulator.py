@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import socket
 import threading
@@ -237,6 +238,65 @@ def test_the_reason_of_a_failed_answer_is_told(capsys) -> None:
         entry = next(e for e in robot.traffic() if e["channel"] == "llm")
     assert (entry["ok"], entry["response"]) == (False, "RuntimeError が起きました")
     assert "in broken" in capsys.readouterr().err  # its place in the function
+
+
+@pytest.mark.parametrize("firmware", ["ai-stackchan2", "ai-stackchan-ex"])
+@pytest.mark.parametrize(
+    "answer, reason",
+    [
+        (lambda _messages: next(iter([])), "StopIteration"),
+        (lambda _messages: 5, "int"),
+        (lambda _messages: {"content": "a"}, "dict"),
+        (lambda _messages: b"a", "bytes"),
+    ],
+)
+def test_functions_that_do_not_give_a_text(firmware, answer, reason) -> None:
+    with Emulator(speed=20, firmware=firmware, chat_backend=answer) as robot:
+        page = httpx.get(f"{robot.api_url}/chat", params={"text": "a"}, timeout=5)
+        assert page.status_code == 200
+        told = [e["response"] for e in robot.traffic() if e["channel"] == "llm"]
+        assert len(told) == 1 and reason in told[0]
+
+
+def test_a_function_that_never_answers_does_not_keep_the_emulator() -> None:
+    begun, release = threading.Event(), threading.Event()
+
+    def answer(_messages: list[dict]) -> str:
+        begun.set()
+        release.wait(20)
+        return "a"
+
+    robot = Emulator(speed=20, chat_backend=answer)
+    robot.start()
+
+    def ask() -> None:
+        with contextlib.suppress(httpx.HTTPError):
+            _chat(robot, "a")
+
+    asking = threading.Thread(target=ask, daemon=True)
+    asking.start()
+    assert begun.wait(5)
+    stopping = time.perf_counter()
+    try:
+        robot.stop()
+        assert time.perf_counter() - stopping < 10
+    finally:
+        release.set()
+    asking.join(5)
+
+
+def test_a_failure_of_the_function_is_told_without_secrets(capsys) -> None:
+    def broken(_messages: list[dict]) -> str:
+        request = httpx.Request("POST", "http://me:my-password@h/x?key=my-key")
+        httpx.Response(500, request=request).raise_for_status()
+        return ""
+
+    with Emulator(speed=20, chat_backend=broken) as robot:
+        assert _chat(robot, "a") == "わかりません"
+        log = str(robot.traffic())
+    terminal = capsys.readouterr().err
+    assert "in broken" in terminal
+    assert "my-" not in log + terminal
 
 
 @pytest.mark.parametrize(

@@ -24,6 +24,7 @@ from ..conversation import (
     THINKING_TEXT,
     UNREADABLE_TEXT,
     report_failure,
+    tell_failure,
 )
 from ..simloop import SimLoop
 from . import tools
@@ -106,6 +107,7 @@ class Robot:
         self.sim.head_shift = self.config.head_shift
         self.sim.page = contract.PAGE_TALK
         self.sim.panel = ""
+        self.sim.page_turn = 0
         self.sim.speech_text = START_TEXT
         self.volume = _VOLUME
         self.timer: Timer | None = None
@@ -309,12 +311,16 @@ class Robot:
             payload = await self._post([*self._system, *self._history])
         finally:
             sim.show_face("neutral")
+        if payload is None:  # told already
+            await self._show_failure(UNREADABLE_TEXT)
+            return UNREADABLE_TEXT, called
         if not payload:
             await self._show_failure(FAILURE_TEXT)
             return FAILURE_TEXT, called
         try:
             message = _message(arduino_json.loads(payload))
         except arduino_json.DeserializationError:
+            tell_failure(sim, "応答が JSON ではありません")
             await self._show_failure(UNREADABLE_TEXT)
             return UNREADABLE_TEXT, called
         content = message.get("content")
@@ -326,6 +332,8 @@ class Robot:
             for key in ("name", "arguments")
         )
         name = name if isinstance(name, str) else ""
+        if not name:
+            tell_failure(sim, "応答に文も関数もありません")
         return await self._call(name, args if isinstance(args, str) else ""), name
 
     async def _call(self, name: str, text: str) -> str:
@@ -333,6 +341,8 @@ class Robot:
         try:
             args = arduino_json.loads(text)
         except arduino_json.DeserializationError:
+            if name:
+                tell_failure(self.sim, "関数の引数が JSON ではありません")
             await self._show_failure(UNREADABLE_TEXT)
             return UNREADABLE_TEXT
         for server in self._servers:
@@ -345,8 +355,8 @@ class Robot:
         await asyncio.sleep(seconds)
         self.sim.show_face("neutral")
 
-    async def _post(self, messages: list[dict[str, Any]]) -> str:
-        """What the LLM server answers; empty if the request failed."""
+    async def _post(self, messages: list[dict[str, Any]]) -> str | None:
+        """What the LLM server answers; empty if the request failed, None if unreadable."""
         backend = self._backend
         if isinstance(backend, OpenAICompatChat):
             functions = [f for server in self._servers for f in server.tools]
@@ -358,14 +368,17 @@ class Robot:
             try:
                 response = await backend.post(document)
                 response.raise_for_status()
-            except httpx.HTTPError as exc:
+            except (httpx.HTTPError, httpx.InvalidURL) as exc:
                 report_failure(self.sim, backend, exc)
                 return ""
+            if not response.content:
+                tell_failure(self.sim, "応答が空です")
             return response.content.decode(errors="replace")
         try:
             answer = await backend(messages)
-        except (json.JSONDecodeError, UnreadableReply):
-            return "unreadable"
+        except (json.JSONDecodeError, UnreadableReply) as exc:
+            report_failure(self.sim, backend, exc)
+            return None
         except Exception as exc:
             report_failure(self.sim, backend, exc)
             return ""

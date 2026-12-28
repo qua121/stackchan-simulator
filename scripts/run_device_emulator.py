@@ -83,7 +83,8 @@ def main() -> None:
               "環境変数 STACKCHAN_LIVE_URL で指定できます。")
     chat = (llm.from_env(ai_stackchan_ex.DEFAULT_MODEL) if is_ex
             else llm.from_env(needs_key=not args.like_device))
-    if chat is None and os.environ.get("STACKCHAN_LLM_BASE_URL"):
+    uses_chat = args.firmware != "ai-stackchan-ex-realtime"
+    if uses_chat and chat is None and os.environ.get("STACKCHAN_LLM_BASE_URL"):
         print("注意: STACKCHAN_LLM_API_KEY がないので LLM を使わず、入力をそのまま返します。"
               "鍵の要らないサーバーでも、何か値を入れてください。")
     emulator = Emulator(

@@ -980,3 +980,34 @@ def test_the_alarm_rings_only_while_the_speaker_is_free() -> None:
         assert alarms() == 1
 
     _use(scenario, talk=False)
+
+
+def test_a_reset_while_the_page_turns() -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        turning = asyncio.create_task(device.screen.press(contract.AREA_NEXT_PAGE))
+        while not device.sim.page_turn:
+            await asyncio.sleep(0.02)
+        device.sim.reset()
+        await turning
+        assert device.sim.page == contract.PAGE_TALK
+        await device.until(READY)
+
+    _use(scenario, talk=False)
+
+
+@pytest.mark.parametrize(
+    "url", ["http://me:my-password@h?key=my-key", "me:my-password@h", "ws://me:my-password@h:x"]
+)
+def test_a_wrong_address_is_told_without_secrets(url, server_log) -> None:
+    async def main() -> None:
+        device = Device(url)
+        tasks = [asyncio.create_task(part.run()) for part in (device.sim, device.robot)]
+        await asyncio.sleep(1)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        assert [e["ok"] for e in device.sim.traffic.entries] == [False]
+        assert "my-" not in str(device.sim.traffic.entries)
+
+    run(main())
+    assert "接続できませんでした" in server_log.text and "my-" not in server_log.text

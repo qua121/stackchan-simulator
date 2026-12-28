@@ -161,7 +161,7 @@ function handleMessage(msg) {
 const TRAFFIC_MAX = 200;
 const INPUT_MS = 500; // 操作してから、本体の値をスライダーに映すまでの間
 const DRAG_PX = 5; // これより動いたら、クリックではなく視点の操作
-const TRAFFIC_CHANNELS = { http: '互換 API', mcp: 'MCP', remote: '遠隔操作', agent: '会話', radio: '無線' };
+const TRAFFIC_CHANNELS = { http: '互換 API', mcp: 'MCP', remote: '遠隔操作', agent: '会話', radio: '無線', llm: 'LLM' };
 const CONVERSATION_LABELS = {
   activating: '接続先を確認中', idle: '待機中', connecting: '接続中', listening: '聞き取り中', speaking: '話し中',
 };
@@ -376,8 +376,8 @@ function updateRecState(recState, frameIdx, recLen) {
   if (typeof frameIdx === 'number') {
     // 再生/一時停止中はスライダが現在フレームを反映 (ユーザ操作中は除く)
     if (!state._timelineDragging) dom.timeline.value = String(frameIdx);
-    const len = Number(dom.timeline.max) + 1;
-    dom.frameLabel.textContent = `${frameIdx} / ${Math.max(0, len - 1)}`;
+    const last = Number(dom.timeline.max);  // 再生していないときの frameIdx は記録の長さ
+    dom.frameLabel.textContent = `${Math.min(frameIdx, last)} / ${last}`;
   }
 }
 

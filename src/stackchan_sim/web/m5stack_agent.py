@@ -30,7 +30,6 @@ import struct
 import time
 from collections import deque
 from collections.abc import Callable
-from urllib.parse import urlsplit
 
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
@@ -39,7 +38,7 @@ from . import cjson, contract, m5stack_activation, m5stack_firmware, m5stack_mcp
 from .m5stack_main import current_task
 from .proxy import proxy_for
 from .simloop import SimLoop
-from .traffic import CHANNEL_AGENT
+from .traffic import CHANNEL_AGENT, public_url
 
 _log = logging.getLogger("uvicorn.error")
 
@@ -228,7 +227,7 @@ class AgentClient:
         self._has_websocket = config.websocket is not None
         # Nobody else should see secrets on the dashboard, whatever their names are.
         shown = {
-            name: value if name == "version" else _public(str(value)) if name == "url" else "***"
+            name: value if name == "version" else public_url(str(value)) if name == "url" else "***"
             for name, value in (config.websocket or {}).items()
         }
         for name in shown:
@@ -379,7 +378,7 @@ class AgentClient:
     async def _show_error(self, text: str, url: str = "") -> None:
         """End the attempt to connect. The connection stays if there is one."""
         self._failed = True
-        public = f"{text} {_public(url)}".rstrip()
+        public = f"{text} {public_url(url)}".rstrip()
         _log.warning("会話サーバーに接続できませんでした: %s", public)
         self._sim.traffic.add(CHANNEL_AGENT, "エラー", response=public, ok=False)
         if url:
@@ -655,16 +654,6 @@ class AgentClient:
         self._playing_until = 0.0
         self._session_id = ""  # the device keeps it from one conversation to the next
         self._sim.conversation = self._first_state
-
-
-def _public(url: str) -> str:
-    """``url`` without what may be a secret: the user, the password and the query."""
-    try:
-        parts = urlsplit(url)
-    except ValueError:
-        return "***"
-    host = parts.netloc.rpartition("@")[2]
-    return parts._replace(netloc=host, query="***" if parts.query else "", fragment="").geturl()
 
 
 def _sendable(text: str) -> str:

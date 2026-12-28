@@ -107,7 +107,8 @@ Server -> client messages:
                       # cleared), else new entries. Also at GET /api/traffic.json as
                       # {"entries": [...]}. One entry (see web/traffic.py):
         {"id": <int, increasing>, "time": <s since 1970>,
-         "channel": "http" (AI_StackChan2 API) | "mcp" | "remote" | "agent",
+         "channel": "http" (AI_StackChan2 API) | "mcp" | "remote" | "agent"
+                      | "radio" | "llm" (only failed requests to the LLM server),
          "title": <str>, "result": <str>, "ok": <bool>,
          "request": <str>, "response": <str>}
 

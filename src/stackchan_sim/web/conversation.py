@@ -9,11 +9,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+
+import httpx
 
 from . import contract
 from .ai.base import ChatBackend, UnreadableReply
 from .ai.llm_openai import OpenAICompatChat
 from .simloop import SimLoop
+from .traffic import CHANNEL_LLM, public_url
+
+_log = logging.getLogger("uvicorn.error")
 
 MAX_TURNS = 5
 #: Memory in which the device builds the request (ArduinoJson 6 on 32 bits).
@@ -27,6 +33,10 @@ FAILURE_TEXT = "わかりません"
 UNREADABLE_TEXT = "エラーです"  # the reply of the LLM server is not JSON or too long
 FAILURE_SECONDS = 1.0
 BUSY_TEXT = "busy"  # while it still wants to say something
+
+
+class NoRole(ValueError):
+    """A new device has nothing to ask the LLM server until a role is set."""
 
 
 def request_messages(sim: SimLoop) -> list[dict[str, str | None]] | None:
@@ -63,13 +73,44 @@ def _remember(history: list[dict[str, str]], text: str) -> None:
     history.append({"role": role, "content": text})
 
 
+def _reason(exc: Exception) -> str:
+    """Why the LLM gave no answer. The text of other exceptions may hold an API key."""
+    if isinstance(exc, httpx.HTTPError):
+        request = getattr(exc, "_request", None)  # its property raises without one
+        url = public_url(str(request.url)) if request else ""
+        if isinstance(exc, httpx.HTTPStatusError):
+            text = f"HTTP {exc.response.status_code} が返りました: {url}"
+        else:
+            text = f"要求を送れませんでした ({type(exc).__name__}): {url}"
+        if "/v1/v1/" in url:
+            text += " (STACKCHAN_LLM_BASE_URL の終わりの /v1 は要りません)"
+        return text
+    if isinstance(exc, json.JSONDecodeError):
+        return "応答が JSON ではありません"
+    if isinstance(exc, UnreadableReply):
+        return "応答が長すぎて、本体のメモリーに入りません"
+    if isinstance(exc, NoRole):
+        return "役割を一度も設定していません (/role_set を送ると答えます)"
+    return f"{type(exc).__name__} が起きました"
+
+
+def report_failure(sim: SimLoop, backend: ChatBackend | None, exc: Exception) -> None:
+    """Tell the developer why the device says that it does not know."""
+    reason = _reason(exc)
+    # The error of a function that the developer wrote is shown with its place.
+    own = backend is not None and not isinstance(backend, OpenAICompatChat)
+    _log.warning("LLM から答えを得られませんでした: %s", reason,
+                 exc_info=exc if own and not isinstance(exc, (NoRole, UnreadableReply)) else None)
+    sim.traffic.add(CHANNEL_LLM, "エラー", response=reason, ok=False)
+
+
 async def _ask(sim: SimLoop, backend: ChatBackend) -> str | None:
     messages = sim.chat_messages
     if isinstance(backend, OpenAICompatChat):
         key = sim.api_keys.get("openai") if sim.like_device else None
         return await backend(messages, api_key=key)
     if messages is None:
-        raise ValueError("no LLM server answers a request without messages")
+        raise NoRole("no LLM server answers a request without messages")
     return await backend(list(messages))
 
 
@@ -97,6 +138,7 @@ async def converse(sim: SimLoop, backend: ChatBackend | None, text: str) -> str:
             try:
                 reply = await _ask(sim, backend) or ""
             except Exception as exc:
+                report_failure(sim, backend, exc)
                 unreadable = isinstance(
                     exc, (json.JSONDecodeError, UnreadableReply)
                 )

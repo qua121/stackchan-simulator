@@ -73,11 +73,19 @@ def main() -> None:
     except (OSError, ValueError) as exc:
         ap.error(f"--camera の画像を読めません: {exc}")
 
+    if args.camera and args.profile != "m5stack":
+        print("注意: --camera は --profile m5stack と一緒に使います。今の指定では効きません。")
+
     is_ex = args.firmware == "ai-stackchan-ex"
     live_url = os.environ.get("STACKCHAN_LIVE_URL") or None
     if args.firmware == "ai-stackchan-ex-realtime" and live_url is None:
         print("会話サーバーの指定がないので、本体は「Connecting...」のままになります。"
               "環境変数 STACKCHAN_LIVE_URL で指定できます。")
+    chat = (llm.from_env(ai_stackchan_ex.DEFAULT_MODEL) if is_ex
+            else llm.from_env(needs_key=not args.like_device))
+    if chat is None and os.environ.get("STACKCHAN_LLM_BASE_URL"):
+        print("注意: STACKCHAN_LLM_API_KEY がないので LLM を使わず、入力をそのまま返します。"
+              "鍵の要らないサーバーでも、何か値を入れてください。")
     emulator = Emulator(
         firmware=args.firmware,
         profile=args.profile,
@@ -86,8 +94,7 @@ def main() -> None:
         host=args.host,
         port=args.port,
         dashboard_port=args.dashboard_port,
-        chat_backend=llm.from_env(ai_stackchan_ex.DEFAULT_MODEL) if is_ex
-        else llm.from_env(needs_key=not args.like_device),
+        chat_backend=chat,
         live_url=live_url,
         camera_file=args.camera,
         like_device=args.like_device,

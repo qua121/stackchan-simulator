@@ -11,6 +11,7 @@ served too. In pytest, use the ``stackchan`` fixture (see :mod:`.pytest_plugin`)
 from __future__ import annotations
 
 import asyncio
+import inspect
 import socket
 import threading
 import time
@@ -45,6 +46,27 @@ async def _echo(messages: list[dict[str, str]]) -> str:
     return messages[-1]["content"]
 
 
+def _backend(chat: Callable | None) -> ChatBackend:
+    """``chat`` as an async function; an ordinary one must not hold up the simulation."""
+    if chat is None:
+        return _echo
+    if not callable(chat):
+        raise TypeError(f"chat_backend には関数を渡してください: {chat!r}")
+    if inspect.iscoroutinefunction(chat) or inspect.iscoroutinefunction(type(chat).__call__):
+        return chat
+
+    async def call(messages: list[dict[str, str]]) -> str | None:
+        answer = await asyncio.to_thread(chat, messages)
+        return await answer if inspect.isawaitable(answer) else answer
+
+    return call
+
+
+def _check_choice(name: str, value: str, choices: Iterable[str]) -> None:
+    if value not in choices:
+        raise ValueError(f"{name} は {'、'.join(choices)} のどれかです: {value!r}")
+
+
 class _Changes:
     """Collects, in the simulation's thread, each status that is new but for the motion."""
 
@@ -70,7 +92,8 @@ class Emulator:
     """A simulated robot serving its firmware's API, the MCP tools and the dashboard.
 
     A port of 0 takes a free one. ``speed`` is how many times faster than real time
-    to simulate at most, so that speech and motion take less long. ``chat_backend``
+    to simulate at most, so that speech and motion take less long. ``chat_backend``,
+    a function, async or not, that gets the ``messages`` and returns the answer,
     answers ``/chat`` and the dashboard's microphone; without it, and whatever the
     environment variables say, the input is echoed, so that tests are repeatable and
     call no outside service. ``memory_file`` keeps the volume, voice, role and name of
@@ -101,7 +124,7 @@ class Emulator:
         host: str = "127.0.0.1",
         port: int = 0,
         dashboard_port: int = 0,
-        chat_backend: ChatBackend | None = None,
+        chat_backend: ChatBackend | Callable[[list[dict[str, str]]], str | None] | None = None,
         memory_file: Path | None = None,
         live_url: str | None = None,
         product_app: str | None = None,
@@ -112,8 +135,10 @@ class Emulator:
         camera_file: Path | str | None = None,
         like_device: bool = False,
     ) -> None:
-        if firmware not in FIRMWARES:
-            raise ValueError(f"unknown firmware: {firmware!r}")
+        _check_choice("firmware", firmware, FIRMWARES)
+        _check_choice("profile", profile, params.MASS_PROFILES)
+        if product_app is not None:
+            _check_choice("product_app", product_app, contract.PRODUCT_APPS)
         manager = ConnectionManager()
         self._sim = SimLoop(
             manager.broadcast,
@@ -130,7 +155,7 @@ class Emulator:
         self._host = host
         self._ports = (dashboard_port, port)
         # The dashboard app runs the simulation, which the other app shares.
-        chat = chat_backend or _echo
+        chat = _backend(chat_backend)
         self._robot: Robot | None = None
         if firmware == contract.FIRMWARE_EX:
             self._robot = Robot(self._sim, chat)

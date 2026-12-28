@@ -180,6 +180,10 @@ class SimLoop:
         self.head_fixed = False
         self.battery_level = 100
         self.battery_charging = False
+        # Whether the speech service of AI_StackChan2 gives no sound. What it wanted to say
+        # then keeps it from talking with anybody until it has said something else.
+        self.speech_fails = False
+        self.speech_stuck = False
         # AI_StackChan_Ex can put the idle head beside the home pose (deg; to the robot's
         # right, down), change the brightness (percent) and put a small window over the
         # face; see web/ai_stackchan_ex/robot.py.
@@ -388,6 +392,7 @@ class SimLoop:
             self.show_face("neutral", self.speech_text if self._keeps_bubble else "")
             if self.firmware == contract.FIRMWARE_AI2 and not self.is_product:
                 self._pause_ends = self._t + _AFTER_SPEECH_S
+            self.speech_stuck = False
             self._reactions.forget_expression(contract.EXPRESSION_NEUTRAL)
             return 0.0
         return 0.5 + 0.5 * math.sin(2.0 * math.pi * 8.0 * self._t)
@@ -877,12 +882,20 @@ class SimLoop:
 
     # -- avatar / speech / device settings (HTTP-compat layer) ------------- #
     def speak(
-        self, text: str, voice: int | str | None = None, *, bubble: bool | None = None
+        self,
+        text: str,
+        voice: int | str | None = None,
+        *,
+        bubble: bool | None = None,
+        waits: bool = False,
     ) -> float:
         """Begin a (silent) utterance: happy face, text + lip-sync until its end.
 
         If ``bubble`` is false the bubble stays as it is, by default if ``like_device``
         (which the official product ignores).
+
+        ``waits`` tells that the main loop of AI_StackChan2 says it, not ``/speech``: it
+        waits for the end, which never comes if ``speech_fails``.
 
         Returns the chosen utterance duration in seconds. Audio is not produced;
         this emulates the interface so external apps behave as with a real device.
@@ -890,13 +903,17 @@ class SimLoop:
         text = str(text)
         if bubble is None:
             bubble = self.is_product or not self.like_device
+        if voice is not None:
+            self.set_voice(voice)
+        if self.speech_fails and self.firmware == contract.FIRMWARE_AI2 and not self.is_product:
+            self.show_face("happy", self.speech_text)
+            self.speech_stuck = self.speech_stuck or waits
+            return 0.0
         self.show_face("happy", text if bubble else self.speech_text)
         self.speaking = True
         self.utterances += 1
         self._keeps_bubble = not bubble
         self.last_speech = self._spoken_text = text
-        if voice is not None:
-            self.set_voice(voice)
         # The device speaks until the end of the sound, however long that is.
         duration = max(_SHORTEST_SPEECH_S, _SPEECH_S_PER_CHARACTER * len(text))
         self._speech_until = self._t + duration
@@ -1024,7 +1041,7 @@ class SimLoop:
         self._restart_motion()
         self.expression = contract.EXPRESSION_NEUTRAL
         self.speech_text = ""
-        self.speaking = False
+        self.speaking = self.speech_stuck = False
         self._speech_until = self._pause_ends = 0.0
         self.last_speech = self._spoken_text = ""
         self.monologue_at = None
@@ -1145,4 +1162,5 @@ class SimLoop:
             ),
             battery_level=self.battery_level,
             battery_charging=self.battery_charging,
+            speech_fails=self.speech_fails,
         )

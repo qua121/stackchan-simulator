@@ -176,3 +176,34 @@ def test_wait_until_looks_in_the_order_of_time():
         )
         stackchan.wait_until(lambda status: times.append(status.t) or status.t > 60)
     assert times == sorted(times)
+
+
+def test_an_answer_that_cannot_be_spoken_keeps_it_busy() -> None:
+    asked = []
+
+    async def chat(messages: list[dict]) -> str:
+        asked.append([(m["role"], m["content"]) for m in messages if m["content"]])
+        return "はい"
+
+    with Emulator(speed=20, chat_backend=chat) as robot:
+
+        def ask(text: str) -> str:
+            page = httpx.get(f"{robot.api_url}/chat", params={"text": text}).text
+            return page.partition("<body>")[2].partition("</body>")[0]
+
+        def say(text: str) -> str:
+            return httpx.get(f"{robot.api_url}/speech", params={"say": text}).text
+
+        robot.set_speech_fails(True)
+        assert say("あ") == "OK"
+        status = robot.status()
+        assert (status.expression, status.speaking, status.last_speech) == ("happy", False, "")
+        assert [ask("a"), ask("b")] == ["はい", "busy"]  # /speech alone does not block it
+        robot.set_speech_fails(False)
+        assert ask("c") == "busy"
+        say("い")
+        assert ask("d") == "はい"
+    # Every other text counts as its own.
+    assert asked[-1] == [
+        ("user", "a"), ("assistant", "はい"), ("user", "b"), ("assistant", "c"), ("user", "d"),
+    ]

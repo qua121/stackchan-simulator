@@ -49,6 +49,8 @@ Client -> server messages (JSON objects), discriminated by ``type``:
     {"type": "user_utterance", "text": <str>}                   # mic->STT result; ""
                                   # after "listen" if nothing was understood
     {"type": "set_battery", "level": 0-100, "charging": <bool>} # what "battery" says
+    {"type": "set_speech_fails", "on": <bool>}  # AI_StackChan2: the speech service gives
+                                  # no sound from now on
     {"type": "dismiss_reminder"}                                # OK on the notice
     {"type": "touch", "intensity": [0-3, 0-3, 0-3]}             # official product: head
                                                     # touch zones, until the next message
@@ -80,7 +82,8 @@ Server -> client messages:
                       "conversation": null (no server) | "idle" | "connecting"
                                       | "listening" | "speaking",
                       "toast": <str> (error on the screen, "" = none),
-                      "battery_level": <int>, "battery_charging": <bool>}
+                      "battery_level": <int>, "battery_charging": <bool>,
+                      "speech_fails": <bool>}
                                                                 # on change / on connect
     {"type": "video_frame", "jpeg": <base64>}  # "" = none; official product: the
                       # latest picture from the remote control app, over the face while
@@ -138,6 +141,7 @@ MSG_RECORDED = "recorded"
 MSG_USER_UTTERANCE = "user_utterance"
 MSG_PRESS = "press"
 MSG_SET_BATTERY = "set_battery"
+MSG_SET_SPEECH_FAILS = "set_speech_fails"
 MSG_DISMISS_REMINDER = "dismiss_reminder"
 MSG_TOUCH = "touch"
 MSG_SHAKE = "shake"
@@ -423,7 +427,7 @@ def state_frame(
     rec_state: str, rec_len: int, listening: bool, recording: bool, monologue: bool,
     head_fixed: bool, brightness: int, video_shown: bool, preview_shown: bool,
     call: dict | None, toast: str, setup_id: str | None, laser: bool, conversation: str | None,
-    battery_level: int, battery_charging: bool,
+    battery_level: int, battery_charging: bool, speech_fails: bool,
 ) -> dict:
     """Build a server->client state message (sent on connect and on change).
 
@@ -456,6 +460,7 @@ def state_frame(
         "conversation": conversation,
         "battery_level": battery_level,
         "battery_charging": battery_charging,
+        "speech_fails": speech_fails,
     }
 
 

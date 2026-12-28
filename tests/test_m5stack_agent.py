@@ -16,6 +16,14 @@ from stackchan_sim.web.m5stack_agent import AgentClient
 from stackchan_sim.web.simloop import SimLoop
 
 
+async def _until(condition: Callable[[], bool]) -> None:
+    """Wait for ``condition``, which takes longer on a busy computer, for 5 s at most."""
+    for _ in range(500):
+        if condition():
+            return
+        await asyncio.sleep(0.01)
+
+
 class Server:
     """A conversation server that has answered the hello of the device."""
 
@@ -55,6 +63,7 @@ def _talk(scenario: Callable[[Server], Awaitable[None]]) -> None:
             ws = await asyncio.wait_for(connected.get(), 5)
             server_side = Server(sim, agent, ws, sent, sounds)
             await server_side.say(type="hello", transport="websocket", session_id="s")
+            await _until(lambda: sim.conversation != contract.CONVERSATION_CONNECTING)
             assert sim.conversation == contract.CONVERSATION_LISTENING
             await scenario(server_side)
             running.cancel()
@@ -68,6 +77,7 @@ def test_server_can_call_the_mcp_tools() -> None:
         call = {"name": "self.audio_speaker.set_volume", "arguments": {"volume": 30}}
         request = {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": call}
         await server.say(type="mcp", payload=request)
+        await _until(lambda: server.sent[-1]["type"] == "mcp")
         reply = server.sent[-1]
         assert (reply["session_id"], reply["type"]) == ("s", "mcp")
         assert reply["payload"]["id"] == 5

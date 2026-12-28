@@ -233,3 +233,35 @@ def test_like_device_stops_the_microphone_of_the_page(monkeypatch) -> None:
                         flags.append((message["listening"], message["recording"]))
                 assert (True, True) in flags
                 assert emulator.status().speech_text == bubble
+
+
+def test_it_listens_but_does_not_answer_while_speech_is_stuck(sim) -> None:
+    asked = []
+
+    async def chat(messages) -> str:
+        asked.append(messages[-1]["content"])
+        return "はい"
+
+    async def scenario() -> None:
+        screen = Screen(sim, chat)
+        sim.speech_fails = True
+        await screen.press(contract.AREA_BATTERY)
+        assert sim.speech_stuck and not sim.speaking
+        press = asyncio.create_task(screen.press(contract.AREA_LISTEN))
+        while not sim.listening:
+            await asyncio.sleep(0.001)
+        await screen.hear("こんにちは")
+        await press
+
+    run_precisely(scenario())
+    assert not asked
+    sim.reset()
+    assert not sim.speech_stuck
+
+
+def test_only_the_speech_of_ai_stackchan2_fails() -> None:
+    for options in ({"profile": "m5stack"}, {"firmware": contract.FIRMWARE_EX}):
+        sim = SimLoop(_noop, **options)
+        sim.speech_fails = True
+        sim.speak("こんにちは", waits=True)
+        assert sim.speaking and not sim.speech_stuck

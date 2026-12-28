@@ -228,6 +228,31 @@ def create_app(
         # swappable LLM; None -> echo
         screen = Screen(sim, ai.from_env().chat if chat is None else chat)
     screen_tasks: set[asyncio.Task] = set()
+    # The page whose finger is on the head, and the one whose hand holds it.
+    grips: dict[str, WebSocket] = {}
+
+    def note_grip(ws: WebSocket, msg: dict) -> None:
+        """Remember which page the robot is held by, from a message that it obeyed."""
+        kind = msg.get("type")
+        if kind == contract.MSG_TOUCH:
+            holds = any(msg["intensity"])
+        elif kind == contract.MSG_HOLD_HEAD:
+            holds = (msg["pan"], msg["tilt"]) != (None, None)
+        else:
+            return
+        if holds:
+            grips[kind] = ws
+        else:
+            grips.pop(kind, None)
+
+    def let_go(ws: WebSocket) -> None:
+        """The finger and the hand on a page are gone with it."""
+        for kind in [kind for kind, page in grips.items() if page is ws]:
+            del grips[kind]
+            if kind == contract.MSG_TOUCH:
+                sim.touch((0, 0, 0))
+            elif sim.is_product:
+                sim.hold_head(None, None)
 
     async def use_screen(ws: WebSocket, action: Coroutine) -> None:
         """Carry out a press or an utterance, reporting errors to the page."""
@@ -327,7 +352,6 @@ def create_app(
             await ws.close(code=1008)
             return
         await manager.connect(ws)
-        touching = False
         try:
             manager.send(ws, sim.state_message())
             traffic = contract.traffic_message(sim.traffic.entries, everything=True)
@@ -383,8 +407,7 @@ def create_app(
                     continue
                 try:
                     changed = _dispatch(sim, msg)
-                    if msg.get("type") == contract.MSG_TOUCH:
-                        touching = any(msg["intensity"])
+                    note_grip(ws, msg)
                 except Exception as exc:
                     manager.send(ws, {"type": contract.MSG_ERROR, "message": str(exc)})
                     continue
@@ -396,8 +419,7 @@ def create_app(
             _log.exception("画面からのメッセージを処理できませんでした")
         finally:
             manager.disconnect(ws)
-            if touching:  # the finger on that page is gone with it
-                sim.touch((0, 0, 0))
+            let_go(ws)
 
     # Mount static frontend last so API routes take precedence. The directory is
     # built by another agent; create a placeholder if missing so startup works.

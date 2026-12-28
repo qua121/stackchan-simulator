@@ -161,6 +161,55 @@ def test_no_answer_when_the_power_goes_meanwhile(robot, path) -> None:
     _use(robot, scenario)
 
 
+@pytest.mark.parametrize("path", ["/speech?say=", "/chat?text="])
+def test_it_finishes_what_it_says_when_nobody_waits_for_the_answer(robot, path) -> None:
+    async def scenario(_client: httpx.AsyncClient) -> None:
+        gone = asyncio.Event()
+        parts = [{"type": "http.request", "body": b"", "more_body": False}]
+
+        async def receive() -> dict:
+            if parts:
+                return parts.pop()
+            await gone.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(_message: dict) -> None:
+            pass
+
+        path_, query = path.split("?")
+        request = asyncio.create_task(create_ex_app(robot)({
+            "type": "http", "method": "GET", "path": path_, "raw_path": path_.encode(),
+            "query_string": (query + "a" * 20).encode(), "headers": [],
+        }, receive, send))
+        async with asyncio.timeout(5):
+            while not robot.sim.speaking:
+                await asyncio.sleep(0.01)
+        gone.set()
+        await asyncio.sleep(0.1)
+        assert robot.sim.speaking and robot.sim.occupied
+        await request
+        assert robot.sim.last_speech == "a" * 20
+        assert not robot.sim.speaking and not robot.sim.occupied
+
+    _use(robot, scenario)
+
+
+def test_an_empty_question_is_asked_too() -> None:
+    asked = []
+
+    async def answer(messages: list[dict[str, str]]) -> str:
+        asked.append(messages[-1])
+        return "はい"
+
+    robot = Robot(SimLoop(_ignore), answer)
+
+    async def scenario(client: httpx.AsyncClient) -> None:
+        assert (await client.get("/chat")).status_code == 200
+        assert asked == [{"role": "user", "content": ""}]
+
+    _use(robot, scenario)
+
+
 # -- role and memory --------------------------------------------------------- #
 def test_the_role(robot) -> None:
     async def scenario(client: httpx.AsyncClient) -> None:
@@ -174,8 +223,38 @@ def test_the_role(robot) -> None:
         assert _parts(await client.get("/role_get")) == _text(text)
         assert _parts(await client.post("/role_set")) == _text("Role set successful")
         assert _parts(await client.get("/role_get")) == _text(DEFAULT_ROLE)
+        await client.post("/role_set", data={"plain": "犬"})  # as a form
+        assert _parts(await client.get("/role_get")) == _text("犬")
+        await client.post("/role_set", data={"role": "鳥"})  # which it does not know
+        assert _parts(await client.get("/role_get")) == _text(DEFAULT_ROLE)
 
     _use(robot, scenario)
+
+
+def test_settings_never_get_into_the_file_or_the_log_by_a_detour(tmp_path) -> None:
+    """Without a body the device takes the one before, also that of another page."""
+    file = tmp_path / "memory.json"
+    robot = _robot(DeviceMemory(file))
+    settings = json.dumps(
+        {"sec": {"wifi": {"password": "wifi-secret"}, "apikey": {"aiservice": "key-secret"}}}
+    )
+    only_wifi = json.dumps({"sec": {"wifi": {"ssid": "home", "password": "wifi-secret"}}})
+    kind = {"content-type": "application/json"}
+
+    async def scenario(client: httpx.AsyncClient) -> None:
+        for body in (settings, only_wifi):
+            assert (await client.post("/config", content=body, headers=kind)).status_code == 200
+            assert _parts(await client.post("/role_set")) == _text("Role set successful")
+            assert _parts(await client.get("/role_get")) == _text(body)
+            await client.post("/config", content=body, headers=kind)
+            assert (await client.post("/nothing")).status_code == 404
+            assert (await client.post("/config/", content=body, headers=kind)).status_code == 404
+
+    _use(robot, scenario)
+    assert "servo" in file.read_text("utf-8")
+    assert "secret" not in file.read_text("utf-8")
+    assert "secret" not in json.dumps(robot.sim.traffic.entries)
+    assert "secret" not in str(DeviceMemory(file)["ex_role"])
 
 
 def test_the_memory(robot) -> None:
@@ -252,6 +331,7 @@ def test_the_settings_before_and_after_the_first_save(robot) -> None:
         (b"", "JSON parse error: EmptyInput"),
         (b"{", "JSON parse error: IncompleteInput"),
         (b"{]", "JSON parse error: InvalidInput"),
+        (b"[" * 101 + b"]" * 101, "JSON parse error: TooDeep"),
         (b'{"ex":{"llm":{"mcpServers":{}}}}', "llm.mcpServers must be an array"),
         (b'{"ex":{"llm":{"mcpServers":false}}}', "llm.mcpServers must be an array"),
     ],
@@ -324,6 +404,39 @@ def test_at_most_five_mcp_servers(robot) -> None:
     assert robot.config.llm["mcpServers"] == servers
     reason = "llm.mcpServers must contain at most 5 servers"
     assert _refusal(robot, [*servers, "x"]) == reason  # before the servers are looked at
+
+
+def test_settings_may_be_nested_a_hundred_times(robot) -> None:
+    async def scenario(client: httpx.AsyncClient) -> None:
+        kind = {"content-type": "application/json"}
+        answer = await client.post("/config", content=b"[" * 100 + b"]" * 100, headers=kind)
+        assert answer.status_code == 200
+
+    _use(robot, scenario)
+
+
+@pytest.mark.parametrize("given, kept", [
+    (7, 7), (-(2**31), -(2**31)), (2**31 - 1, 2**31 - 1),
+    (2**31, 33), ("10", 33), (True, 33), (1.5, 33), (None, 33),
+])
+def test_a_number_of_the_servos(robot, given, kept) -> None:
+    robot.config.save({"basic": {"servo": {"pin": {"x": given}}}})
+    assert robot.config.document()["basic"]["servo"]["pin"] == {"x": kept, "y": 32}
+
+
+@pytest.mark.parametrize("given, kept", [
+    (-1, -1), (5, 5), (99, 99), ("3", 0), (1.0, 0), (2**31, 0), (True, 0),
+])
+def test_the_number_of_the_llm(robot, given, kept) -> None:
+    robot.config.save({"ex": {"llm": {"type": given}}})
+    assert robot.config.document()["ex"]["llm"]["type"] == kept
+
+
+@pytest.mark.parametrize("given", [1, "true", None, [True]])
+def test_what_is_not_true_is_false(robot, given) -> None:
+    robot.config.save({"basic": {"takao_base": given}, "ex": {"llm": {"enableMemory": given}}})
+    document = robot.config.document()
+    assert document["basic"]["takao_base"] is document["ex"]["llm"]["enableMemory"] is False
 
 
 @pytest.mark.parametrize("given", [None, [], "x", 5, {"sec": 1, "basic": [], "ex": "x"}])

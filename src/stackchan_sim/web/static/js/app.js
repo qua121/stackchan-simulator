@@ -129,10 +129,15 @@ function connectWS() {
   ws.addEventListener('error', () => { try { ws.close(); } catch {} });
 }
 
-function scheduleReconnect() {
+// 次に試すまでの時間。続けて失敗するほど長くする
+function nextDelay() {
   const delay = state.reconnectDelay;
-  state.reconnectDelay = Math.min(delay * 2, 8000); // 指数バックオフ
-  setTimeout(connectWS, delay);
+  state.reconnectDelay = Math.min(delay * 2, 8000);
+  return delay;
+}
+
+function scheduleReconnect() {
+  setTimeout(connectWS, nextDelay());
 }
 
 // =====================================================================
@@ -680,6 +685,18 @@ function initManual() {
   syncManualLabels();
 }
 
+// モデルを読めるまで繰り返す（サーバーの起動直後や再起動中に開いたとき）
+async function fetchModel() {
+  for (;;) {
+    try {
+      const res = await fetch('/api/model');
+      if (res.ok) return await res.json();
+    } catch { /* 下でもう一度試す */ }
+    setConn('closed', '切断 — 再接続中…');
+    await new Promise((resolve) => { setTimeout(resolve, nextDelay()); });
+  }
+}
+
 async function init() {
   // テレメトリウィジェット
   state.gaugePan = new CircularGauge(dom.gaugePanHost);
@@ -718,8 +735,7 @@ async function init() {
   }
 
   // モデル取得
-  const res = await fetch('/api/model');
-  state.model = await res.json();
+  state.model = await fetchModel();
   state.stall = state.model.servos[state.model.default_servo].stall_torque_Nm;
   state.graph.setStall(state.stall);
 

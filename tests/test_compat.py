@@ -56,6 +56,27 @@ def test_face_maps_index_to_expression() -> None:
     assert contract.EXPRESSION_BY_INDEX[sim.expression] == "angry"
 
 
+def test_very_long_numbers_are_answered() -> None:
+    client, sim = _client()
+    client.get("/face", params={"expression": "2"})
+    many = "9" * 5000
+    for path in ("/face?expression=", "/setting?volume=", "/setting?speaker=", "/speech?voice="):
+        answer = client.get(path + many)
+        assert (answer.status_code, answer.text) == (200, "OK"), path
+        if "volume" in path:
+            assert sim.volume == 255
+        if "speaker" in path:
+            assert sim.speaker == 60
+    assert sim.expression == 1  # that of the speech
+
+
+def test_the_volume_can_be_nothing() -> None:
+    client, sim = _client()
+    for value, volume in (("0", 0), ("200", 200), ("loud", 0), ("", 180)):
+        client.get("/setting", params={"volume": value})
+        assert sim.volume == volume
+
+
 def test_face_out_of_range_keeps_expression() -> None:
     client, sim = _client()
     sim.set_expression(2)
@@ -236,6 +257,45 @@ def test_role_that_does_not_fit_into_the_device_is_null() -> None:
     assert role(longest) == longest
     assert role(longest + "a") is None
     assert role("短い") == "短い"
+
+
+def test_a_question_that_does_not_fit_into_the_device_is_null() -> None:
+    asked = []
+
+    async def answer(messages: list[dict]) -> str:
+        asked.append(messages[-1]["content"])
+        return "はい"
+
+    client = TestClient(create_compat_app(SimLoop(_noop), chat_backend=answer))
+    # As above, but with only the empty first message before it.
+    longest = "a" * (10240 - 93 - 96 - 2)
+    for text in (longest, longest + "a"):
+        client.post("/role_set")  # forgets the talk
+        assert client.post("/chat", data={"text": text}).status_code == 200
+    client.post("/role_set")
+    client.get("/chat", params={"text": "短い"})
+    assert asked == [longest, None, "短い"]
+
+
+def test_nothing_to_say_or_to_ask() -> None:
+    client, sim = _client()
+    assert client.get("/speech").text == "OK"
+    assert sim.speaking and sim.expression == contract.EXPRESSION_BY_INDEX.index("happy")
+    client, sim = _client()
+    assert client.get("/chat").text.endswith("<body></body>")
+    assert not sim.speaking
+    assert sim.chat_history == [
+        {"role": "user", "content": ""}, {"role": "assistant", "content": ""}
+    ]
+
+
+def test_keys_in_another_form_than_the_page_sends() -> None:
+    client, sim = _client()
+    client.post("/apikey_set", data={"openai": "a", "voicevox": "b", "sttapikey": "c"})
+    client.post("/apikey_set")  # without a body the device takes the one before
+    assert set(sim.api_keys.values()) == {"a", "b", "c"}
+    assert client.post("/apikey_set", json={"openai": "a"}).text == "OK"
+    assert set(sim.api_keys.values()) == {""}
 
 
 def test_paths_are_exact() -> None:

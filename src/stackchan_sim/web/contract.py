@@ -23,8 +23,8 @@ Client -> server messages (JSON objects), discriminated by ``type``:
     {"type": "set_gaze",    "x": <m>, "y": <m>, "z": <m>}       # gaze mode, world
     {"type": "set_servo",   "servo": <servo key>}               # rebuilds model
     {"type": "set_profile", "profile": <profile key>}           # rebuilds model
-    {"type": "set_gains",   "kp": <float>, "kv": <float>}
-    {"type": "reset"}
+    {"type": "set_gains",   "kp": <float>, "kv": <float>}   # from 0 on
+    {"type": "reset"}                                           # ends a recording
     {"type": "rec_start"}
     {"type": "rec_stop"}
     {"type": "play"}                                            # replay recording
@@ -80,8 +80,11 @@ Server -> client messages:
                                       "elapsed_s": <s since accepted, or 0>},
                                       # hides the face until accepted
                       "conversation": null (no server) | "idle" | "connecting"
-                                      | "listening" | "speaking",
+                                      | "listening" | "speaking"
+                                      | "activating" (asks where the server is),
                       "toast": <str> (error on the screen, "" = none),
+                      "setup_id": null | <str> (what the Wi-Fi setup app shows),
+                      "laser": <bool> (official product),
                       "battery_level": <int>, "battery_charging": <bool>,
                       "speech_fails": <bool>}
                                                                 # on change / on connect

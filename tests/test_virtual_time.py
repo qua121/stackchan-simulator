@@ -56,3 +56,24 @@ def test_errors_and_time_limits_get_through() -> None:
 
     with pytest.raises(TimeoutError):
         run(scenario())
+
+
+def test_a_refused_connection_is_faster_than_a_deadline() -> None:
+    """Windows takes two real seconds for it."""
+
+    async def main() -> None:
+        server = await asyncio.start_server(lambda reader, writer: None, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        server.close()
+        await server.wait_closed()
+
+        async def busy() -> None:
+            while True:
+                await asyncio.sleep(0.01)
+
+        task = asyncio.create_task(busy())
+        with pytest.raises(ConnectionRefusedError):
+            await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 0.5)
+        task.cancel()
+
+    run(main())

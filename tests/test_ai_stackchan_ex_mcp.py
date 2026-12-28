@@ -73,8 +73,9 @@ def _use(server: Server, scenario: Callable[[McpClient], Awaitable[None]]) -> No
         async with await asyncio.start_server(server, "127.0.0.1", 0) as listening:
             port = listening.sockets[0].getsockname()[1]
             await scenario(McpClient("m", "127.0.0.1", port, time.perf_counter))
-            await asyncio.sleep(0.01)
-            assert server.open == 0  # it connects anew each time
+            async with asyncio.timeout(30):  # it connects anew each time
+                while server.open:  # the end may be on its way
+                    await asyncio.sleep(0.1)
 
     run(main())
 

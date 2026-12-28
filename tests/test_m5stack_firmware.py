@@ -14,6 +14,8 @@ from stackchan_sim.web import m5stack_firmware
 from stackchan_sim.web.m5stack_firmware import is_firmware, upgrade_firmware
 from stackchan_sim.web.simloop import SimLoop
 
+pytestmark = pytest.mark.usefixtures("dead_proxy")
+
 
 def _image(chip: int = 9, app_magic: int = 0xABCD5432) -> bytes:
     segment = app_magic.to_bytes(4, "little") + bytes(range(200))

@@ -130,7 +130,8 @@ class McpClient:
                 f"GET /sse HTTP/1.1\r\nHost: {self._host}\r\n"
                 "Accept: text/event-stream\r\nConnection: keep-alive\r\n\r\n".encode()
             )
-            async with httpx.AsyncClient(timeout=_TIMEOUT_S) as client:
+            # No proxy: the connection above goes to the server directly, too.
+            async with httpx.AsyncClient(timeout=_TIMEOUT_S, trust_env=False) as client:
                 url = ""
                 initialized = False
                 while True:

@@ -13,9 +13,8 @@ import logging
 import operator
 import time
 
-import httpx
-
 from . import contract
+from .proxy import http_client
 from .simloop import SimLoop
 
 _log = logging.getLogger("uvicorn.error")
@@ -90,7 +89,7 @@ async def _download(sim: SimLoop, url: str) -> bytes | None:
     recent = 0
     try:
         async with (
-            httpx.AsyncClient(timeout=_TIMEOUT_S) as http,
+            http_client(url, _TIMEOUT_S) as http,
             http.stream("GET", url) as response,
         ):
             total = int(response.headers.get("content-length", 0))

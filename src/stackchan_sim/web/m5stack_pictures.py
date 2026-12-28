@@ -17,7 +17,7 @@ from PIL import Image
 
 from ..m5stack_motion import read_head
 from . import contract
-from .proxy import check_port
+from .proxy import check_port, http_client
 from .simloop import SimLoop
 
 # In place of the addresses that a real device has.
@@ -101,7 +101,7 @@ async def take_photo(sim: SimLoop, question: str) -> str:
     try:
         check_port(url)
         async with (
-            httpx.AsyncClient(timeout=_TIMEOUT_S) as http,
+            http_client(url, _TIMEOUT_S) as http,
             http.stream("POST", url, headers=headers, content=body) as response,
         ):
             if response.status_code != 200:
@@ -134,7 +134,7 @@ async def upload_snapshot(sim: SimLoop, url: str, quality: int) -> bool:
     try:
         check_port(url)
         async with (
-            httpx.AsyncClient(timeout=_TIMEOUT_S) as http,
+            http_client(url, _TIMEOUT_S) as http,
             http.stream("POST", url, headers=headers, content=body) as response,
         ):
             status = response.status_code
@@ -152,7 +152,7 @@ async def preview_image(sim: SimLoop, url: str) -> bool:
     try:
         check_port(url)
         async with (
-            httpx.AsyncClient(timeout=_TIMEOUT_S) as http,
+            http_client(url, _TIMEOUT_S) as http,
             http.stream("GET", url) as response,
         ):
             if response.status_code != 200:

@@ -6,6 +6,8 @@ import ipaddress
 from typing import Literal
 from urllib.parse import urlsplit
 
+import httpx
+
 
 def check_port(url: str) -> None:
     """Raise ValueError if the port of ``url`` can't exist.
@@ -28,3 +30,13 @@ def proxy_for(url: str) -> Literal[True] | None:
         return None if ipaddress.ip_address(host).is_private else True
     except ValueError:  # a name
         return True
+
+
+def http_client(url: str, timeout_s: float) -> httpx.AsyncClient:
+    """A client for requests to ``url``, with the same choice as :func:`proxy_for`."""
+    try:
+        is_direct = proxy_for(url) is None
+    except ValueError:  # the request itself says what is wrong with the address
+        is_direct = False
+    kinds = ("http://", "https://") if is_direct else ()
+    return httpx.AsyncClient(timeout=timeout_s, mounts=dict.fromkeys(kinds))

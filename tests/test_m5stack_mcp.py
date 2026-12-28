@@ -19,6 +19,8 @@ from stackchan_sim.web import contract, m5stack_mcp, m5stack_pictures
 from stackchan_sim.web.server import _dispatch
 from stackchan_sim.web.simloop import SimLoop
 
+pytestmark = pytest.mark.usefixtures("dead_proxy")
+
 
 async def _noop(_msg: dict) -> None:
     return None

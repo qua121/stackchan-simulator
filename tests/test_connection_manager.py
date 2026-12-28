@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+from virtual_time import run
 
 from stackchan_sim.web import server
-from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.server import ConnectionManager
 
 
@@ -49,7 +49,7 @@ def test_a_page_that_sleeps() -> None:
         assert len(asleep.received) == 1
         assert other.closed is None
 
-    run_precisely(main())
+    run(main())
 
 
 def test_text_that_can_not_be_sent_does_not_end_connections() -> None:
@@ -61,4 +61,4 @@ def test_text_that_can_not_be_sent_does_not_end_connections() -> None:
         await asyncio.sleep(0.01)
         assert page.received == [{"text": "a?"}, {"n": 1}]
 
-    run_precisely(main())
+    run(main())

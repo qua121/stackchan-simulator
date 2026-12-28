@@ -9,6 +9,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -24,8 +25,10 @@ jobs:
       - name: Run tests
         run: uv run pytest -q
 
-  # The same tests where people run it; "test" above stays the one that decides a merge.
+  # The same tests where people run it, before a merge. The result of the merge is the
+  # same code, so there they would only repeat what has passed.
   other-systems:
+    if: github.event_name == 'pull_request'
     strategy:
       fail-fast: false
       matrix:

@@ -79,6 +79,9 @@ Prefer these over redoing work by hand. Project config under `.claude/` is share
 - **Make changes verifiable, show evidence.** Run `uv run pytest`; for UI/face
   changes use `/verify-dashboard` and report the screenshot. Don't claim success
   without a check.
+- **Test first.** For a new feature or a fix, write the test, see it fail for the right
+  reason, then make it pass. Asyncio tests run on `tests/virtual_time.py` (never on fixed
+  real sleeps); `evaluation/flaky_check.py` before a PR, as each CI failure notifies the owner.
 - **Generated/runtime output goes to `artifacts/`** (gitignored). Never hand-edit
   `stackchan.xml` — use `/regenerate-model`.
 - **Change API/WS only via `contract.py`** (no ad-hoc message strings). Don't

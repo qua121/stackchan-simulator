@@ -2,11 +2,11 @@ import asyncio
 
 import httpx
 import pytest
+from virtual_time import run
 
 from stackchan_sim.emulator import Emulator
 from stackchan_sim.web import contract
 from stackchan_sim.web.ai_stackchan_ex import ExScreen, Robot, tools
-from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.simloop import SimLoop
 
 
@@ -115,16 +115,16 @@ def test_requests_wait_for_the_mcp_servers(robot) -> None:
                 await asyncio.sleep(0.01)
         task.cancel()
 
-    run_precisely(start())
+    run(start())
 
 
 def test_a_page_ignores_the_areas_of_others(robot) -> None:
     screen = ExScreen(robot)
-    run_precisely(screen.press(contract.AREA_VOLUME_UP))
-    run_precisely(screen.press(contract.AREA_BATTERY))  # only on AI_StackChan2
+    run(screen.press(contract.AREA_VOLUME_UP))
+    run(screen.press(contract.AREA_BATTERY))  # only on AI_StackChan2
     assert (robot.volume, robot.sim.occupied) == (120, False)
     with pytest.raises(ValueError, match="unknown screen area"):
-        run_precisely(screen.press("x"))
+        run(screen.press("x"))
 
 
 def test_deleting_a_wake_word_frees_its_number(robot) -> None:
@@ -136,7 +136,7 @@ def test_deleting_a_wake_word_frees_its_number(robot) -> None:
 
 def test_reset_returns_to_the_first_page(robot) -> None:
     screen = ExScreen(robot)
-    run_precisely(screen.press(contract.AREA_NEXT_PAGE))
+    run(screen.press(contract.AREA_NEXT_PAGE))
     assert robot.sim.state_message()["page"] == contract.PAGE_STATUS
     robot.sim.reset()
     assert robot.sim.state_message()["page"] == contract.PAGE_TALK
@@ -154,7 +154,7 @@ def test_the_code_stays_on_the_next_page(robot) -> None:
         await screen.press(contract.AREA_NEXT_PAGE)
         assert screen._panel().startswith("Firmware Version")
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 @pytest.mark.parametrize(
@@ -189,5 +189,5 @@ def test_the_face_slides_out_before_the_page_changes(robot) -> None:
             await press
         return seen
 
-    assert run_precisely(turn()) == [("talk", 1), ("status", -1)]
+    assert run(turn()) == [("talk", 1), ("status", -1)]
     assert (robot.sim.page, robot.sim.page_turn) == ("talk", 0)

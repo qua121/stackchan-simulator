@@ -35,7 +35,6 @@ jobs:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
@@ -49,7 +48,4 @@ jobs:
         run: uv sync --frozen
 
       - name: Run tests
-        shell: bash
-        run: |
-          for i in 1 2 3; do uv run pytest -q || bad=1; done
-          exit ${bad:-0}
+        run: uv run pytest -q

@@ -526,7 +526,7 @@ class AgentClient:
         if self._version == 2:
             return _SOUND_HEADERS[2].pack(2, 0, 0, 0, len(opus)) + opus
         if self._version == 3:
-            return _SOUND_HEADERS[3].pack(0, 0, len(opus)) + opus
+            return _SOUND_HEADERS[3].pack(0, 0, len(opus) & 0xFFFF) + opus
         return opus
 
     def _unpack(self, message: bytes) -> bytes:

@@ -85,3 +85,82 @@ def test_upgrade_shows_the_result_and_restarts(monkeypatch: pytest.MonkeyPatch) 
         assert (sim.speech_text, sim.upgrading, sim.t) == ("", False, 0.0)
 
     run(main())
+
+
+def test_images_without_a_hash_and_with_wrong_lengths() -> None:
+    image = _image()
+    unhashed = bytearray(image[:-32])
+    unhashed[23] = 0
+    assert is_firmware(bytes(unhashed))
+    assert is_firmware(image + b"what follows")
+    unhashed[23] = 1
+    assert not is_firmware(bytes(unhashed))
+    without_checksum = image[: image.rindex(bytes(range(200))) + 200]
+    assert not is_firmware(without_checksum)
+    more_segments = bytearray(image)
+    more_segments[1] = 9
+    assert not is_firmware(bytes(more_segments))
+
+
+class _Screen(SimLoop):
+    """Remembers every text that it shows."""
+
+    def __setattr__(self, name: str, value: object) -> None:
+        super().__setattr__(name, value)
+        if name == "speech_text":
+            self.__dict__.setdefault("texts", []).append(value)
+
+
+def _served(answer: bytes, *later: bytes) -> list[str]:
+    """The texts of an upgrade from a server that sends ``later`` every 0.7 s."""
+
+    async def web(reader, writer) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(answer)
+        for part in later:
+            await asyncio.sleep(0.7)
+            writer.write(part)
+        await writer.drain()
+        writer.close()
+
+    async def main() -> list[str]:
+        sim = _Screen(_noop, profile="m5stack")
+        async with await asyncio.start_server(web, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            assert upgrade_firmware(sim, f"http://127.0.0.1:{port}/")
+            await asyncio.sleep(12)
+        assert not sim.main_task.busy
+        return sim.texts
+
+    return run(main())
+
+
+def test_the_progress_of_each_second_shows_after_a_failure() -> None:
+    head = b"HTTP/1.1 200 OK\r\nContent-Length: 10240\r\n\r\n"
+    texts = _served(head + bytes(1024), bytes(1024), bytes(2048), bytes(6144))
+    assert texts[-3:] == [m5stack_firmware.FAILED_TEXT, "40% 4KB/s", "100% 6KB/s"]
+
+
+@pytest.mark.parametrize("head", [
+    "404 Not Found\r\nContent-Length: 4",
+    "200 OK",  # of unknown length
+    "200 OK\r\nContent-Length: x",
+    f"200 OK\r\nContent-Length: {16 * 1024 * 1024 + 1}",
+    "200 OK\r\nContent-Length: 9999",  # ends early
+])
+def test_answers_that_are_no_file(head: str) -> None:
+    texts = _served(f"HTTP/1.1 {head}\r\n\r\nfile".encode())
+    assert texts[-1] == m5stack_firmware.FAILED_TEXT
+
+
+def test_a_restart_by_an_app() -> None:
+    async def main() -> None:
+        sim = SimLoop(_noop, profile="m5stack")
+        sim._t, sim.speech_text = 100.0, "text"
+        assert m5stack_firmware.reboot(sim)
+        await asyncio.sleep(1.9)
+        assert (sim.t, sim.speech_text) == (100.0, "text")
+        await asyncio.sleep(0.2)
+        assert (sim.t, sim.speech_text) == (0.0, "")
+
+    run(main())

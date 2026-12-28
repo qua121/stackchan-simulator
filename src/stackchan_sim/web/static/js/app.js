@@ -227,6 +227,7 @@ function onTelemetry(m) {
       tiltRange: lim ? { min: lim.tilt_min, max: lim.tilt_max } : null,
       gazeMode: state.gazeMode,
       eyes: m.eyes,
+      speech: m.speech_text,
       avatar: m.avatar,
     });
   }

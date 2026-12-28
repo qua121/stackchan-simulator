@@ -68,13 +68,30 @@ class Remote:
         return -math.degrees(self.sim._robot.pan)
 
 
-def spring_at(t, start, goal, k, c):
-    """静止から始めたばねの角度。刻みを細かくして積分する。"""
-    x, v = start, 0.0
-    for _ in range(round(t / 1e-4)):
-        v += (-k * (x - goal) - c * v) * 1e-4
-        x += v * 1e-4
-    return x
+def strong_spring(t, start, goal, k, c, velocity=0.0):
+    """行き過ぎないばねの t 秒後の角度と速さ。spring.cpp の init、calc_position、calc_velocity_analytical の
+    Overdamped の式のまま。正しい物理の式より割り算が1回多く (_velocity_c1)、実機もそう動く。"""
+    delta = goal - start
+    undamped = math.sqrt(k)
+    ratio = c / (2 * undamped)
+    assert ratio > 1
+    damped = undamped * math.sqrt(ratio * ratio - 1)
+    c1, c2 = (-velocity + ratio * undamped * delta) / damped, damped * delta
+    envelope = math.exp(-ratio * undamped * t)
+    sinh, cosh = math.sinh(damped * t), math.cosh(damped * t)
+    part = c1 * sinh + c2 * cosh
+    speed = envelope * (ratio * undamped * part / damped - (c1 * cosh + c2 * sinh))
+    return goal - envelope * part / damped, speed
+
+
+def slow_move(seconds, change=None):
+    """0 度から 60 度へ、SLOW のばねで動いた後の角度。change 秒後に、目標が 60.1 度に変わる。
+    そのとき、時間は2回数えられる (animate_value.cpp move)。"""
+    if change is None:
+        return strong_spring(seconds, 0, 60, 20, 9)[0]
+    angle, speed = strong_spring(2 * change, 0, 60, 20, 9)
+    return strong_spring(seconds - change, angle, 60.1, 20, 9, speed)[0]
+
 
 
 class Device(Emulator):
@@ -323,7 +340,7 @@ async def same_goal():
     r.run(0.3)
     r.send(4, {"yawServo": {"angle": 600, "speed": 1000}})
     r.run(0.4)
-    want = spring_at(0.7, 0, 60, 20, 9)
+    want = slow_move(0.7)
     return abs(r.yaw - want) < 3, (round(r.yaw, 1), round(want, 1))
 
 
@@ -335,7 +352,7 @@ async def jump():
     before = r.yaw
     r.send(4, {"yawServo": {"angle": 601, "spring": SLOW}})
     r.run(0.1)
-    want = spring_at(0.7, 0, 60, 20, 9)
+    want = slow_move(0.4, change=0.3)
     return abs(r.yaw - want) < 4, (round(before, 1), round(r.yaw, 1), round(want, 1))
 
 
@@ -451,7 +468,7 @@ async def broken_counts():
     r.send(4, b"{")
     r.send(4, {"yawServo": {"angle": 601, "spring": SLOW}})
     r.run(0.1)
-    want = spring_at(0.7, 0, 60, 20, 9)
+    want = slow_move(0.4, change=0.3)
     return abs(r.yaw - want) < 4, (round(r.yaw, 1), round(want, 1))
 
 class Linked:

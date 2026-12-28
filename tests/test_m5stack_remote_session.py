@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 from collections.abc import Awaitable, Callable
 
@@ -543,5 +544,18 @@ def test_a_press_ends_a_dance() -> None:
         for bad in ({}, [], "x", 5):
             await remote.send(DataType.DANCE, bad)
         assert goal() == 100
+
+    Remote().play(scenario)
+
+
+def test_a_server_that_does_not_read_is_waited_for_for_a_second() -> None:
+    async def scenario(remote: Remote) -> None:
+        remote.lines[-1].transport.pause_reading()
+        noise, is_sent = os.urandom(1024 * 1024), True  # does not get smaller on the way
+        while is_sent:
+            start = time.perf_counter()
+            is_sent = await remote.client._send_to_server(noise)
+        assert time.perf_counter() - start == pytest.approx(1, abs=0.05)
+        remote.lines[-1].transport.abort()
 
     Remote().play(scenario)

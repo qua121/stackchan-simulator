@@ -421,6 +421,8 @@ def test_the_robot_says_good_night_and_goes_off_even_while_it_speaks() -> None:
         assert (sim.speech_text, robot.off, sim.speaking) == ("おやすみなさい。", False, True)
         await asyncio.sleep(1.8)
         assert not robot.off
+        await asyncio.sleep(0.35)
+        assert robot.off
         with pytest.raises(PoweredOff):
             await speech
         assert (robot.off, robot.brightness, sim.speech_text) == (True, 0, "")

@@ -339,7 +339,11 @@ def test_only_some_speech_is_kept() -> None:
 
 def test_an_alert_with_the_name_of_a_status_looks_like_it() -> None:
     async def scenario(server: Server) -> None:
-        for status, led, mouths in (("Speaking...", (0, 0, 50), 1), ("Standby", (0, 0, 0), 0)):
+        for status, led, mouths in (
+            ("Speaking...", (0, 0, 50), 1),
+            ("Standby", (0, 0, 0), 0),
+            ("Listening...", (0, 50, 0), 0),
+        ):
             await server.say(type="alert", status=status, message="m", emotion="neutral")
             for _ in range(200):  # the LED fades
                 server.sim._tick(1)

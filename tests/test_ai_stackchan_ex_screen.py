@@ -381,3 +381,33 @@ def test_a_reset_while_the_page_turns() -> None:
         assert device.sim.speech_text == START
 
     _use(scenario)
+
+
+# The delays in the firmware's mods.
+@pytest.mark.parametrize("before, area, seconds", [
+    ((), NEXT, 0.3),
+    ((NEXT,), NEXT, 0.3 + 1.0),  # to the volume, which tells its name first
+    ((NEXT, NEXT), contract.AREA_VOLUME_UP, 0.3 + 0.5),
+    ((), contract.AREA_WAKEWORD, 0.3 + 0.5 + 1.0),
+    ((), contract.AREA_WAKEWORD_NEW, 0.5 + 1.5),
+    ((contract.AREA_WAKEWORD_NEW,), contract.AREA_WAKEWORD_VOICE, 1.0 + 1.0),
+])
+def test_how_long_a_press_takes(before: tuple[str, ...], area: str, seconds: float) -> None:
+    async def scenario(device: Device) -> None:
+        await device.press(*before)
+        start = time.perf_counter()
+        await device.screen.press(area)
+        assert time.perf_counter() - start == pytest.approx(seconds, abs=0.03)
+
+    _use(scenario)
+
+
+def test_the_two_beeps_before_a_wake_word() -> None:
+    async def scenario(device: Device) -> None:
+        pressing = asyncio.create_task(device.screen.press(contract.AREA_WAKEWORD_NEW))
+        for wait_s, count in ((0.45, 1), (0.1, 2)):
+            await asyncio.sleep(wait_s)
+            assert len(device.sounds) == count
+        await pressing
+
+    _use(scenario)

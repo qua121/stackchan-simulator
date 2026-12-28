@@ -9,7 +9,7 @@ from fastapi import WebSocket
 from fastapi.testclient import TestClient
 from virtual_time import run
 
-from stackchan_sim.web.device_http import create_device_app, to_int
+from stackchan_sim.web.device_http import HEAD, create_device_app, to_int
 from stackchan_sim.web.esp32_http import CLOSE
 from stackchan_sim.web.simloop import SimLoop
 
@@ -191,3 +191,10 @@ def test_other_protocols_get_through(sim) -> None:
 
     with TestClient(app).websocket_connect("/ws") as socket:
         assert socket.receive_text() == "hi"
+
+
+def test_the_start_of_the_pages_is_that_of_the_device_to_the_letter() -> None:
+    assert HEAD == (
+        '\n<!DOCTYPE html>\n<html lang="ja">\n<head>\n  <meta charset="UTF-8">\n'
+        "  <title>AIｽﾀｯｸﾁｬﾝ</title>\n</head>"
+    )

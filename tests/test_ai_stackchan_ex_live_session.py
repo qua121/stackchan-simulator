@@ -358,6 +358,36 @@ def test_the_beginning_has_a_greatest_size(size, starts) -> None:
     _use(scenario, talk=False)
 
 
+def test_the_beginning_may_have_60_kib() -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        async def start(size: int) -> str:
+            device.robot.set_role("a" * size)
+            device.session.toggle()
+            await asyncio.sleep(0.5)
+            if server.got()[-1] == "session.start":
+                device.session.toggle()
+                await device.until(READY)
+                return "started"
+            return "failed"
+
+        assert await start(1) == "started"
+        start_message = json.dumps(server.received[0], separators=(",", ":"), ensure_ascii=False)
+        longest = 1 + (60 * 1024 - len(start_message.encode())) // 2  # it is in it twice
+        assert [await start(size) for size in (longest, longest + 1)] == ["started", "failed"]
+
+    _use(scenario, talk=False)
+
+
+@pytest.mark.parametrize("peak, speaking, level", [
+    (0, False, 0), (99, False, 0), (100, True, 100 / 15000), (7500, True, 0.5),
+    (15000, True, 1), (32768, True, 1),
+])
+def test_how_far_the_mouth_opens(peak: int, speaking: bool, level: float) -> None:
+    device = Device(None)
+    device.session._show_loudness(peak)
+    assert (device.sim.speaking, device.sim.voice_level) == (speaking, pytest.approx(level))
+
+
 def test_tools_that_the_device_cannot_take_prevent_conversations(monkeypatch) -> None:
     async def scenario(device: Device, server: Server) -> None:
         monkeypatch.setattr(device.robot, "tool_definitions", lambda: None)
@@ -443,7 +473,11 @@ def test_what_the_microphone_hears() -> None:
         server.sounds.clear()
         await asyncio.sleep(0.2)
         assert server.sounds == []  # the page has not been silent for long
-        await asyncio.sleep(1)
+        await asyncio.sleep(0.07)
+        assert server.sounds == []
+        await asyncio.sleep(0.12)  # half a second has passed
+        assert server.sounds != []
+        await asyncio.sleep(0.8)
         assert 20 <= len(server.sounds) and not any(map(any, server.sounds))
         assert {len(s) for s in server.sounds} == {FRAME}
         device.session.toggle()
@@ -452,6 +486,11 @@ def test_what_the_microphone_hears() -> None:
         device.session.hear(sounds[0])
         await asyncio.sleep(0.2)
         assert server.sounds == []
+        # Nor is it sent in the next conversation.
+        device.session.toggle()
+        await device.until(LISTENING)
+        await asyncio.sleep(1.5)
+        assert server.sounds and not any(map(any, server.sounds))
 
     _use(scenario)
 
@@ -1011,3 +1050,57 @@ def test_a_wrong_address_is_told_without_secrets(url, server_log) -> None:
 
     run(main())
     assert "接続できませんでした" in server_log.text and "my-" not in server_log.text
+
+
+# -- start ----------------------------------------------------------------- #
+@pytest.mark.parametrize("llm, seconds", [
+    ({}, 1),
+    ({"type": 3}, 4),  # Gemini
+    ({"mcpServers": [{"name": "m", "disabled": True, "url": "u", "port": 1}]}, 4),
+])
+def test_how_long_a_restart_takes(llm: dict, seconds: float) -> None:
+    async def scenario() -> None:
+        device = Device(None)
+        device.robot.config.save({"ex": {"llm": llm}})
+        tasks = [asyncio.create_task(part.run()) for part in (device.sim, device.robot)]
+        await device.robot.restart()
+        start = device.sim.t
+        while not device.robot.started:
+            await asyncio.sleep(0.01)
+        assert device.sim.t - start == pytest.approx(seconds, abs=0.2)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    run(scenario())
+
+
+@pytest.mark.parametrize("kind, ready", [(0, True), (1, False), (2, False), (3, True)])
+def test_the_services_that_have_a_role(kind: int, ready: bool) -> None:
+    device = Device(None)
+    device.robot.config.save({"ex": {"llm": {"type": kind}}})
+    device.sim.reset()
+    assert device.robot.llm_ready == ready
+
+
+def test_a_silent_mcp_server_is_given_up_after_half_a_minute() -> None:
+    async def silent(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.read()
+        writer.close()
+
+    async def scenario() -> None:
+        async with await asyncio.start_server(silent, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            device = Device(None)
+            entry = {"name": "m", "disabled": False, "url": "127.0.0.1", "port": port}
+            device.robot.config.save({"ex": {"llm": {"mcpServers": [entry]}}})
+            device.sim.reset()
+            running = asyncio.create_task(device.robot.run())
+            for seconds, started in ((0, False), (29.9, False), (0.2, True)):
+                device.pass_time(seconds)
+                await asyncio.sleep(0.5)
+                assert device.robot.started == started
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+
+    run(scenario())

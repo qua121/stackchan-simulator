@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import httpx
@@ -85,3 +86,27 @@ def test_long_answers_do_not_fit_into_the_device(monkeypatch) -> None:
     assert _ask(monkeypatch, 200, _answer(longest)) == longest
     with pytest.raises(UnreadableReply):
         _ask(monkeypatch, 200, _answer(longest + "a"))
+
+
+@pytest.mark.parametrize("seconds, answers", [(64, True), (66, False)])
+def test_the_device_waits_65_seconds_for_an_answer(seconds: float, answers: bool) -> None:
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        await asyncio.sleep(seconds)
+        body = _answer("はい").encode()
+        head = f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n"
+        writer.write(head.encode() + body)
+        writer.close()
+
+    async def scenario() -> None:
+        async with await asyncio.start_server(serve, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            chat = OpenAICompatChat(f"http://127.0.0.1:{port}", "k", "m")
+            if answers:
+                assert await chat([]) == "はい"
+            else:
+                with pytest.raises(httpx.ReadTimeout):
+                    await chat([])
+                await asyncio.sleep(2)  # until the server has ended too
+
+    run(scenario())

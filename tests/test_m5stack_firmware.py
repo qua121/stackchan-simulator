@@ -18,7 +18,7 @@ pytestmark = pytest.mark.usefixtures("dead_proxy")
 
 
 def _image(chip: int = 9, app_magic: int = 0xABCD5432) -> bytes:
-    segment = app_magic.to_bytes(4, "little") + bytes(range(200))
+    segment = app_magic.to_bytes(4, "little") + bytes(range(1, 201))
     header = bytes([0xE9, 1]) + bytes(10) + bytes([chip]) + bytes(10) + b"\x01"
     image = header + bytes(4) + len(segment).to_bytes(4, "little") + segment
     image += bytes(15 - len(image) % 16)
@@ -95,7 +95,7 @@ def test_images_without_a_hash_and_with_wrong_lengths() -> None:
     assert is_firmware(image + b"what follows")
     unhashed[23] = 1
     assert not is_firmware(bytes(unhashed))
-    without_checksum = image[: image.rindex(bytes(range(200))) + 200]
+    without_checksum = image[: image.rindex(bytes(range(1, 201))) + 200]
     assert not is_firmware(without_checksum)
     more_segments = bytearray(image)
     more_segments[1] = 9
@@ -111,14 +111,14 @@ class _Screen(SimLoop):
             self.__dict__.setdefault("texts", []).append(value)
 
 
-def _served(answer: bytes, *later: bytes) -> list[str]:
-    """The texts of an upgrade from a server that sends ``later`` every 0.7 s."""
+def _served(answer: bytes, *later: bytes, period_s: float = 0.7) -> list[str]:
+    """The texts of an upgrade from a server that sends ``later`` every ``period_s``."""
 
     async def web(reader, writer) -> None:
         await reader.readuntil(b"\r\n\r\n")
         writer.write(answer)
         for part in later:
-            await asyncio.sleep(0.7)
+            await asyncio.sleep(period_s)
             writer.write(part)
         await writer.drain()
         writer.close()
@@ -139,6 +139,51 @@ def test_the_progress_of_each_second_shows_after_a_failure() -> None:
     head = b"HTTP/1.1 200 OK\r\nContent-Length: 10240\r\n\r\n"
     texts = _served(head + bytes(1024), bytes(1024), bytes(2048), bytes(6144))
     assert texts[-3:] == [m5stack_firmware.FAILED_TEXT, "40% 4KB/s", "100% 6KB/s"]
+    texts = _served(head + bytes(1024), bytes(1024), bytes(2048), bytes(6144), period_s=0.55)
+    assert texts[-3:] == [m5stack_firmware.FAILED_TEXT, "40% 4KB/s", "100% 6KB/s"]
+
+
+@pytest.mark.parametrize("size, fits", [(16 * 1024 * 1024, True), (16 * 1024 * 1024 + 1, False)])
+def test_a_file_as_large_as_the_flash_is_read(size: int, fits: bool) -> None:
+    texts = _served(f"HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n".encode() + bytes(size))
+    assert texts[-1].startswith("100% ") == fits
+
+
+@pytest.mark.parametrize("body, times", [
+    # 3 s for the notice, 1 s for the version, and 3 s after an error.
+    (b"", [(0, "UPGRADING"), (3, "VERSION"), (4, "FAILED"), (7, "END")]),
+    # A server that is silent for 15 s.
+    (None, [(0, "UPGRADING"), (3, "VERSION"), (19, "FAILED"), (22, "END")]),
+    # 1 s for the message, and 1 s for the restart.
+    (_image(), [(0, "UPGRADING"), (3, "VERSION"), (4, "SUCCESS"), (6, "END")]),
+], ids=["not a firmware", "silent", "success"])
+def test_the_times_of_an_upgrade(body: bytes | None, times: list[tuple[int, str]]) -> None:
+    names = {m5stack_firmware.VERSION_TEXT + "(Manual upgrade)": "VERSION"} | {
+        getattr(m5stack_firmware, f"{name}_TEXT"): name for name in ("UPGRADING", "FAILED", "SUCCESS")
+    }
+
+    async def web(reader, writer) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        if body is None:
+            await asyncio.sleep(16)
+        else:
+            writer.write(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+        writer.close()
+
+    async def main() -> None:
+        sim, now = SimLoop(_noop, profile="m5stack"), asyncio.get_running_loop().time
+        async with await asyncio.start_server(web, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            assert upgrade_firmware(sim, f"http://127.0.0.1:{port}/")
+            start, seen = now(), []
+            while len(seen) < len(times):
+                await asyncio.sleep(0.02)
+                name = names.get(sim.speech_text) if sim.main_task.busy else "END"
+                if name and name not in [known for _, known in seen]:
+                    seen.append((pytest.approx(now() - start, abs=0.15), name))
+            assert times == seen
+
+    run(main())
 
 
 @pytest.mark.parametrize("head", [

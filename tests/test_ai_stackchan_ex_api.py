@@ -355,7 +355,7 @@ def test_the_settings_count_after_the_restart(robot) -> None:
         asked, restarts = clock(), []
         robot.sim.on_reset.append(lambda: restarts.append(clock() - asked))
         assert _parts(await client.post("/config/restart")) == _text("Restarting")
-        assert restarts == [pytest.approx(0.2, abs=0.05)]  # time for the answer to arrive
+        assert restarts == [pytest.approx(0.2, abs=0.03)]  # time for the answer to arrive
         assert (await client.get("/role_get")).status_code == 503
         assert robot.sim.t < started + 5  # it began again
 

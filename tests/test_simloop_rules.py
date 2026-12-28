@@ -276,7 +276,7 @@ def test_the_first_page_that_draws_the_screen_counts() -> None:
 
 
 # -- speech ------------------------------------------------------------------ #
-@pytest.mark.parametrize("text, seconds", [("", 0.6), ("12345", 0.6), ("1234567890", 1.2)])
+@pytest.mark.parametrize("text, seconds", [("", 0.6), ("12345", 0.6), ("1234567890", 1.2), ("あ" * 200, 24)])
 def test_speech_takes_as_long_as_its_text(sim, text, seconds) -> None:
     assert sim.speak(text) == pytest.approx(seconds)
     assert _lasts(sim, lambda: sim.speaking) == pytest.approx(seconds, abs=0.02)

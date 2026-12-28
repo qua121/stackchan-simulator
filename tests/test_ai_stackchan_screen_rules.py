@@ -11,6 +11,7 @@ from virtual_time import run
 
 from stackchan_sim.web import contract
 from stackchan_sim.web.ai_stackchan_screen import MONOLOGUE_TOPICS, Screen
+from stackchan_sim.web.device_memory import DeviceMemory
 from stackchan_sim.web.simloop import SimLoop
 
 BEEP, LOW_BEEP = contract.SOUND_BEEP, contract.SOUND_LOW_BEEP
@@ -199,6 +200,16 @@ def test_registering_a_wake_word() -> None:
         robot.sim.memory.store(wake_word=False)
         await robot.screen.press(contract.AREA_WAKEWORD_VOICE)
         assert not robot.sim.memory["wake_word"]
+
+    _with(scenario)
+
+
+def test_a_registered_wake_word_is_there_after_a_restart(tmp_path) -> None:
+    async def scenario(robot: Robot) -> None:
+        robot.sim.memory = DeviceMemory(tmp_path / "memory.json")
+        await robot.screen.press(contract.AREA_WAKEWORD_NEW)
+        await robot.screen.press(contract.AREA_WAKEWORD_VOICE)
+        assert DeviceMemory(tmp_path / "memory.json")["wake_word"]
 
     _with(scenario)
 

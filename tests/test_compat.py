@@ -6,6 +6,7 @@ import asyncio
 import json
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from virtual_time import run
 
@@ -231,6 +232,19 @@ def test_chat_failure_uses_device_reply(monkeypatch) -> None:
     assert r.status_code == 200  # never 500
     assert "わかりません" in r.text
     assert sim.speech_text == "わかりません"
+
+
+def test_a_failure_is_shown_for_a_second_before_it_is_spoken() -> None:
+    async def broken_backend(_messages: list[dict]) -> str:
+        raise RuntimeError("boom")
+
+    async def scenario() -> float:
+        now = asyncio.get_running_loop().time
+        start = now()
+        await conversation.converse(SimLoop(_noop), broken_backend, "hello")
+        return now() - start
+
+    assert run(scenario()) == pytest.approx(1.0, abs=0.05)
 
 
 def test_chat_tells_an_unreadable_answer_from_a_failure(monkeypatch) -> None:

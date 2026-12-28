@@ -46,6 +46,7 @@ _FRAME_S = 0.06  # length of one packet of the microphone
 _SAMPLE_RATE = 16000
 _DEFAULT_SERVER_AUDIO = (24000, 60)  # sample rate, ms per packet
 _HELLO_TIMEOUT_S = 10.0
+_SILENCE_S = 121.0  # after which a connection counts as lost: more than 120 whole seconds
 _PRESS_INTERVAL_S = 2.0  # presses sooner after an accepted one are ignored
 _MAX_QUEUED_SPEECH = 22  # packets; the device drops more
 _MAX_QUEUED_SOUND = 40  # packets of the microphone while the main task is busy
@@ -122,6 +123,7 @@ class AgentClient:
         self._mouth_moves = False
         self._last_press = float("-inf")
         self._playing_until = 0.0  # when the speech received so far has been played
+        self._last_heard = 0.0  # when the server last sent something
         self._last_sound = float("-inf")  # when a page last sent sound
         self._tasks: set[asyncio.Task] = set()
         self._microphone: asyncio.Task | None = None
@@ -296,7 +298,8 @@ class AgentClient:
                     self._enter(contract.CONVERSATION_ACTIVATING)
                     self._restarted.set()
                 return
-            if self._ws is not None and self._greeted:
+            is_silent = time.perf_counter() - self._last_heard >= _SILENCE_S
+            if self._ws is not None and self._greeted and not is_silent:
                 self._enter(contract.CONVERSATION_LISTENING)
                 return
             self._enter(contract.CONVERSATION_CONNECTING)
@@ -503,6 +506,7 @@ class AgentClient:
         """Handle messages until the connection ends."""
         with contextlib.suppress(WebSocketException):
             async for message in ws:
+                self._last_heard = time.perf_counter()
                 if isinstance(message, bytes):
                     await self._play(self._unpack(message))
                     continue

@@ -431,6 +431,66 @@ def test_parts_at_the_limits() -> None:
     assert Fragments().add(_fragment(0, 1, 1, b"")) == _fragment(0, 1, 1, b"")  # only a header
 
 
+def test_the_next_phone_can_finish_a_message(sim) -> None:
+    """The device keeps the parts when a phone leaves."""
+    app = DanceApp(sim)
+    first, *others = Fragments.split(b'{"yawServo":{"angle":300}}', 15)
+    assert others
+
+    async def scenario() -> None:
+        phone = await _phone(app)
+        await phone.write(MOTION, first)
+        phone.leave()
+        await phone.served
+        phone = await _phone(app)
+        assert sim._motion.yaw.goal != 300
+        for part in others:
+            await phone.write(MOTION, part)
+        assert sim._motion.yaw.goal == 300
+
+    _use(sim, app, scenario)
+
+
+@pytest.mark.parametrize("given, seconds", [(-1, 0.0), (1e300, 1e6), ("1", None), (True, None)])
+def test_how_long_the_colour_takes(sim, monkeypatch, given, seconds) -> None:
+    app, fades = DanceApp(sim), []
+    monkeypatch.setattr(sim, "set_led_fade", lambda side, time: fades.append((side, time)))
+
+    async def scenario() -> None:
+        phone = await _phone(app)
+        await phone.write(RGB, json.dumps({"leftRgbDuration": given}).encode())
+        assert fades == ([] if seconds is None else [(0, seconds)])
+
+    _use(sim, app, scenario)
+
+
+@pytest.mark.parametrize("value, yaw, pitch", [(32767, 1280, 870), (-32768, -1280, 30)])
+def test_a_packet_at_its_limits(sim, value, yaw, pitch) -> None:
+    app = EspNowApp(sim)
+
+    async def scenario() -> None:
+        station = Station(app.serve, 1)
+        station.send(_packet(1, value, value, value))
+        await asyncio.sleep(0.05)
+        assert (sim._motion.yaw.goal, sim._motion.pitch.goal) == (yaw, pitch)
+
+    _use(sim, app, scenario)
+
+
+def test_a_phone_that_leaves_right_after_the_settings() -> None:
+    async def scenario(sim: SimLoop, app: SetupApp) -> None:
+        phone = await _phone(app)
+        await phone.set_wifi(*HOME)
+        phone.leave()
+        await phone.served
+        await asyncio.sleep(0.2)
+        assert (sim.speech_text, sim.setup_id) == ("Verifying...", None)
+        await asyncio.sleep(3)
+        assert sim.wifi_ssid == "home"
+
+    _setup(scenario)
+
+
 def test_movements_that_follow_soon_keep_the_momentum(sim, monkeypatch) -> None:
     app = DanceApp(sim)
     synced = _record_moves(sim, monkeypatch)

@@ -448,6 +448,61 @@ def test_text_for_a_device_reaches_its_apps_even_if_it_is_not_there() -> None:
     play(scenario)
 
 
+def test_an_app_that_calls_two_devices_hangs_up_one_after_the_other() -> None:
+    async def scenario(server: Server) -> None:
+        devices = [await server.device(A), await server.device(B)]
+        app = await server.phone("9" * 12)
+        app.send(to(A, DataType.REQUEST_CALL), to(B, DataType.REQUEST_CALL))
+        for device in devices:
+            assert await device.got() == [encode(DataType.REQUEST_CALL)]
+        ended = []
+        for _ in devices:
+            app.send(encode(DataType.END_CALL))
+            got = [await device.got() for device in devices]
+            ended.append([encode(DataType.END_CALL) in messages for messages in got])
+        assert sorted(ended) == [[False, True], [True, False]]
+
+    play(scenario)
+
+
+def test_a_call_while_the_device_is_away() -> None:
+    async def scenario(server: Server) -> None:
+        device, app = await server.device(), await server.phone(B)
+        other = await server.phone(B, "b")
+        device.leave()
+        await device.got()
+        app.send(to(A, DataType.REQUEST_CALL, b"Ann"))
+        assert await app.got() == []
+        other.send(to(A, DataType.REQUEST_CALL))
+        (busy,) = await other.got()
+        assert busy[0] == DataType.IN_CALL
+        device = await server.device()
+        got = await device.got()
+        assert [message[0] for message in got] == [DataType.TEXT_MESSAGE]  # only that it is back
+
+    play(scenario)
+
+
+def test_a_device_that_was_given_up_begins_without_its_call() -> None:
+    async def scenario(server: Server) -> None:
+        device, app = await server.device(), await server.phone(B)
+        app.send(to(A, DataType.REQUEST_CALL))
+        await device.got()
+        device.send(encode(DataType.ACCEPT_CALL))
+        await device.got()
+        device.leave()
+        for _ in range(7):
+            await asyncio.sleep(5)
+            app.send(encode(DataType.PONG))
+        await app.got()
+        device = await server.device()
+        assert await device.got() == []
+        device.send(PICTURE)
+        assert PICTURE not in await app.got()
+
+    play(scenario)
+
+
 def test_the_photo_goes_to_who_asked_last() -> None:
     async def scenario(server: Server) -> None:
         device, first, second = [

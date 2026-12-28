@@ -122,6 +122,121 @@ def test_argument_errors(device: Device) -> None:
     assert device.rpc("ping")["error"]["code"] == -32601
 
 
+NUMBERS = [
+    ("self.robot.create_reminder", "duration_seconds", 1, 86400, {}),
+    ("self.robot.set_head_angles", "yaw", -9999, 128, {}),
+    ("self.robot.set_head_angles", "pitch", -9999, 90, {}),
+    ("self.robot.set_head_angles", "speed", 100, 1000, {}),
+    ("self.robot.set_led_color", "red", 0, 168, {}),
+    ("self.robot.set_led_color", "green", 0, 168, {}),
+    ("self.robot.set_led_color", "blue", 0, 168, {}),
+    ("self.screen.set_brightness", "brightness", 0, 100, {}),
+    ("self.audio_speaker.set_volume", "volume", 0, 100, {}),
+    ("self.screen.snapshot", "quality", 1, 100, {"url": "nowhere"}),
+]
+
+
+@pytest.mark.parametrize("tool, name, least, most, more", NUMBERS, ids=lambda value: str(value))
+def test_the_range_of_every_number(device, tool, name, least, most, more) -> None:
+    def refusal(value: object) -> str | None:
+        reply = device.rpc("tools/call", {"name": tool, "arguments": {**more, name: value}})
+        error = reply.get("error", {"code": None})
+        return error["message"] if error["code"] == -32602 else None
+
+    for value in (least, most):
+        assert refusal(value) is None
+    assert refusal(least - 1) == f"Property '{name}': value {least - 1} is below minimum {least}"
+    assert refusal(most + 1) == f"Property '{name}': value {most + 1} exceeds maximum {most}"
+    assert refusal(str(most)) == f"Invalid type for argument: {name}"
+
+
+@pytest.mark.parametrize("tool, name, wrong", [
+    ("self.robot.create_reminder", "message", 5),
+    ("self.robot.create_reminder", "repeat", 1),
+    ("self.robot.create_reminder", "repeat", "true"),
+    ("self.robot.stop_reminder", "id", "1"),
+    ("self.screen.set_theme", "theme", 1),
+    ("self.camera.take_photo", "question", 5),
+    ("self.upgrade_firmware", "url", None),
+    ("self.screen.preview_image", "url", []),
+    ("self.assets.set_download_url", "url", {}),
+])
+def test_arguments_of_the_wrong_kind(device, tool, name, wrong) -> None:
+    reply = device.rpc("tools/call", {"name": tool, "arguments": {name: wrong}})
+    assert reply["error"] == {"code": -32602, "message": f"Invalid type for argument: {name}"}
+    assert device.call("get_reminders") == "[]"
+
+
+@pytest.mark.parametrize("tool, name", [
+    ("self.screen.set_theme", "theme"),
+    ("self.camera.take_photo", "question"),
+    ("self.screen.snapshot", "url"),
+    ("self.screen.preview_image", "url"),
+    ("self.assets.set_download_url", "url"),
+])
+def test_arguments_that_may_not_be_left_out(device, tool, name) -> None:
+    reply = device.rpc("tools/call", {"name": tool, "arguments": {}})
+    assert reply["error"]["message"] == f"Missing required argument: {name}"
+
+
+def test_angles_that_the_head_cannot_reach(device: Device) -> None:
+    motion = device.sim._motion
+
+    def goal() -> tuple[float, float]:
+        return motion.yaw.goal, motion.pitch.goal
+
+    device.call("set_head_angles", yaw=128, pitch=90)
+    assert goal() == (1280, 870)
+    device.call("set_head_angles", yaw=-200, pitch=-100)
+    assert goal() == (-1280, 30)
+    device.call("set_head_angles", yaw=-9999, pitch=-9999)  # the same as leaving them out
+    assert goal() == (-1280, 30)
+    device.error("set_head_angles", yaw=10, pitch=91)
+    assert goal() == (-1280, 30)
+
+
+def test_a_reminder_that_does_not_exist_is_stopped_too(device: Device) -> None:
+    device.call("create_reminder", duration_seconds=5)
+    before = device.call("get_reminders")
+    assert device.call("stop_reminder", id=99) == device.call("stop_reminder") == "true"
+    assert device.call("get_reminders") == before
+
+
+def test_the_url_of_the_assets_can_be_taken_back(device: Device) -> None:
+    for url in ("http://x/a.bin", ""):
+        params = {"name": "self.assets.set_download_url", "arguments": {"url": url}}
+        assert "result" in device.rpc("tools/call", params)
+        assert device.sim.memory["assets_url"] == url
+
+
+@pytest.mark.parametrize("wrong", ["true", 1, None, [True]])
+def test_only_true_lists_the_tools_of_the_user(device, wrong) -> None:
+    assert len(device.rpc("tools/list", {"withUserTools": wrong})["result"]["tools"]) == 11
+
+
+def test_the_vision_service_of_the_client(device: Device) -> None:
+    def after(capabilities: object) -> tuple[str, str]:
+        assert "result" in device.rpc("initialize", {"capabilities": capabilities})
+        return device.sim.vision_service
+
+    assert after({"vision": {"url": "http://a", "token": "t"}}) == ("http://a", "t")
+    for nothing in ({}, 5, {"vision": 5}, {"vision": {"url": 5, "token": "x"}}):
+        assert after(nothing) == ("http://a", "t")  # stays
+    assert after({"vision": {"url": "http://b", "token": 5}}) == ("http://b", "")
+
+
+@pytest.mark.parametrize("change, number", [
+    ({"id": "5"}, None), ({"id": True}, None), ({"id": None}, None),
+    ({"params": []}, None), ({"params": None}, None), ({"jsonrpc": "1.0"}, None),
+    ({"method": "notifications/x"}, None), ({"method": 5}, None),
+    ({"id": 3.7}, 3), ({"id": -1}, -1), ({}, 1),
+])
+def test_what_the_device_answers_over_its_own_connection(device, change, number) -> None:
+    message = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"} | change
+    reply = asyncio.run(m5stack_mcp.answer(device.sim, message))
+    assert (reply and reply["id"]) == number
+
+
 def test_led_color_reaches_telemetry(device: Device) -> None:
     device.call("set_led_color", red=168, blue=5)
     assert device.run(0.15)["leds"][0][0] in range(70, 110)  # fades in 0.3 s

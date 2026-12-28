@@ -44,7 +44,7 @@ uv run python scripts/run_pd_demo.py --no-show
 uv run python scripts/run_gaze_demo.py             # ビューア表示
 uv run python scripts/run_gaze_demo.py --headless  # 数値サマリのみ
 
-# テスト
+# テスト（画面のテストは Node.js があるときだけ動きます）
 uv run pytest
 ```
 

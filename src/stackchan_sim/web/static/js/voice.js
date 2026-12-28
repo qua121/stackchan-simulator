@@ -39,12 +39,19 @@ export class Voice {
       this._gain = this._context.createGain();
       this._gain.connect(this._context.destination);
     }
-    if (this._context) this.playing ? this._context.resume() : this._context.suspend();
+    if (!this._context) return;
+    if (this.playing) {
+      this._context.resume();
+    } else {
+      this.stopPlaying(); // 止めておくと、次に有効にしたときに続きが鳴る
+      this._context.suspend();
+    }
   }
 
   play({ opus, sample_rate: rate, volume }) {
     if (!this.playing) return;
     if (!this._decoder || this._decoder.state === 'closed' || rate !== this._rate) {
+      if (this._decoder && this._decoder.state !== 'closed') this._decoder.close();
       this._rate = rate;
       this._decoder = new AudioDecoder({
         output: (data) => this._schedule(data),
@@ -59,6 +66,10 @@ export class Voice {
   }
 
   _schedule(data) {
+    if (!this.playing) { // 復号を待つ間に切られた
+      data.close();
+      return;
+    }
     const buffer = this._context.createBuffer(1, data.numberOfFrames, data.sampleRate);
     data.copyTo(buffer.getChannelData(0), { planeIndex: 0, format: 'f32-planar' });
     data.close();

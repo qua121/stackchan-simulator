@@ -29,6 +29,7 @@ class App:
 
     def __init__(self) -> None:
         self.is_connected = False
+        self.generation = 0
         self.got: list[tuple[int, bytes]] = []
 
     async def run(self) -> None:
@@ -94,6 +95,47 @@ class Remote:
 
     def play(self, scenario: Callable[[Remote], Awaitable[None]]) -> None:
         run(self._main(scenario))
+
+
+# -- values at their limits ---------------------------------------------------------- #
+@pytest.mark.parametrize("servo, goal, spring", [
+    ({"angle": 2**31 - 1}, 1280, (170, 26)),
+    ({"angle": -(2**31)}, -1280, (170, 26)),
+    ({"angle": 100, "spring": {"stiffness": -1, "damping": -1}}, 100, (0, 0)),
+    ({"angle": 100, "spring": {"stiffness": 0}}, 100, (0, 26)),
+    ({"angle": 100, "spring": {"stiffness": 1e9, "damping": 1e9}}, 100, (10_000, 10_000)),
+    ({"angle": 100, "spring": {"stiffness": True, "damping": "9"}}, 100, (170, 26)),
+    ({"angle": 100, "spring": "x"}, 100, (170, 26)),
+])
+def test_a_move_at_its_limits(servo: dict, goal: float, spring: tuple) -> None:
+    async def scenario(remote: Remote) -> None:
+        await remote.send(DataType.CONTROL_MOTION, {"yawServo": servo})
+        yaw = remote.sim._motion.yaw
+        assert (yaw.goal, tuple(yaw._spring.options)) == (goal, spring)
+
+    Remote().play(scenario)
+
+
+@pytest.mark.parametrize("name, answer", [
+    (b"", b""), (b"\xff\xfe", "\ufffd\ufffd".encode()), (b"a\0b", b"a"), ("ねこ".encode(),) * 2,
+])
+def test_unusual_names_of_the_device(name: bytes, answer: bytes) -> None:
+    async def scenario(remote: Remote) -> None:
+        await remote.send(DataType.SET_DEVICE_NAME, name)
+        await remote.send(DataType.GET_DEVICE_NAME)
+        assert remote.messages == [encode(DataType.GET_DEVICE_NAME, answer)]
+
+    Remote().play(scenario)
+
+
+def test_a_caller_without_a_name_rings_too() -> None:
+    async def scenario(remote: Remote) -> None:
+        await remote.send(DataType.REQUEST_CALL)
+        assert remote.shown["call"] == {"caller": "", "accepted": False, "elapsed_s": 0.0}
+        await remote.client.press(ACCEPT)
+        assert remote.shown["call"]["accepted"]
+
+    Remote().play(scenario)
 
 
 # -- the connection ------------------------------------------------------------------ #
@@ -181,8 +223,8 @@ def test_the_queue(server_log) -> None:
         client._put(b"a" * (MAX_MESSAGE - 1), False)
         client._put(b"bc", False)  # together too long
         client._put(b"d", True)
-        assert [(len(data), over_lan) for data, over_lan in client._queue] == [
-            (MAX_MESSAGE - 1, False), (1, True),
+        assert [(len(data), during) for data, during in client._queue] == [
+            (MAX_MESSAGE - 1, None), (1, client._lan.generation),
         ]
         client._queue.clear()
         for i in range(20):

@@ -222,3 +222,99 @@ def test_when_it_connects_again() -> None:
         assert link.at_app[0][14:18] == b"\0\0\0\x01"  # counted anew
 
     Link().play(scenario)
+
+
+class Both:
+    """The device, its server, and an app that it also reaches directly."""
+
+    def __init__(self) -> None:
+        self.apps: list = []
+        self.at_app: list[bytes] = []
+        self.at_server: list = []
+
+    async def _app(self, ws) -> None:
+        self.apps.append(ws)
+        async for message in ws:
+            self.at_app.append(message)
+
+    async def _server(self, ws) -> None:
+        port = self._listening.sockets[0].getsockname()[1]
+        where = json.dumps({"port": port, "ip": ["127.0.0.1"]}).encode()
+        await ws.send(encode_for_server(DataType.APP_LAN_ADDRESS, where))
+        async for message in ws:
+            self.at_server.append(message)
+
+    async def say(self, *commands: tuple[int, bytes]) -> None:
+        for kind, payload in commands:
+            await self.apps[-1].send(encode(kind, payload, 0, 1))
+
+    def play(self, scenario) -> None:
+        async def ignore(_message: dict) -> None:
+            pass
+
+        async def main() -> None:
+            self.sim = SimLoop(ignore, profile="m5stack")
+            async with (
+                serve(self._app, "127.0.0.1", 0) as self._listening,
+                serve(self._server, "127.0.0.1", 0) as servers,
+            ):
+                port = servers.sockets[0].getsockname()[1]
+                self.client = RemoteClient(self.sim, f"http://127.0.0.1:{port}")
+                running = asyncio.create_task(self.client.run())
+                await asyncio.sleep(0.2)
+                self.at_server.clear()
+                try:
+                    await scenario(self)
+                finally:
+                    running.cancel()
+                    await asyncio.gather(running, return_exceptions=True)
+
+        run(main())
+
+
+def test_commands_that_wait_when_the_app_is_lost_are_dropped() -> None:
+    """``markDisconnected`` rejects "already queued controls as soon as the link fails"."""
+
+    async def scenario(both: Both) -> None:
+        sim = both.sim
+        await both.say((DataType.SET_DEVICE_NAME, b"early"))
+        await asyncio.sleep(0.05)
+        await both.say((DataType.SET_DEVICE_NAME, b"late"), (DataType.REQUEST_CALL, b"Ann"))
+        await both.apps[0].close()
+        await asyncio.sleep(0.1)
+        assert (sim.memory["device_name"], sim.caller) == ("early", None)
+        await asyncio.sleep(2)
+        assert len(both.apps) == 2
+        await both.say((DataType.SET_DEVICE_NAME, b"again"))
+        await asyncio.sleep(0.05)
+        assert sim.memory["device_name"] == "again"
+
+    Both().play(scenario)
+
+
+def test_the_app_shows_that_the_line_is_alive() -> None:
+    async def scenario(both: Both) -> None:
+        for _ in range(13):
+            await both.say((DataType.PING, b""))
+            await asyncio.sleep(1)
+        assert both.sim.toast == ""  # though the server is silent
+        await asyncio.sleep(10)
+        assert both.sim.toast == "Heartbeat Timeout"
+
+    Both().play(scenario)
+
+
+def test_the_server_does_not_get_the_answer_to_a_call_of_the_app() -> None:
+    async def scenario(both: Both) -> None:
+        await both.say((DataType.REQUEST_CALL, b"Ann"))
+        await asyncio.sleep(0.05)
+        await both.apps[0].close()
+        await asyncio.sleep(0.05)
+        await both.client.press(contract.AREA_ACCEPT)
+        await asyncio.sleep(0.05)
+        assert both.sim.state_message()["call"]["accepted"]
+        assert both.at_server == []
+        titles = [entry["title"] for entry in both.sim.traffic.entries]
+        assert not any("ACCEPT_CALL" in title for title in titles)
+
+    Both().play(scenario)

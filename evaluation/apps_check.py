@@ -347,7 +347,7 @@ def motion():
         return near(head(d), (300, 400)), head(d)
 
 
-@item(DANCE, "首のばねの指定に従う", "json_helper.cpp update_servo")
+@item(DANCE, "首のばねの指定に従う", "json_helper.cpp update_servo, spring.cpp calc_position")
 def spring():
     with app("dance") as (d, _), Central(d) as c:
         c.write(MOTION, {"yawServo": {"angle": 600, "spring": {"stiffness": 5, "damping": 10}}})
@@ -355,7 +355,8 @@ def spring():
         slow = head(d)[0]
         c.write(MOTION, {"yawServo": {"angle": 601}})
         time.sleep(1.5)
-        return slow < 200 and near(head(d), (601, 450)), (slow, head(d))
+        # 310 after 0.5 s by the formulas of spring.cpp; the default spring is there by then.
+        return 250 < slow < 370 and near(head(d), (601, 450)), (slow, head(d))
 
 
 @item(DANCE, "色の JSON で、左右の LED を 0.3 秒かけて変える", "json_helper.cpp update_neon_light_from_json, neon_light.cpp")

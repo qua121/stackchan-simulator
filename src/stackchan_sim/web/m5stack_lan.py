@@ -113,6 +113,8 @@ class LanLink:
         self._endpoint: tuple[list[str], int] | None = None
         self._announced = asyncio.Event()
         self._ws: ClientConnection | None = None  # while connected
+        #: Changes with each connection and each loss of one.
+        self.generation = 0
         self._session = self._sequence = 0
         self._attempted = 0.0  # when it last connected or failed to
 
@@ -154,6 +156,7 @@ class LanLink:
             self._session = secrets.randbits(63)
             self._sequence = 0
             self._ws = ws
+            self.generation += 1
             try:
                 async for message in ws:
                     if isinstance(message, bytes) and (
@@ -164,6 +167,7 @@ class LanLink:
                 pass
             finally:
                 self._ws = None
+                self.generation += 1
         return True
 
     async def send(self, kind: int, payload: bytes) -> bool:

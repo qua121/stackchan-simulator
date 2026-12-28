@@ -114,6 +114,60 @@ def test_a_restart_ends_the_sound(monkeypatch) -> None:
     Talk().play(scenario)
 
 
+def test_another_hello_during_the_conversation() -> None:
+    """The device keeps the event of it, so the next connection need not wait for one."""
+
+    async def scenario(talk: Talk) -> None:
+        await talk.say({**HELLO, "session_id": "two"})
+        await talk.say(START, STOP)
+        await asyncio.sleep(0.1)
+        assert (talk.sent[-1]["type"], talk.sent[-1]["session_id"]) == ("listen", "two")
+        await talk.press()
+        assert talk.state == IDLE
+        talk.hello = None
+        await talk.press()
+        assert (talk.state, len(talk.lines)) == (LISTENING, 2)
+
+    Talk().play(scenario)
+
+
+def test_speech_that_comes_before_the_hello() -> None:
+    class Hasty(Talk):
+        async def _serve(self, line: ServerConnection) -> None:
+            for message in (START, {"type": "tts", "state": "sentence_start", "text": "やあ"}):
+                await line.send(json.dumps(message))
+            await super()._serve(line)
+
+    async def scenario(talk: Talk) -> None:
+        assert (talk.state, talk.sim.speech_text) == (SPEAKING, "やあ")
+
+    Hasty().play(scenario)
+
+
+def test_the_line_breaks_while_a_tool_works(monkeypatch) -> None:
+    async def slow(_sim: SimLoop, question: str) -> str:
+        await asyncio.sleep(1)
+        return question
+
+    name = "self.camera.take_photo"
+    tool = (slow, "", {"question": {"type": "string"}})
+    monkeypatch.setitem(m5stack_mcp._TOOLS, name, tool)
+    call = {"name": name, "arguments": {"question": "?"}}
+    payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}
+
+    async def scenario(talk: Talk) -> None:
+        await talk.say({"type": "mcp", "payload": payload})
+        talk.lines[-1].transport.abort()
+        await asyncio.sleep(1.3)
+        assert talk.state == IDLE
+        await talk.press()
+        await asyncio.sleep(0.5)
+        assert talk.state == LISTENING
+        assert "mcp" not in [message["type"] for message in talk.sent]
+
+    Talk().play(scenario)
+
+
 # -- the beginning ------------------------------------------------------------------- #
 def test_what_the_device_says_first() -> None:
     async def scenario(talk: Talk) -> None:
@@ -193,6 +247,34 @@ def test_no_hello_of_the_server(hello: dict | None, monkeypatch) -> None:
         assert talk.state == LISTENING and len(talk.lines) == 2
 
     Talk(hello).play(scenario)
+
+
+def test_a_connection_that_was_silent_for_two_minutes_counts_as_lost(monkeypatch) -> None:
+    """``IsTimeout`` compares whole seconds."""
+    monkeypatch.setattr(m5stack_agent, "_HELLO_TIMEOUT_S", 0.5)
+
+    async def idle_but_connected(talk: Talk) -> None:
+        await asyncio.sleep(0.6)
+        talk.hello = HELLO
+        await talk.press()  # the end of the old connection makes it idle again
+        assert (talk.state, len(talk.lines)) == (IDLE, 2)
+
+    async def soon(talk: Talk) -> None:
+        await idle_but_connected(talk)
+        await asyncio.sleep(100)
+        await talk.say({"type": "llm"})  # any message will do
+        await asyncio.sleep(118)
+        await talk.press()
+        assert (talk.state, len(talk.lines)) == (LISTENING, 2)
+
+    async def late(talk: Talk) -> None:
+        await idle_but_connected(talk)
+        await asyncio.sleep(121)
+        await talk.press()
+        assert len(talk.lines) == 3
+
+    for scenario in (soon, late):
+        Talk(None).play(scenario)
 
 
 @pytest.mark.parametrize("audio, rate, frame_s", [

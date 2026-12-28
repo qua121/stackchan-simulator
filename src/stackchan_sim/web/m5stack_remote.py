@@ -157,7 +157,8 @@ class RemoteClient:
         # Not the token for the server: that must not reach other machines.
         self._lan = LanLink(MAC, DEFAULT_TOKEN, self._receive_from_app)
         self._call_over_lan = False  # whether the last call came from the app itself
-        self._queue: list[tuple[bytes | str, bool]] = []  # and whether over the LAN
+        # And for those over the LAN, during which connection (else None).
+        self._queue: list[tuple[bytes | str, int | None]] = []
         self._last_heard = -math.inf  # when a message was last carried out
         self._last_picture = -math.inf
         self._toasts = 0  # shown so far
@@ -235,7 +236,7 @@ class RemoteClient:
         """Keep a message for the next tick, whichever way it came."""
         queued = sum(len(waiting) for waiting, _ in self._queue)
         if len(self._queue) < _MAX_QUEUED and queued + len(data) <= _MAX_QUEUED_BYTES:
-            self._queue.append((data, over_lan))
+            self._queue.append((data, self._lan.generation if over_lan else None))
         else:
             _log.warning("遠隔操作の命令がたまりすぎたため、1つ捨てました")
 
@@ -244,7 +245,10 @@ class RemoteClient:
         while True:
             await asyncio.sleep(_TICK_S)
             messages, self._queue = self._queue, []
-            for data, over_lan in messages:
+            for data, generation in messages:
+                over_lan = generation is not None
+                if over_lan and generation != self._lan.generation:
+                    continue  # like the device, once that connection is lost
                 self._last_heard = time.perf_counter()
                 if isinstance(data, bytes):
                     await self._reply(self._carry_out(data, over_lan), over_lan)

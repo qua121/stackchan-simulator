@@ -264,7 +264,7 @@ class RemoteClient:
             await self._lan.send(reply[0], reply[HEADER_SIZE:])
 
     def _carry_out(self, data: bytes, over_lan: bool) -> bytes | str | None:
-        if data[0] == DataType.REQUEST_CALL:
+        if data[0] == DataType.REQUEST_CALL and len(data) >= HEADER_SIZE:
             self._call_over_lan = over_lan
         try:
             reply = self.handle(data)

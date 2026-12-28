@@ -1,6 +1,6 @@
 import pytest
 
-from stackchan_sim.web.arduino_json import DeserializationError, dumps, loads
+from stackchan_sim.web.arduino_json import DeserializationError, dumps, loads, to_number
 
 
 @pytest.mark.parametrize(
@@ -69,3 +69,53 @@ def test_writes_in_lines() -> None:
     value = {"a": [1, {}], "b": [], "c": {"d": None}}
     lines = ["{", '  "a": [', "    1,", "    {}", "  ],", '  "b": [],', '  "c": {', '    "d": null', "  }", "}"]
     assert dumps(value, pretty=True) == "\r\n".join(lines)
+
+
+@pytest.mark.parametrize(
+    ("text", "written"),
+    [
+        ("1e999", "null"), ("-1e999", "null"),
+        ("0.9999999999", "1"), ("9.9999999999", "10"), ("0.8388607", "0.838861"),
+        ("0.8388609", "0.8388609"), ("99999999999.9", "1e11"), ("12345678901.5", "1.23456789e10"),
+        ("1e39", "1e39"), ("0.00001", "1e-5"), ("0.0", "0"), ("-0.5", "-0.5"), ("1e6", "1000000"),
+        ("1e400000", "null"), ("1.", "1"), ("-.5e0", "-0.5"),
+    ],
+)
+def test_writes_numbers_at_the_limits(text, written) -> None:
+    assert dumps(loads(text)) == written
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("18446744073709551615", 2**64 - 1), ("18446744073709551616", float(2**64)),
+        ("-9223372036854775808", -(2**63)), ("-9223372036854775809", -float(2**63)),
+        ("+5", 5), ("007", 7), ("1e", 1.0), ("1e+", 1.0), (".", 0.0), ("-", None), ("", None),
+        ("1.2.3", None), ("1 ", None), ("0x10", None), ("e5", None), ("١", None),
+    ],
+)
+def test_numbers(text, value) -> None:
+    number = to_number(text)
+    assert number == value and type(number) is type(value)
+    assert to_number("9" * 5000) == float("inf")
+
+
+@pytest.mark.parametrize(
+    ("text", "error"),
+    [
+        ('{"a":1 "b":2}', "InvalidInput"), ("[1 2]", "InvalidInput"), ("{-:1}", "InvalidInput"),
+        ('"\\x"', "InvalidInput"), ("trap", "InvalidInput"), ("{", "IncompleteInput"),
+        ('{"a"', "IncompleteInput"), ('{"a":', "IncompleteInput"), ("[", "IncompleteInput"),
+        ('"\\u12', "IncompleteInput"), ("1" * 64, "InvalidInput"), ("\0 1", "EmptyInput"),
+    ],
+)
+def test_more_errors(text, error) -> None:
+    with pytest.raises(DeserializationError, match=f"^{error}$"):
+        loads(text)
+
+
+def test_writes_texts() -> None:
+    text = 'a"\\/\b\f\n\r\t\0\x01\x7f猫'
+    assert dumps(text) == '"a\\"\\\\/\\b\\f\\n\\r\\t\\u0000\x01\x7f猫"'
+    assert dumps({"a": [True, None, 1, "b"]}) == '{"a":[true,null,1,"b"]}'
+    assert loads(dumps(text)) == text

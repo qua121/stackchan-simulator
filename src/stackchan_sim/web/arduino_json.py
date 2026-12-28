@@ -98,6 +98,8 @@ def _write_float(value: float) -> str:
     if value >= 1e7 or 0 < value <= 1e-5:
         digits, _, power = f"{value:.17e}".partition("e")
         value, exponent = float(digits), int(power)
+        if value >= 10:  # 1e39 is 9.99…e38, which is rounded here
+            value, exponent = 1.0, exponent + 1
     whole = int(value)
     places -= len(str(whole)) - 1
     scale = 10**places
@@ -128,14 +130,11 @@ def _as_single(value: float) -> float | None:
             if abs(power) >> bit & 1:
                 single = _single(single * _single(10.0 ** math.copysign(1 << bit, power)))
         return single
-    try:
-        return value if _single(value) == value else None
-    except OverflowError:
-        return None
+    return value if _single(value) == value else None
 
 
 def _single(value: float) -> float:
-    """The nearest number with 32 bits."""
+    """The nearest number with 32 bits, infinite if there is none."""
     return struct.unpack("f", struct.pack("f", value))[0]
 
 

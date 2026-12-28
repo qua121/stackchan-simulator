@@ -175,7 +175,7 @@ class Reactions:
         if self._shake_ends is None:
             self._body.avatar.dizzy = True
             self.face_forward()
-            self._next_mouth = t
+            self._next_mouth = max(self._next_mouth, t)
         self._shake_ends = t + _SHAKE_S
 
     def face_forward(self) -> None:

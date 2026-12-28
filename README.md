@@ -58,7 +58,6 @@ macOS では、ビューアを開く2つ（`run_gui_manual.py` と、`--headless
 |---|---|
 | `--profile {report,m5stack,rt,cad}`（機体構成） | `run_web_dashboard.py`、`run_device_emulator.py`、`run_gui_manual.py` |
 | `--servo {SCS0009,SG90,RS304MD,XL330-M288-T}`（サーボ） | `run_gui_manual.py`、`run_pd_demo.py`、`run_gaze_demo.py`（ダッシュボードでは画面で選びます） |
-
 | `--app`、`--server-url`、`--chat-url`、`--chat-config-url`（製品版のアプリと接続） | `run_web_dashboard.py` |
 | `--firmware`、`--speed`、`--like-device`、`--no-idle-motion` | `run_device_emulator.py` |
 | `--camera`、`--no-browser`、`--no-memory` | 上の2つの両方 |
@@ -498,8 +497,8 @@ curl -H "Content-Type: text/plain" --data "あなたは猫です" "http://127.0.
 実機が LLM の応答を読み込む領域は 2000 バイトしかないため、日本語でおよそ300字を超える答えは
 「エラーです」になります。シミュレータも同じにしています。長い答えが返るときは、役割に
 「短く答えて」などと書いてください。
-役割と履歴を合わせた送る側の領域も 10240 バイトで、入りきらない文は、エラーなしで空になります。役割は
-日本語でおよそ3300字までにしてください。
+役割と履歴を合わせた送る側の領域も 10240 バイトで、入りきらない文は、エラーなしで空になります。日本語なら、
+役割と最近の会話 (最大で10文) を合わせておよそ3000字です。役割は2000字までを目安にしてください。
 
 各ルートと `/face` のインデックス→表情の対応は、AI_StackChan2 の公開実装を
 **参考に**、互換性確認のため本プロジェクトで**独自実装**したものです（実機の

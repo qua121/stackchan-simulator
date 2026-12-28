@@ -167,6 +167,28 @@ def test_an_answer_with_neither_text_nor_a_function(answer, says) -> None:
     _use(scenario, llm)
 
 
+@pytest.mark.parametrize(
+    "answer, reason",
+    [
+        ("", "応答が空です"),
+        ("<html>", "応答が JSON ではありません"),
+        ('{"choices": []}', "応答に文も関数もありません"),
+        (_calls("get_volume", "{"), "関数の引数が JSON ではありません"),
+        ((500, "x"), "HTTP 500 が返りました: http://llm.invalid"),
+        (httpx.InvalidURL("Invalid port: 'my-password'"), "LLM サーバーの住所が正しくありません"),
+        (_says("a"), None),
+        (_calls("get_volume"), None),
+    ],
+)
+def test_the_reason_of_a_failure_is_told(answer, reason) -> None:
+    async def scenario(device: Device) -> None:
+        await device.robot.chat("x")
+        told = [e["response"] for e in device.sim.traffic.entries if e["channel"] == "llm"]
+        assert told == ([reason] if reason else [])
+
+    _use(scenario, Llm(answer, _says("b")))
+
+
 def test_a_text_goes_before_a_function() -> None:
     message = {"content": "", "function_call": {"name": "set_volume", "arguments": '{"volume":1}'}}
 
@@ -314,7 +336,7 @@ def test_a_function_of_the_developer_as_the_llm(failure, says) -> None:
         await device.robot.chat("x")
         assert device.spoken == ([says] if says else [])
         failed = [e["title"] for e in device.sim.traffic.entries if not e["ok"]]
-        assert failed == (["エラー"] if says == UNKNOWN else [])
+        assert failed == (["エラー"] if says else [])
 
     _use(scenario, chat)
 

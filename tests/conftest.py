@@ -1,3 +1,4 @@
+import logging
 import random
 import sys
 from pathlib import Path
@@ -18,6 +19,16 @@ def _same_chance_each_time(monkeypatch: pytest.MonkeyPatch) -> None:
     fail by chance."""
     random.seed(1)
     monkeypatch.setattr(random, "Random", _SameEachTime)
+
+
+@pytest.fixture
+def server_log(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> pytest.LogCaptureFixture:
+    """What goes to the terminal, also after another test has started a server."""
+    monkeypatch.setattr(logging.getLogger("uvicorn"), "propagate", True)
+    caplog.set_level("INFO", logger="uvicorn.error")
+    return caplog
 
 
 def pytest_make_parametrize_id(val: object) -> str | None:

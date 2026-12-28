@@ -38,7 +38,7 @@ from .m5stack_lan import LanLink, parse_endpoint, send_in_time
 from .m5stack_pictures import MAC
 from .proxy import proxy_for
 from .simloop import SimLoop
-from .traffic import CHANNEL_REMOTE, Body
+from .traffic import CHANNEL_REMOTE, Body, public_text, public_url
 
 # The server's logger, so that messages appear in the same console output.
 _log = logging.getLogger("uvicorn.error")
@@ -177,13 +177,14 @@ class RemoteClient:
                 try:
                     await self._session()
                 except (OSError, ValueError, WebSocketException) as exc:  # ValueError: address
-                    _log.warning("遠隔操作サーバーとの接続が切れています: %s", exc)
+                    reason = public_text(str(exc), websocket_url(self._server_url))
+                    _log.warning("遠隔操作サーバーとの接続が切れています: %s", reason)
                     if self._connected is not False:  # not on every retry
                         self._connected = False
                         self._sim.traffic.add(
                             CHANNEL_REMOTE,
                             "サーバーとの接続が切れています",
-                            response=str(exc),
+                            response=reason,
                             ok=False,
                         )
                 # Counted from the last attempt, not from the loss of the connection.
@@ -207,7 +208,7 @@ class RemoteClient:
         finally:
             self._last_attempt = time.perf_counter()
         async with connection as ws:
-            _log.info("遠隔操作サーバーに接続しました: %s", self._server_url)
+            _log.info("遠隔操作サーバーに接続しました: %s", public_url(self._server_url))
             hello = '{"type":"hello", "msg":"Hello from StackChan!"}'
             await ws.send(hello)
             self._connected = True

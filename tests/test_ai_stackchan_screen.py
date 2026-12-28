@@ -265,3 +265,97 @@ def test_only_the_speech_of_ai_stackchan2_fails() -> None:
         sim.speech_fails = True
         sim.speak("こんにちは", waits=True)
         assert sim.speaking and not sim.speech_stuck
+
+
+def test_the_wake_word_sleeps_after_speech_that_failed(sim) -> None:
+    """main.cpp sets mode = 0 before it asks for the sound, and only its end restores it."""
+
+    async def scenario() -> None:
+        screen = Screen(sim, None)
+        sim.memory.store(wake_word=True)
+        await screen.press(contract.AREA_WAKEWORD)
+        sim.speech_fails = True
+        sim.speak("a")  # /speech leaves it on
+        listening = asyncio.create_task(screen.press(contract.AREA_WAKEWORD_VOICE))
+        while not sim.listening:
+            await asyncio.sleep(0.001)
+        await screen.hear("")
+        await listening
+
+        await screen.press(contract.AREA_BATTERY)
+        await screen.press(contract.AREA_WAKEWORD_VOICE)
+        assert sim.speech_text != ai_stackchan_screen.LISTENING_TEXT and not sim.occupied
+        pressing = asyncio.create_task(screen.press(contract.AREA_WAKEWORD))
+        while not sim.speech_text:
+            await asyncio.sleep(0.001)
+        assert sim.speech_text == ai_stackchan_screen.WAKE_WORD_ON_TEXT
+        await pressing
+        listening = asyncio.create_task(screen.press(contract.AREA_WAKEWORD_VOICE))
+        await asyncio.sleep(0.05)
+        assert sim.listening
+        await screen.hear("")
+        await listening
+
+    run(scenario())
+
+
+def test_the_wake_word_is_back_after_the_next_speech(sim) -> None:
+    async def scenario() -> None:
+        screen = Screen(sim, None)
+        sim.memory.store(wake_word=True)
+        await screen.press(contract.AREA_WAKEWORD)
+        sim.speech_fails = True
+        await screen.press(contract.AREA_BATTERY)
+        sim.speech_fails = False
+        sim.speak("a")
+        task = asyncio.create_task(sim.run())
+        await asyncio.sleep(0.01)
+        await sim.wait_until_silent()
+        assert not sim.speech_stuck
+        listening = asyncio.create_task(screen.press(contract.AREA_WAKEWORD_VOICE))
+        await asyncio.sleep(0.05)
+        assert sim.listening
+        await screen.hear("")
+        await listening
+        task.cancel()
+
+    run(scenario())
+
+
+def test_speech_that_failed_cancels_registering_a_wake_word(sim) -> None:
+    async def scenario() -> None:
+        screen = Screen(sim, None)
+        await screen.press(contract.AREA_WAKEWORD_NEW)
+        sim.speech_fails = True
+        await screen.press(contract.AREA_BATTERY)
+        await screen.press(contract.AREA_WAKEWORD_VOICE)
+        assert not sim.memory["wake_word"]
+
+    run(scenario())
+
+
+def test_speech_that_fails_lets_the_earlier_one_end(sim) -> None:
+    """Voicevox_tts returns before it touches the sound that is playing."""
+
+    async def scenario() -> None:
+        screen = Screen(sim, None)
+        sim.speak("あ" * 30)
+        sim.speech_fails = True
+        await screen.press(contract.AREA_BATTERY)
+        assert sim.speaking and sim.speech_stuck
+        task = asyncio.create_task(sim.run())
+        await asyncio.sleep(0.01)
+        await sim.wait_until_silent()
+        assert not sim.speech_stuck
+        assert sim.expression == contract.EXPRESSION_NEUTRAL
+        task.cancel()
+
+    run(scenario())
+
+
+def test_the_official_product_does_not_keep_the_stuck_speech(sim) -> None:
+    sim.speech_fails = True
+    sim.speak("a", waits=True)
+    assert sim.speech_stuck
+    sim.set_profile("m5stack")
+    assert not sim.speech_stuck

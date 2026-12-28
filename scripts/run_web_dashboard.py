@@ -35,6 +35,7 @@ from stackchan_sim.web.m5stack_camera import Camera
 from stackchan_sim.web.m5stack_remote import RemoteClient
 from stackchan_sim.web.server import ConnectionManager, create_app
 from stackchan_sim.web.simloop import SimLoop
+from stackchan_sim.web.traffic import public_url
 
 
 #: Where the robot's settings are kept between runs (not under version control).
@@ -56,7 +57,7 @@ def _wifi_network(
 
 def _check_address(ap: argparse.ArgumentParser, option: str, url: str | None, *schemes: str) -> None:
     if url is not None and not url.lower().startswith(tuple(f"{s}://" for s in schemes)):
-        ap.error(f"{option} は {' か '.join(f'{s}://' for s in schemes)} で始めてください: {url}")
+        ap.error(f"{option} は {' か '.join(f'{s}://' for s in schemes)} で始めてください: {public_url(url)}")
 
 
 def _warn_unused(args: argparse.Namespace, profile: str) -> None:

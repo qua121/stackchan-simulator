@@ -366,3 +366,18 @@ def test_the_llm_can_ask_for_the_wake_word_on_the_first_page() -> None:
         assert device.robot.wake_word_tools == set()
 
     _use(scenario)
+
+
+def test_a_reset_while_the_page_turns() -> None:
+    async def scenario(device: Device) -> None:
+        turning = asyncio.create_task(device.screen.press(NEXT))
+        await asyncio.sleep(0.1)
+        assert device.sim.page_turn == 1
+        device.sim.reset()
+        assert device.sim.page_turn == 0
+        await turning
+        await asyncio.sleep(0.1)
+        assert (device.sim.page, device.sim.panel) == (contract.PAGE_TALK, "")
+        assert device.sim.speech_text == START
+
+    _use(scenario)

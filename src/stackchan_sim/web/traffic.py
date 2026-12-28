@@ -28,6 +28,8 @@ _API_KEY = re.compile(
 # Settings of AI_StackChan_Ex; the answer to a GET holds the keys too.
 _SETTINGS_PATH = "/config"
 
+_URL = re.compile(r"\b[a-z][a-z0-9+.-]*:/+[^\s'\"<>]+", re.IGNORECASE)
+
 CHANNEL_HTTP = "http"
 CHANNEL_MCP = "mcp"
 CHANNEL_REMOTE = "remote"
@@ -42,8 +44,17 @@ def public_url(url: str) -> str:
         parts = urlsplit(url)
     except ValueError:
         return "***"
+    if "@" in parts.path + parts.query + parts.fragment:
+        return "***"  # not written as a URL should be: a password may be anywhere
     host = parts.netloc.rpartition("@")[2]
     return parts._replace(netloc=host, query="***" if parts.query else "", fragment="").geturl()
+
+
+def public_text(text: str, url: str = "") -> str:
+    """``text`` with only the :func:`public_url` of ``url`` and of all others in it."""
+    if url:
+        text = text.replace(url, public_url(url))
+    return _URL.sub(lambda match: public_url(match[0]), text)
 
 
 class TrafficLog:

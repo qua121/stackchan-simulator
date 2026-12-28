@@ -459,3 +459,30 @@ def test_messages_that_arrive_at_once_are_dropped_when_too_many(sim) -> None:
             await asyncio.gather(task, return_exceptions=True)
 
     run(scenario())
+
+
+def test_the_password_of_the_server_is_not_logged(sim, server_log) -> None:
+    async def scenario() -> None:
+        connected = asyncio.Event()
+
+        async def server(ws) -> None:
+            connected.set()
+            await ws.wait_closed()
+
+        async def client(url: str) -> None:
+            task = asyncio.create_task(RemoteClient(sim, url).run())
+            await asyncio.sleep(1)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+        async with serve(server, "127.0.0.1", 0) as listening:
+            port = listening.sockets[0].getsockname()[1]
+            await client(f"http://me:my-password@127.0.0.1:{port}")
+            assert connected.is_set()
+        await client("http://me:my-password@/")
+        await client("me:my-password@127.0.0.1")
+
+    run(scenario())
+    assert any("接続しました" in r.getMessage() for r in server_log.records)
+    assert any(not e["ok"] for e in sim.traffic.entries)
+    assert "my-" not in server_log.text + str(sim.traffic.entries)

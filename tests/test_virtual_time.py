@@ -49,6 +49,31 @@ def test_a_message_arrives_before_the_time_goes_on() -> None:
     run(scenario())
 
 
+def test_a_connection_that_is_silent_is_not_waited_for() -> None:
+    async def scenario() -> None:
+        async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            while data := await reader.read(9):
+                writer.write(data)
+            writer.close()
+
+        async with await asyncio.start_server(answer, "127.0.0.1", 0) as server:
+            address = server.sockets[0].getsockname()
+            reader, writer = await asyncio.open_connection(*address)
+            for _ in range(3):
+                for _ in range(3000):
+                    await asyncio.sleep(0.01)
+                start = time.perf_counter()
+                writer.write(b"x")  # it still arrives before the time goes on
+                assert await reader.read(9) == b"x"
+                assert time.perf_counter() == start
+            writer.close()
+            assert await reader.read() == b"" and time.perf_counter() == start
+
+    real = time.perf_counter()
+    run(scenario())
+    assert time.perf_counter() - real < 8  # else more than 18 s
+
+
 def test_work_in_a_thread_is_waited_for(recwarn) -> None:
     pause = time.sleep
 

@@ -10,7 +10,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
-from .. import contract
+from .. import arduino_json, contract
 
 if TYPE_CHECKING:
     from .robot import Robot
@@ -102,10 +102,7 @@ LIVE_FUNCTIONS.insert(
 def _int(value: Any) -> int:
     """A value as a 32-bit integer; 0 if it is none."""
     if isinstance(value, str):
-        try:
-            value = float(value)
-        except ValueError:
-            return 0
+        value = arduino_json.to_number(value)
     if not isinstance(value, (int, float)) or not -(2**31) <= value < 2**31:
         return 0
     return int(value)
@@ -120,7 +117,10 @@ def _update_memory(robot: Robot, args: dict) -> str:
 
 
 def _set_expression(robot: Robot, args: dict) -> str:
-    name = str(args.get("expression")).lower()
+    name = args.get("expression")
+    if not isinstance(name, str):
+        return "Avatar expression is missing."
+    name = name.lower()
     if name not in contract.EXPRESSION_BY_INDEX:
         return f"Unknown avatar expression: {name}"
     robot.sim.set_expression(contract.EXPRESSION_BY_INDEX.index(name))

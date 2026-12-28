@@ -19,7 +19,7 @@ _ESCAPES = {
 }
 _NAME = re.compile(r"[0-9_`A-Za-z]+")
 _NUMBER_CHARS = re.compile(r"[-+.0-9eE]{0,63}")
-_NUMBER = re.compile(r"[-+]?(?:\d+(\.\d*)?|(\.\d*))([eE][-+]?\d*)?")
+_NUMBER = re.compile(r"[-+]?(?:\d+(\.\d*)?|(\.\d*))([eE][-+]?\d*)?", re.ASCII)
 # Of the control characters without a short notation, only the zero byte is escaped.
 _WRITTEN_ESCAPE = re.compile(r"\\(?:u(?!0000)([0-9a-f]{4})|.)")
 _MAX_SINGLE_DIGITS, _MAX_SINGLE_POWER = 2**23 - 1, 38  # of 10, without a point
@@ -39,6 +39,22 @@ def loads(text: str, nesting_limit: int = 100) -> Any:
     if isinstance(value, float) and parser.current:
         raise DeserializationError("InvalidInput")
     return value
+
+
+def to_number(text: str) -> int | float | None:
+    """The number that is all of ``text``, or None if it is no number."""
+    match = _NUMBER.fullmatch(text)
+    if match is None:
+        return None
+    if any(match.groups()):
+        mantissa, _, exponent = text.lower().partition("e")
+        mantissa = "0" if mantissa.strip("+-") == "." else mantissa
+        exponent = exponent if exponent.strip("+-") else "0"
+        return float(f"{mantissa}e{exponent}")
+    if len(text) > 4000:  # int() refuses very long ones
+        return float(text)
+    number = int(text)
+    return number if -(2**63) <= number < 2**64 else float(number)
 
 
 def dumps(value: Any, pretty: bool = False) -> str:
@@ -208,16 +224,10 @@ class _Parser:
     def _number(self) -> int | float:
         digits = _NUMBER_CHARS.match(self._text, self._pos).group()
         self._pos += len(digits)
-        match = _NUMBER.fullmatch(digits)
-        if match is None:
+        number = to_number(digits)
+        if number is None:
             raise DeserializationError("InvalidInput")
-        if any(match.groups()):
-            mantissa, _, exponent = digits.lower().partition("e")
-            mantissa = "0" if mantissa.strip("+-") == "." else mantissa
-            exponent = exponent if exponent.strip("+-") else "0"
-            return float(f"{mantissa}e{exponent}")
-        number = int(digits)
-        return number if -(2**63) <= number < 2**64 else float(number)
+        return number
 
     def _string(self) -> str:
         quote = self.current

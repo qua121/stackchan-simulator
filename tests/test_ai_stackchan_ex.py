@@ -164,6 +164,7 @@ def test_the_code_stays_on_the_next_page(robot) -> None:
         ("RT_DYN_XL330", (180, 5), (0, 3), (0, 3)),
         ("DYN_XL330", (190, 270), (0, 0), (10, 0)),
         ("SCS", (400, 40000), (0, 0), (150, -150)),  # 0-300 deg; not 16 bits: 0
+        ("SCS", (5, 150), (-10, 0), (-150, 0)),
     ],
 )
 def test_saved_centre_shifts_the_head_from_the_next_start(

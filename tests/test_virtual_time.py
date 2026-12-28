@@ -22,6 +22,16 @@ def test_sleeping_takes_no_time_but_is_exact() -> None:
     assert time.perf_counter() - real < 5  # the true clock is back
 
 
+def test_without_connections_nothing_is_waited_for() -> None:
+    async def scenario() -> None:
+        for _ in range(10_000):
+            await asyncio.sleep(0.01)
+
+    real = time.perf_counter()
+    run(scenario())
+    assert time.perf_counter() - real < 8  # else more than 10 s
+
+
 def test_a_message_arrives_before_the_time_goes_on() -> None:
     async def scenario() -> None:
         async def echo(ws) -> None:
@@ -39,7 +49,7 @@ def test_a_message_arrives_before_the_time_goes_on() -> None:
     run(scenario())
 
 
-def test_work_in_a_thread_is_waited_for() -> None:
+def test_work_in_a_thread_is_waited_for(recwarn) -> None:
     pause = time.sleep
 
     async def scenario() -> None:
@@ -47,6 +57,7 @@ def test_work_in_a_thread_is_waited_for() -> None:
             assert await asyncio.to_thread(lambda: pause(0.05) or "done") == "done"
 
     run(scenario())
+    assert [str(warning.message) for warning in recwarn] == []  # also at the end
 
 
 def test_errors_and_time_limits_get_through() -> None:

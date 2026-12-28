@@ -11,7 +11,7 @@ import json
 import re
 import time
 from collections import deque
-from urllib.parse import unquote_plus
+from urllib.parse import unquote_plus, urlsplit
 
 CAPACITY = 200  # entries kept
 _MAX_BODY = 4000  # bytes kept of each body
@@ -33,6 +33,17 @@ CHANNEL_MCP = "mcp"
 CHANNEL_REMOTE = "remote"
 CHANNEL_AGENT = "agent"
 CHANNEL_RADIO = "radio"
+CHANNEL_LLM = "llm"  # only its failures
+
+
+def public_url(url: str) -> str:
+    """``url`` without what may be a secret: the user, the password and the query."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "***"
+    host = parts.netloc.rpartition("@")[2]
+    return parts._replace(netloc=host, query="***" if parts.query else "", fragment="").geturl()
 
 
 class TrafficLog:

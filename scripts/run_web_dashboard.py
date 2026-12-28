@@ -44,12 +44,35 @@ MEMORY_FILE = Path(__file__).resolve().parents[1] / "artifacts" / "device_memory
 def _wifi_network(
     ap: argparse.ArgumentParser, ssid: str, password: str = "", fault: str | None = None, *more: str
 ) -> m5stack_wifi.WifiNetwork:
+    if more:
+        ap.error("--wifi は、名前、パスワード、不具合の順に3つまでです")
     network = m5stack_wifi.WifiNetwork(
         ssid, password, int(fault) if fault and fault.isdecimal() else fault
     )
-    if more or network.fault not in (None, *m5stack_wifi.FAULTS, *m5stack_wifi.REASONS):
-        ap.error("--wifi は、名前、パスワード、不具合の順に3つまでです")
+    if network.fault not in (None, *m5stack_wifi.FAULTS, *m5stack_wifi.REASONS):
+        ap.error(f"--wifi の不具合は {'、'.join(m5stack_wifi.FAULTS)} か 1〜255 の番号です: {fault}")
     return network
+
+
+def _check_address(ap: argparse.ArgumentParser, option: str, url: str | None, *schemes: str) -> None:
+    if url is not None and not url.lower().startswith(tuple(f"{s}://" for s in schemes)):
+        ap.error(f"{option} は {' か '.join(f'{s}://' for s in schemes)} で始めてください: {url}")
+
+
+def _warn_unused(args: argparse.Namespace, profile: str) -> None:
+    """Say which options have no effect in this combination."""
+    espnow = (args.espnow_role, args.espnow_channel, args.espnow_id)
+    unused = {
+        "--wifi は --app setup": args.wifi and args.app != contract.APP_SETUP,
+        "--espnow-role、--espnow-channel、--espnow-id は --app espnow":
+            espnow != (contract.ESPNOW_RECEIVER, 1, 1) and args.app != contract.APP_ESPNOW,
+        "--chat-token は --chat-url か --chat-config-url":
+            args.chat_token and not (args.chat_url or args.chat_config_url),
+        "--camera は --profile m5stack": args.camera and profile != "m5stack",
+    }
+    for text, is_unused in unused.items():
+        if is_unused:
+            print(f"注意: {text} と一緒に使います。今の指定では効きません。")
 
 
 def main() -> None:
@@ -103,6 +126,13 @@ def main() -> None:
     args = ap.parse_args()
     if args.espnow_role == contract.ESPNOW_RECEIVER and args.espnow_id == 0:
         ap.error("受ける側の --espnow-id は 1〜254 です")
+    _check_address(ap, "--server-url", args.server_url, "http", "https", "ws", "wss")
+    _check_address(ap, "--chat-url", args.chat_url, "ws", "wss")
+    _check_address(ap, "--chat-config-url", args.chat_config_url, "http", "https")
+    profile = args.profile or (
+        "m5stack" if args.server_url or args.chat_url or args.chat_config_url or args.app else "report"
+    )
+    _warn_unused(args, profile)
     networks = [_wifi_network(ap, *values) for values in args.wifi or []]
     if args.app == contract.APP_SETUP and not networks:
         networks = [m5stack_wifi.WifiNetwork("stackchan-test", "password")]
@@ -126,9 +156,6 @@ def main() -> None:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
 
     manager = ConnectionManager()
-    profile = args.profile or (
-        "m5stack" if args.server_url or args.chat_url or args.chat_config_url or args.app else "report"
-    )
     memory = DeviceMemory(None if args.no_memory else args.memory_file)
     sim = SimLoop(manager.broadcast, profile=profile, memory=memory)
     sim.camera = camera

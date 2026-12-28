@@ -21,6 +21,9 @@ wheels/
 /artifacts/*
 !/artifacts/.gitkeep
 
+# Warnings that MuJoCo writes into the current directory
+MUJOCO_LOG.TXT
+
 # Local (personal) Claude settings — shared settings live in settings.json
 .claude/settings.local.json
 

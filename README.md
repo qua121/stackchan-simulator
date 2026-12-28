@@ -20,6 +20,8 @@ MuJoCo 動力学シミュレータです。2 自由度（パン／チルト）�
 インストールされます。
 
 ```sh
+git clone https://github.com/qua121/stackchan-simulator.git
+cd stackchan-simulator
 uv sync
 ```
 
@@ -57,6 +59,10 @@ macOS では、ビューアを開く2つ（`run_gui_manual.py` と、`--headless
 | `--profile {report,m5stack,rt,cad}`（機体構成） | `run_web_dashboard.py`、`run_device_emulator.py`、`run_gui_manual.py` |
 | `--servo {SCS0009,SG90,RS304MD,XL330-M288-T}`（サーボ） | `run_gui_manual.py`、`run_pd_demo.py`、`run_gaze_demo.py`（ダッシュボードでは画面で選びます） |
 
+| `--app`、`--server-url`、`--chat-url`、`--chat-config-url`（製品版のアプリと接続） | `run_web_dashboard.py` |
+| `--firmware`、`--speed`、`--like-device`、`--no-idle-motion` | `run_device_emulator.py` |
+| `--camera`、`--no-browser`、`--no-memory` | 上の2つの両方 |
+
 ほかのオプションは `--help` で確認できます。ポートがほかのプログラムに使われているときは、`--port` で
 変えられます。`run_device_emulator.py` では、`--port` が互換 API、`--dashboard-port` がダッシュボードの
 ポートです。
@@ -72,12 +78,12 @@ macOS では、ビューアを開く2つ（`run_gui_manual.py` と、`--headless
 - 注視 IK ターゲティング（ターゲットをクリック／ドラッグして頭部に追従させる）
 - サーボのストール（停動）限界を基準としたトルクゲージ付きのライブテレメトリ
 - PD ゲイン（kp／kv）の調整
-- セッションの録画・再生と CSV エクスポート
+- セッションの録画・再生と CSV エクスポート（`pan`、`tilt` などの角度はラジアン、`gaze_err` だけは度）
 - 通信ログ（外部のアプリが送った内容と、返した応答を確認できる）
 
 通信ログには、AI_StackChan2 互換 API、MCP ツール（`/mcp`）、遠隔操作サーバー、
 無線の代わりの接続との通信が新しい順に並び、項目を押すと内容を表示します。最新の200件を保持し、
-`/api/traffic.json` から取り出せます。本文は先頭の4,000バイトまでで、API キーの設定
+`/api/traffic.json` から取り出せます（こちらは古い順）。本文は先頭の4,000バイトまでで、API キーの設定
 （`/apikey_set`）の内容と、遠隔操作の接続確認（PING）は記録しません。本体が
 読まずに応答した本文は空欄になります。ログには会話の
 内容も残るため、書き出したファイルを人に渡すときは中身を確認してください。
@@ -492,6 +498,8 @@ curl -H "Content-Type: text/plain" --data "あなたは猫です" "http://127.0.
 実機が LLM の応答を読み込む領域は 2000 バイトしかないため、日本語でおよそ300字を超える答えは
 「エラーです」になります。シミュレータも同じにしています。長い答えが返るときは、役割に
 「短く答えて」などと書いてください。
+役割と履歴を合わせた送る側の領域も 10240 バイトで、入りきらない文は、エラーなしで空になります。役割は
+日本語でおよそ3300字までにしてください。
 
 各ルートと `/face` のインデックス→表情の対応は、AI_StackChan2 の公開実装を
 **参考に**、互換性確認のため本プロジェクトで**独自実装**したものです（実機の
@@ -512,6 +520,10 @@ export STACKCHAN_LLM_BASE_URL="http://localhost:3001"
 export STACKCHAN_LLM_API_KEY="..."
 export STACKCHAN_LLM_MODEL="gpt-4o-mini"
 ```
+
+URL の終わりに `/v1` は付けません（`/v1/chat/completions` を足して送ります）。鍵がないと LLM を使わず、
+入力をそのまま返します。鍵の要らないサーバーでも、何か値を入れてください。答えが「わかりません」や
+「エラーです」になる理由は、端末と通信ログに出ます。
 
 #### 不便な動きも実機に合わせる
 
@@ -655,8 +667,17 @@ def test_greeting(stackchan):
 pytest を使わない場合は、`with Emulator() as stackchan:`
 （`from stackchan_sim.emulator import Emulator`）で同じものが使えます。MCP ツールの URL は
 `stackchan.mcp_url` です。会話（`/chat` など）は、環境変数に LLM の設定があっても入力をそのまま返します。
-応答を決めたいときは、`chat_backend` に関数を渡してください。首の角度はシミュレータの
-向きで、製品版の yaw とは左右の符号が逆です（`pan_deg = -yaw`）。
+応答を決めたいときは、`chat_backend` に関数を渡してください（`async def` でも使えます）。
+
+```python
+def answer(messages):  # {"role": ..., "content": ...} の一覧。最後が今の質問
+    return "はい、" + messages[-1]["content"]
+
+with Emulator(chat_backend=answer) as stackchan: ...
+```
+
+首の角度はシミュレータの向きで、製品版の yaw とは左右の符号が逆です（`pan_deg = -yaw`）。
+使える引数の一覧は `help(Emulator)` で確認できます。
 
 ## 顔表示・音声・AI コンポーネント
 

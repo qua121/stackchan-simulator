@@ -69,7 +69,7 @@ def test_chat_without_an_llm_crashes_the_device(stackchan) -> None:
 
 
 def test_unknown_firmware() -> None:
-    with pytest.raises(ValueError, match="unknown firmware"):
+    with pytest.raises(ValueError, match="firmware は ai-stackchan2、"):
         Emulator(firmware="x")
 
 

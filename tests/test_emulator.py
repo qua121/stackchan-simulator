@@ -13,6 +13,7 @@ from websockets.sync.client import connect
 
 from stackchan_sim import emulator
 from stackchan_sim.emulator import Emulator
+from stackchan_sim.web import llm
 from stackchan_sim.web.simloop import SimLoop
 
 
@@ -207,3 +208,65 @@ def test_an_answer_that_cannot_be_spoken_keeps_it_busy() -> None:
     assert asked[-1] == [
         ("user", "a"), ("assistant", "はい"), ("user", "b"), ("assistant", "c"), ("user", "d"),
     ]
+
+
+def _chat(robot: Emulator, text: str) -> str:
+    page = httpx.get(f"{robot.api_url}/chat", params={"text": text}).text
+    return page.partition("<body>")[2].partition("</body>")[0]
+
+
+def test_an_ordinary_function_can_answer() -> None:
+    robot = None
+    seen = []
+
+    def answer(messages: list[dict]) -> str:
+        seen.append(robot.status().expression)  # the simulation goes on meanwhile
+        return "はい、" + messages[-1]["content"]
+
+    with Emulator(speed=20, chat_backend=answer) as robot:
+        assert _chat(robot, "a") == "はい、a"
+    assert seen == ["doubt"]
+
+
+def test_the_reason_of_a_failed_answer_is_told(capsys) -> None:
+    def broken(messages: list[dict]) -> str:
+        raise RuntimeError("my-secret-key")
+
+    with Emulator(speed=20, chat_backend=broken) as robot:
+        assert _chat(robot, "a") == "わかりません"
+        entry = next(e for e in robot.traffic() if e["channel"] == "llm")
+    assert (entry["ok"], entry["response"]) == (False, "RuntimeError が起きました")
+    assert "in broken" in capsys.readouterr().err  # its place in the function
+
+
+@pytest.mark.parametrize(
+    "options, message",
+    [
+        ({"profile": "m5"}, "profile は .*m5stack.*'m5'"),
+        ({"firmware": "foo"}, "firmware は ai-stackchan2.*'foo'"),
+        ({"product_app": "dancing"}, "product_app は .*dance.*'dancing'"),
+        ({"chat_backend": "x"}, "chat_backend には関数"),
+    ],
+)
+def test_a_wrong_option_is_told_with_the_right_ones(options, message) -> None:
+    with pytest.raises((ValueError, TypeError), match=message):
+        Emulator(**options)
+
+
+@pytest.mark.parametrize("firmware", ["ai-stackchan2", "ai-stackchan-ex"])
+def test_the_address_of_a_failed_request_is_told_without_secrets(
+    monkeypatch, capsys, firmware
+) -> None:
+    with Emulator() as other:  # answers 404 on the dashboard's port
+        port = other.dashboard_url.rpartition(":")[2]
+        monkeypatch.setenv("STACKCHAN_LLM_BASE_URL", f"http://me:my-password@127.0.0.1:{port}/v1")
+        monkeypatch.setenv("STACKCHAN_LLM_API_KEY", "my-secret-key")
+        with Emulator(speed=20, firmware=firmware, chat_backend=llm.from_env()) as robot:
+            _chat(robot, "a")
+            log = robot.traffic()
+    reason = next(e["response"] for e in log if e["channel"] == "llm")
+    assert f"が返りました: http://127.0.0.1:{port}/v1/v1/chat/completions" in reason
+    assert "/v1 は要りません" in reason
+    terminal = capsys.readouterr().err
+    assert reason in terminal
+    assert "my-" not in str(log) + terminal

@@ -18,7 +18,13 @@ import httpx
 from .. import arduino_json, contract
 from ..ai.base import ChatBackend, UnreadableReply
 from ..ai.llm_openai import OpenAICompatChat
-from ..conversation import FAILURE_SECONDS, FAILURE_TEXT, THINKING_TEXT, UNREADABLE_TEXT
+from ..conversation import (
+    FAILURE_SECONDS,
+    FAILURE_TEXT,
+    THINKING_TEXT,
+    UNREADABLE_TEXT,
+    report_failure,
+)
 from ..simloop import SimLoop
 from . import tools
 from .config import LLM_CHATGPT, LLM_CUSTOM_OPENAI, Config
@@ -351,14 +357,17 @@ class Robot:
             }
             try:
                 response = await backend.post(document)
-            except httpx.HTTPError:
+                response.raise_for_status()
+            except httpx.HTTPError as exc:
+                report_failure(self.sim, backend, exc)
                 return ""
-            return response.content.decode(errors="replace") if response.is_success else ""
+            return response.content.decode(errors="replace")
         try:
             answer = await backend(messages)
         except (json.JSONDecodeError, UnreadableReply):
             return "unreadable"
-        except Exception:
+        except Exception as exc:
+            report_failure(self.sim, backend, exc)
             return ""
         return json.dumps({"choices": [{"message": {"content": answer or ""}}]})
 

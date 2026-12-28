@@ -102,6 +102,21 @@ def test_images_without_a_hash_and_with_wrong_lengths() -> None:
     assert not is_firmware(bytes(more_segments))
 
 
+def test_what_only_the_hash_would_notice() -> None:
+    image = bytearray(_image()[:-32])
+    image[23] = 0  # without one
+    assert is_firmware(bytes(image))
+    for position, value in ((0, 0xE8), (50, 0), (len(image) - 1, image[-1] ^ 1)):
+        damaged = bytearray(image)
+        damaged[position] = value
+        assert not is_firmware(bytes(damaged))
+    long = bytearray(image)
+    long[28:32] = (len(image) - 32 + 1).to_bytes(4, "little")  # a byte beyond the end
+    long[-1] = functools.reduce(operator.xor, long[32:], 0xEF)
+    long += bytes(16)
+    assert not is_firmware(bytes(long[: len(image)]))
+
+
 class _Screen(SimLoop):
     """Remembers every text that it shows."""
 
@@ -193,9 +208,19 @@ def test_the_times_of_an_upgrade(body: bytes | None, times: list[tuple[int, str]
     f"200 OK\r\nContent-Length: {16 * 1024 * 1024 + 1}",
     "200 OK\r\nContent-Length: 9999",  # ends early
 ])
-def test_answers_that_are_no_file(head: str) -> None:
+def test_answers_that_are_no_file(head: str, server_log) -> None:
     texts = _served(f"HTTP/1.1 {head}\r\n\r\nfile".encode())
+    assert "ファームウェアを更新できませんでした" in server_log.text
     assert texts[-1] == m5stack_firmware.FAILED_TEXT
+
+
+def test_the_version_that_the_server_named() -> None:
+    async def main() -> None:
+        sim = _Screen(_noop, profile="m5stack")
+        await m5stack_firmware.upgrade(sim, "http://127.0.0.1:1/", "1.2.3")
+        assert m5stack_firmware.VERSION_TEXT + "1.2.3" in sim.texts
+
+    run(main())
 
 
 def test_a_restart_by_an_app() -> None:

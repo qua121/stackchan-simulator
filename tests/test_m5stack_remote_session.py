@@ -49,6 +49,7 @@ class Remote:
         self.lines: list[ServerConnection] = []
         self.got: list[tuple[float, bytes | str]] = []
         self.app = App()
+        self.pages: list[dict] = []  # the states that the dashboard's pages were told
 
     async def _serve(self, line: ServerConnection) -> None:
         self.lines.append(line)
@@ -76,10 +77,11 @@ class Remote:
         await asyncio.sleep(0.05)
 
     async def _main(self, scenario: Callable[[Remote], Awaitable[None]]) -> None:
-        async def noop(_message: dict) -> None:
-            pass
+        async def tell(message: dict) -> None:
+            if message["type"] == contract.MSG_STATE:
+                self.pages.append(message)
 
-        self.sim = SimLoop(noop, profile="m5stack")
+        self.sim = SimLoop(tell, profile="m5stack")
         async with serve(self._serve, "127.0.0.1", 0, max_size=None) as server:
             port = server.sockets[0].getsockname()[1]
             self.client = RemoteClient(self.sim, f"http://127.0.0.1:{port}")
@@ -556,6 +558,145 @@ def test_a_server_that_does_not_read_is_waited_for_for_a_second() -> None:
             start = time.perf_counter()
             is_sent = await remote.client._send_to_server(noise)
         assert time.perf_counter() - start == pytest.approx(1, abs=0.05)
-        remote.lines[-1].transport.abort()
+        await asyncio.sleep(6)
+        assert len(remote.lines) == 2  # that connection was given up
+        remote.lines[0].transport.abort()
+
+    Remote().play(scenario)
+
+
+def test_the_pages_are_told_about_calls_and_notices() -> None:
+    async def scenario(remote: Remote) -> None:
+        def told(*names: str) -> list[tuple]:
+            pages, remote.pages = remote.pages, []
+            return [tuple(page[name] for name in names) for page in pages]
+
+        def calls() -> list[bool | None]:
+            return [call and call["accepted"] for (call,) in told("call")]
+
+        accepted = remote.sim.state_message
+        await remote.send(DataType.REQUEST_CALL, b"Ann")
+        assert [call["caller"] for (call,) in told("call")] == ["Ann"]
+        await remote.client.press(ACCEPT)
+        assert len(told("call")) == 1 and accepted()["call"]["elapsed_s"] is not None
+        await remote.client.press(END)
+        await asyncio.sleep(0.01)
+        assert told("call") == [(None,)]
+        await remote.send(DataType.VIDEO_MODE_ON)
+        assert told("video_shown")[-1] == (True,)
+        for _ in range(3):
+            await remote.send(DataType.PING)
+            await asyncio.sleep(3)
+        told("toast")
+        await asyncio.sleep(10)
+        assert told("toast") == [("Heartbeat Timeout",)]
+        for _ in range(6):
+            await remote.send(DataType.PING)
+            await asyncio.sleep(3)
+        assert told("toast") == [("",)]
+        await remote.client.press(TOAST)
+        assert told("toast")[-1] == ("",)
+
+    Remote().play(scenario)
+
+
+def test_only_a_call_changes_where_its_answer_goes() -> None:
+    async def scenario(remote: Remote) -> None:
+        remote.app.is_connected = True
+        await remote.send(DataType.REQUEST_CALL, b"")  # its header is all there is
+        await remote.client._receive_from_app(DataType.CONTROL_AVATAR, b"{}")
+        await asyncio.sleep(0.05)
+        await remote.client.press(ACCEPT)
+        await asyncio.sleep(0.05)
+        assert remote.messages == [encode(DataType.ACCEPT_CALL)] and remote.app.got == []
+        await remote.client.press(END)
+        await remote.client._receive_from_app(DataType.REQUEST_CALL, b"")
+        await asyncio.sleep(0.05)
+        await remote.client.press(ACCEPT)
+        assert remote.app.got == [(DataType.ACCEPT_CALL, b"")]
+
+    Remote().play(scenario)
+
+
+def test_the_number_of_an_effect_is_given_away_once() -> None:
+    async def main() -> None:
+        effects = m5stack_remote.Effects(asyncio.create_task)
+        assert effects.add(asyncio.sleep(9)) == 0
+        effects.remove(0)
+        assert effects.add(asyncio.sleep(9)) == 0
+        await asyncio.sleep(0.1)  # the first one notices its end only now
+        assert effects.add(asyncio.sleep(9)) == 1
+
+    run(main())
+
+
+def test_an_unknown_kind_does_nothing() -> None:
+    async def scenario(remote: Remote) -> None:
+        await remote.send(0x55, {})
+        entry = remote.log[-1]
+        assert (entry["title"], entry["ok"]) == ("0x55 不明な種類", True)
+
+    Remote().play(scenario)
+
+
+def test_the_camera_looks_where_the_head_does() -> None:
+    async def scenario(remote: Remote) -> None:
+        looks = []
+        remote.sim.camera.take = lambda _t, yaw, pitch: looks.append((yaw, pitch)) or b"x"
+        await remote.send(DataType.START_CAMERA)
+        yaw, pitch = read_head(*remote.sim.head_pose())
+        assert looks == [(yaw / 10, pitch / 10)] and pitch > 0
+
+    Remote().play(scenario)
+
+
+def test_what_follows_a_dance_that_a_press_ended() -> None:
+    async def scenario(remote: Remote) -> None:
+        await remote.send(DataType.DANCE, [{"durationMs": 9000}])
+        await remote.client.press(FACE)
+        await remote.send(DataType.TEXT_MESSAGE, {"name": "Ann", "content": "x"})
+        await remote.client.press(FACE)  # there is no dance to end
+        await asyncio.sleep(6.1)
+        assert remote.sim.speech_text == ""
+
+    Remote().play(scenario)
+
+
+def test_nothing_goes_on_after_the_end() -> None:
+    async def scenario(remote: Remote) -> None:
+        nonlocal client
+        client = remote.client
+        assert client._ws is not None
+        await remote.send(DataType.TEXT_MESSAGE, {})
+        await remote.lines[-1].close()
+        await asyncio.sleep(0.1)
+        assert client._ws is None  # until it connects again
+        assert client._tasks
+
+    client = None
+    Remote().play(scenario)
+    assert not client._tasks
+
+
+# From speaking.h (perform_speaking_motion).
+@pytest.mark.parametrize("numbers, ranges, move", [
+    ((4, 7, 150), [(0, 10), (-20, 50), (100, 200)], (0, 7)),
+    ((5, 30, -8, 150), [(0, 10), (-40, 40), (-20, 20), (100, 200)], (30, -8)),
+])
+def test_how_the_head_moves_with_a_text(monkeypatch, numbers, ranges, move) -> None:
+    async def scenario(remote: Remote) -> None:
+        asked, left = [], list(numbers)
+
+        def randint(low: int, high: int) -> int:
+            asked.append((low, high))
+            return left.pop(0)
+
+        moves = []
+        monkeypatch.setattr(m5stack_remote.random, "randint", randint)
+        remote.client._control.turn = lambda yaw, pitch, spring: moves.append((yaw, pitch))
+        yaw, pitch = read_head(*remote.sim.head_pose())
+        remote.client._nod()
+        assert asked == ranges
+        assert moves == [(yaw + move[0], pitch + move[1])]
 
     Remote().play(scenario)

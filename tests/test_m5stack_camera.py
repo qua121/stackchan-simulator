@@ -202,9 +202,9 @@ def test_a_picture_that_is_gone_is_told_once_until_it_is_back(tmp_path, server_l
     camera = Camera(file)
     for told in (1, 2):
         file.unlink()
-        camera.take(0, 0, 0)
-        camera.take(0, 0, 0)
-        assert server_log.text.count("カメラの画像を読めない") == told
+        for _ in range(2):
+            camera.take(0, 0, 0)
+            assert server_log.text.count("カメラの画像を読めない") == told
         file.write_bytes(data)
         camera.take(0, 0, 0)
 

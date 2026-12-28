@@ -46,8 +46,10 @@ def main() -> None:
     ap.add_argument("--servo", default=params.DEFAULT_SERVO, choices=params.SERVOS,
                     help="使用するサーボモデル")
     ap.add_argument("--duration", type=float, default=12.0,
-                    help="シミュレーションの継続時間(秒)")
+                    help="--headless で動かす時間 (秒。0.01 以上。既定は %(default)s)")
     args = ap.parse_args()
+    if not 0.01 <= args.duration < math.inf:
+        ap.error(f"--duration は 0.01 以上にしてください: {args.duration}")
 
     robot = StackchanRobot(servo=args.servo)
     ctrl = controller.ServoController(robot)

@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from virtual_time import run
 
-from stackchan_sim.web import contract, m5stack_mcp, m5stack_pictures
+from stackchan_sim.web import contract, m5stack_mcp, m5stack_pictures, simloop
 from stackchan_sim.web.server import _dispatch
 from stackchan_sim.web.simloop import SimLoop
 
@@ -137,7 +137,8 @@ NUMBERS = [
 
 
 @pytest.mark.parametrize("tool, name, least, most, more", NUMBERS, ids=lambda value: str(value))
-def test_the_range_of_every_number(device, tool, name, least, most, more) -> None:
+def test_the_range_of_every_number(device, monkeypatch, tool, name, least, most, more) -> None:
+    monkeypatch.setattr(simloop, "_SNAPSHOT_TIMEOUT_S", 0.01)  # no page draws the screen
     def refusal(value: object) -> str | None:
         reply = device.rpc("tools/call", {"name": tool, "arguments": {**more, name: value}})
         error = reply.get("error", {"code": None})

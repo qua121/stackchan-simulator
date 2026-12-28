@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import ctypes
+import functools
+import socket
 import sys
 import time
 from collections.abc import Coroutine, Iterator
@@ -21,6 +23,13 @@ _T = TypeVar("_T")
 
 #: Real time that data on its way between two sockets of this computer may take.
 _DELIVERY_S = 0.002
+#: So often it waits that long after something was done with a socket. Later nothing can be
+#: on its way, and the time jumps at once.
+_DELIVERY_WAITS = 2
+#: What is done with a socket that can make something arrive at another one.
+_ACTS = (
+    "accept", "close", "connect", "connect_ex", "recv", "recv_into", "send", "sendmsg", "shutdown",
+)
 #: Real time that a connection may take. Windows needs two seconds to find out that nobody
 #: listens at a port.
 _CONNECT_S = 10.0
@@ -49,8 +58,11 @@ class _Selector:
             return self._selector.select(timeout if timeout == 0 else None)
         if self._loop.connecting and timeout > 0:
             events = self._selector.select(_CONNECT_S)
+        elif timeout > 0 and self._loop.waits_left > 0 and self._has_sockets:
+            self._loop.waits_left -= 1
+            events = self._selector.select(min(timeout, _DELIVERY_S))
         else:
-            events = self._selector.select(min(timeout, _DELIVERY_S) if self._has_sockets else 0)
+            events = self._selector.select(0)
         if not events:
             self._loop.now += timeout
         return events
@@ -64,6 +76,7 @@ class _Loop(_BaseLoop):
         self.now = 1000.0
         self.threads = 0
         self.connecting = 0
+        self.waits_left = _DELIVERY_WAITS
         super().__init__()
         self._selector = _Selector(self._selector, self)
         self._clock_resolution = 1e-9
@@ -108,8 +121,32 @@ def _short_waits() -> Iterator[None]:
         ctypes.windll.winmm.timeEndPeriod(1)
 
 
+@contextlib.contextmanager
+def _watched_sockets(loop: _Loop) -> Iterator[None]:
+    """Tell the loop when something is done with a socket."""
+
+    def watched(act: Any) -> Any:
+        @functools.wraps(act)
+        def do(*args: Any, **options: Any) -> Any:
+            loop.waits_left = _DELIVERY_WAITS
+            return act(*args, **options)
+
+        return do
+
+    kinds = [socket.socket]
+    if sys.platform == "win32":  # it does most of it in another way
+        kinds.append(asyncio.IocpProactor)
+    with contextlib.ExitStack() as patches:
+        for kind in kinds:
+            for name in _ACTS:
+                if hasattr(kind, name):
+                    act = watched(getattr(kind, name))
+                    patches.enter_context(mock.patch.object(kind, name, act))
+        yield
+
+
 def run(work: Coroutine[Any, Any, _T]) -> _T:
     """``asyncio.run`` on such a clock, which ``time.perf_counter`` shows too."""
     loop = _Loop()
-    with _short_waits(), mock.patch.object(time, "perf_counter", loop.time):
+    with _short_waits(), _watched_sockets(loop), mock.patch.object(time, "perf_counter", loop.time):
         return asyncio.run(work, loop_factory=lambda: loop)

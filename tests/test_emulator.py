@@ -17,8 +17,9 @@ from websockets.sync.client import connect
 
 from stackchan_sim import emulator
 from stackchan_sim.emulator import Emulator
-from stackchan_sim.web import llm
+from stackchan_sim.web import conversation, llm
 from stackchan_sim.web.ai.llm_openai import OpenAICompatChat
+from stackchan_sim.web.ai_stackchan_ex import Robot
 from stackchan_sim.web.simloop import SimLoop
 
 
@@ -233,6 +234,14 @@ def test_an_ordinary_function_can_answer() -> None:
     assert seen == ["doubt"]
 
 
+@pytest.fixture
+def quick_failures(monkeypatch) -> None:
+    """For tests about something else than the second for which a failure is shown."""
+    monkeypatch.setattr(conversation, "FAILURE_SECONDS", 0.0)
+    monkeypatch.setattr(Robot._show_failure, "__defaults__", (0.0,))
+
+
+@pytest.mark.usefixtures("quick_failures")
 def test_the_reason_of_a_failed_answer_is_told(capsys) -> None:
     def broken(messages: list[dict]) -> str:
         raise RuntimeError("my-secret-key")
@@ -244,6 +253,7 @@ def test_the_reason_of_a_failed_answer_is_told(capsys) -> None:
     assert "in broken" in capsys.readouterr().err  # its place in the function
 
 
+@pytest.mark.usefixtures("quick_failures")
 @pytest.mark.parametrize("firmware", ["ai-stackchan2", "ai-stackchan-ex"])
 @pytest.mark.parametrize(
     "answer, reason",
@@ -289,6 +299,7 @@ def test_a_function_that_never_answers_does_not_keep_the_emulator() -> None:
     asking.join(5)
 
 
+@pytest.mark.usefixtures("quick_failures")
 def test_a_failure_of_the_function_is_told_without_secrets(capsys) -> None:
     def broken(_messages: list[dict]) -> str:
         request = httpx.Request("POST", "http://me:my-password@h/x?key=my-key")
@@ -317,6 +328,7 @@ def test_a_wrong_option_is_told_with_the_right_ones(options, message) -> None:
         Emulator(**options)
 
 
+@pytest.mark.usefixtures("quick_failures")
 @pytest.mark.parametrize("firmware", ["ai-stackchan2", "ai-stackchan-ex"])
 def test_the_address_of_a_failed_request_is_told_without_secrets(
     monkeypatch, capsys, firmware

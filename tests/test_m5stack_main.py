@@ -73,7 +73,7 @@ def test_a_job_that_fails_does_not_stop_it(server_log) -> None:
 
     run(scenario())
     assert done == [1]
-    assert "本体の処理でエラーが起きました" in server_log.text
+    assert server_log.text.count("本体の処理でエラーが起きました") == 1
 
 
 def test_a_restart_forgets_the_jobs_and_ends_the_one_that_runs() -> None:
@@ -81,6 +81,7 @@ def test_a_restart_forgets_the_jobs_and_ends_the_one_that_runs() -> None:
 
     async def scenario() -> None:
         main = MainTask()
+        main.restart()  # it has not even begun
 
         async def slow() -> None:
             await asyncio.sleep(1.0)

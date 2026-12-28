@@ -137,6 +137,9 @@ def test_an_app_that_stops_reading_is_given_up() -> None:
                         start = time.perf_counter()
                         is_sent = await link.send(DataType.JPEG, picture)
                     assert time.perf_counter() - start == pytest.approx(0.2, abs=0.03)
+                    assert not await link.send(DataType.PONG, b"")
+                    while not await link.send(DataType.PONG, b""):  # on a new connection
+                        await asyncio.sleep(0.01)
             finally:  # else the server would wait for the app forever
                 done.set()
                 running.cancel()
@@ -356,3 +359,23 @@ def test_the_server_does_not_get_the_answer_to_a_call_of_the_app() -> None:
         assert not any("ACCEPT_CALL" in title for title in titles)
 
     Both().play(scenario)
+
+
+def test_each_connection_and_each_loss_of_one_counts() -> None:
+    async def scenario(link: Link) -> None:
+        sessions = []
+        link.link.set_endpoint((["127.0.0.1"], link.port))
+        for wait_s, before, after in ((0.1, 1, 2), (5, 3, 5)):  # the last time it is back at once
+            await asyncio.sleep(wait_s)
+            assert link.link.generation == before
+            await link.link.send(DataType.PONG, b"")
+            await asyncio.sleep(0.1)
+            message = link.at_app[-1]
+            sessions.append(message[6:14])
+            assert message[14:18] == b"\0\0\0\x01"  # counted from 1 in each of them
+            await link.apps[-1].close()
+            await asyncio.sleep(0.1)
+            assert link.link.generation == after
+        assert len({bytes(8), *sessions}) == 3
+
+    Link().play(scenario)

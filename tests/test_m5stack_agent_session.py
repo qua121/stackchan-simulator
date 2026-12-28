@@ -518,7 +518,7 @@ def test_the_microphone_while_the_device_is_busy() -> None:
     {"type": "alert", "status": "a", "message": 1, "emotion": "sad"},
     {"type": "mcp"},
     {"type": "mcp", "payload": {"jsonrpc": "2.0", "method": "tools/list"}},
-    {"type": 5},
+    {"type": 5}, {"type": []},
     {"type": "notify", "audio_url": "http://127.0.0.1:1"},
     {},
     "5", "null", "{", "[" * 100_000, '"\ud7ff"',
@@ -582,11 +582,21 @@ def test_the_server_can_restart_the_device() -> None:
 
 def test_the_text_of_an_error_is_not_escaped() -> None:
     async def scenario(talk: Talk) -> None:
+        talk.hello = None  # that server would have to understand it
         call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": 'a"b'}}
         await talk.say({"type": "mcp", "payload": call})
         text = talk.texts.pop()
         assert text.startswith('{"session_id":"s","type":"mcp","payload":{')
         assert 'a"b"' in text and '\\"' not in text
+        call["params"] = {"name": 'お"茶'}
+        await talk.say({"type": "mcp", "payload": call})
+        assert 'お"茶"' in talk.texts.pop()
+        call["params"] = {"name": "self.robot.create_reminder", "arguments": {
+            "duration_seconds": 60, "message": "お茶"}}
+        await talk.say({"type": "mcp", "payload": call})
+        call["params"] = {"name": "self.robot.get_reminders"}
+        await talk.say({"type": "mcp", "payload": call})
+        assert "お茶" in talk.texts.pop()
 
     Talk().play(scenario)
 
@@ -606,6 +616,172 @@ def test_a_failure_does_not_end_the_conversation(monkeypatch, server_log) -> Non
     assert "RuntimeError: bad" in server_log.text
 
 
+# From HandleStateChangedEvent (application.cc) and the product's display and LED.
+def test_what_each_state_shows() -> None:
+    async def scenario(talk: Talk) -> None:
+        def disturb() -> None:
+            talk.sim.speech_text = "old"
+            talk.agent._show_face("sad")
+
+        def shown() -> tuple:
+            sim = talk.sim
+            return talk.state, talk.face, sim.speech_text, sim.leds[0], sim.avatar.talkers, sim.idle_paused
+
+        await talk.press()
+        assert shown() == (IDLE, "neutral", "", (0, 0, 0), 0, False)
+        disturb()
+        talk.hello = None
+        await talk.press()
+        assert shown() == (CONNECTING, "neutral", "", (0, 0, 0), 0, True)
+        disturb()
+        await talk.say(HELLO)
+        assert shown() == (LISTENING, "neutral", "old", (0, 50, 0), 0, True)
+        disturb()
+        await talk.say(START)
+        assert shown() == (SPEAKING, "sad", "old", (0, 0, 50), 1, True)
+        await talk.say(STOP)
+        assert shown() == (LISTENING, "neutral", "old", (0, 50, 0), 0, True)
+        disturb()
+        await talk.press()
+        assert shown() == (IDLE, "neutral", "", (0, 0, 0), 0, False)
+
+    Talk().play(scenario)
+
+
+def test_the_pages_follow_the_conversation() -> None:
+    def states() -> list[str]:
+        return [m["conversation"] for m in talk.pages if m["type"] == contract.MSG_STATE]
+
+    async def scenario(talk: Talk) -> None:
+        await talk.say(START, STOP)
+        await talk.press()
+        assert states() == [CONNECTING, LISTENING, SPEAKING, LISTENING, IDLE]
+        await talk.press()
+        talk.pages.clear()
+        call = {"name": "self.audio_speaker.set_volume", "arguments": {"volume": 5}}
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}
+        await talk.say({"type": "mcp", "payload": request})
+        assert states() == [LISTENING]  # with the new volume
+
+    talk = Talk()
+    talk.play(scenario)
+
+
+def test_the_messages_are_logged() -> None:
+    async def scenario(talk: Talk) -> None:
+        await talk.say("{bad", {"type": 5}, b"sound")
+        entries = [
+            (e["title"], e["ok"], bool(e["request"]), bool(e["response"]))
+            for e in talk.sim.traffic.entries
+        ]
+        assert entries == [
+            ("送信 hello", True, False, True), ("受信 hello", True, True, False),
+            ("送信 listen", True, False, True), ("受信 ?", False, True, False),
+            ("受信 5", True, True, False),
+        ]
+
+    Talk().play(scenario)
+
+
+def test_the_face_wakes_up_with_a_press() -> None:
+    async def scenario(talk: Talk) -> None:
+        await talk.press()
+        talk.sim._asleep = True
+        await talk.press()
+        assert talk.state == LISTENING and not talk.sim._asleep
+
+    Talk().play(scenario)
+
+
+def test_a_press_just_before_the_end_of_an_old_connection_is_lost() -> None:
+    async def scenario(talk: Talk) -> None:
+        await talk.press()
+        await asyncio.sleep(3)
+        talk.sim.main_task._jobs.append(talk.agent._notice_the_end)
+        await talk.agent.press()
+        await asyncio.sleep(1)
+        assert (talk.state, len(talk.lines)) == (IDLE, 1)  # ContinueOpenAudioChannel looks again
+
+    Talk().play(scenario)
+
+
+def test_one_microphone_after_many_speeches() -> None:
+    async def scenario(talk: Talk) -> None:
+        for _ in range(5):
+            await talk.say(START, STOP)
+        talk.sounds.clear()
+        await asyncio.sleep(3)
+        assert len(talk.sounds) == pytest.approx(50, abs=2)
+
+    Talk().play(scenario)
+
+
+def test_a_server_that_cannot_be_reached(server_log) -> None:
+    async def scenario(talk: Talk) -> None:
+        await talk.press()
+        talk.agent._settings["url"] = "ws://user:secret@127.0.0.1:1/x"
+        talk.agent._show_face("sad")
+        talk.pages.clear()
+        talk.sim._sounds.clear()
+        await talk.press()
+        assert (talk.state, talk.face) == (IDLE, "neutral")
+        assert talk.sim.speech_text.startswith(m5stack_agent.NOT_CONNECTED_TEXT)
+        assert talk.sim._sounds == [(contract.SOUND_ERROR, None)]
+        assert talk.sim.idle_paused
+        entry = talk.sim.traffic.entries[-1]
+        assert (entry["title"], entry["ok"]) == ("エラー", False)
+        assert "secret" not in entry["response"] + server_log.text
+        assert [m["conversation"] for m in talk.pages if m["type"] == contract.MSG_STATE][-1] == IDLE
+
+    Talk().play(scenario)
+    assert "会話サーバーに接続できませんでした" in server_log.text
+
+
+def test_the_end_of_a_speech_that_the_device_does_not_say() -> None:
+    async def scenario(talk: Talk) -> None:
+        talk.sim.main_task.schedule(talk.agent._notice_the_end)
+        await talk.say(START)  # it speaks though nobody pressed the face
+        assert talk.state == SPEAKING
+        await talk.say(STOP)
+        await talk.press()
+        talk.hello = None
+        await talk.press()
+        await talk.say(START)
+        assert talk.state == CONNECTING
+
+    Talk().play(scenario)
+
+
+def test_nothing_of_a_conversation_is_left_after_a_restart() -> None:
+    async def scenario(talk: Talk) -> None:
+        await talk.say({**HELLO, "session_id": "old"}, START, b"sound")
+        await talk.agent.hear(b"voice")
+        talk.sim.reset()
+        await asyncio.sleep(0.2)
+        assert (talk.state, talk.sim.avatar.talkers) == (IDLE, 0)
+        talk.hello = {"type": "hello", "transport": "websocket"}
+        talk.sounds.clear()
+        await talk.press()
+        assert talk.state == LISTENING
+        assert talk.sent[-1]["session_id"] == ""
+        assert b"voice" not in [sound for _, sound in talk.sounds]
+        await talk.say(START, STOP)
+        assert talk.state == LISTENING and talk.sim.avatar.talkers == 0
+        await talk.say(START, *[b"sound"] * 60)
+        talk.sim.reset()
+        await talk.press()
+        assert talk.sent[-1]["type"] == "listen"  # it waits for no speech
+        await talk.say(HELLO)
+        talk.sim.reset()
+        talk.hello = None
+        await talk.press()
+        assert talk.state == CONNECTING  # the hello of before does not count
+
+    talk = Talk()
+    talk.play(scenario)
+    assert not talk.agent._tasks
+
+
 # -- the configuration server ----------------------------------------------------------------- #
 class Boot:
     """The device, and a configuration server with ``answers``, the last one repeatedly.
@@ -614,6 +790,7 @@ class Boot:
     def __init__(self, *answers: tuple[int, object]) -> None:
         self._answers = list(answers)
         self.asked: list[tuple[float, str]] = []  # since the start, and the path
+        self.states: list[str] = []  # that the pages were told
 
     async def _answer(self, reader, writer) -> None:
         head = (await reader.readuntil(b"\r\n\r\n")).decode()
@@ -638,6 +815,10 @@ class Boot:
     def state(self) -> str:
         return self.sim.conversation
 
+    @property
+    def face(self) -> str:
+        return contract.EXPRESSION_BY_INDEX[self.sim.expression]
+
     async def ready(self, step_s: float = 0.05) -> None:
         async with asyncio.timeout(9999):
             while self.state != IDLE:
@@ -649,12 +830,13 @@ class Boot:
         await asyncio.sleep(0.1)
 
     async def _main(self, scenario: Callable[[Boot], Awaitable[None]]) -> None:
-        async def noop(_message: dict) -> None:
-            pass
+        async def hear(message: dict) -> None:
+            if message["type"] == contract.MSG_STATE:
+                self.states.append(message["conversation"])
 
         async with await asyncio.start_server(self._answer, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
-            self.sim = SimLoop(noop, profile="m5stack")
+            self.sim = SimLoop(hear, profile="m5stack")
             self.agent = AgentClient(self.sim, config_url=f"http://127.0.0.1:{port}/ota/")
             self._start = time.perf_counter()
             running = asyncio.create_task(self.agent.run())
@@ -754,7 +936,7 @@ def test_a_device_that_has_to_be_registered(server_log) -> None:
 def test_a_device_that_has_to_be_registered_answers_no_challenge() -> None:
     async def scenario(boot: Boot) -> None:
         await boot.ready()
-        assert "番号: 12 " in boot.sim.speech_text
+        assert boot.sim.speech_text.endswith("番号: 12 登録したら顔を押してください")
         await asyncio.sleep(60)
         assert [path for _, path in boot.asked] == ["/ota/"]
 
@@ -779,6 +961,65 @@ def test_warnings_about_the_configuration(server_log, answer: dict, warning) -> 
         assert "設定サーバー" not in server_log.text
     else:
         assert warning in server_log.text
+
+
+# From CheckNewVersion and HandleActivationDoneEvent (application.cc).
+def test_what_a_start_shows() -> None:
+    async def scenario(boot: Boot) -> None:
+        shown = []
+
+        def show(status: str) -> None:
+            shown.append(status)
+            show_status(status)
+
+        show_status = boot.agent._set_status
+        boot.agent._set_status = show
+        await asyncio.sleep(1)
+        assert boot.face == "neutral" and boot.sim.idle_paused
+        assert boot.sim._sounds == [(contract.SOUND_ERROR, None)]
+        entries = [(e["title"], e["ok"]) for e in boot.sim.traffic.entries if e["title"] == "設定サーバー"]
+        assert entries == [("設定サーバー", False)]
+        boot.sim._sounds.clear()
+        await boot.ready()
+        await asyncio.sleep(0.1)
+        assert shown == [
+            m5stack_agent.CHECKING_TEXT, m5stack_agent.CHECKING_TEXT, m5stack_agent.LOADING_TEXT, "Standby",
+        ]
+        assert boot.sim.speech_text == ""
+        assert boot.sim._sounds == [(contract.SOUND_SUCCESS, None)]
+        assert boot.states[-1] == IDLE
+
+    Boot((500, {}), (200, NOWHERE)).play(scenario)
+
+
+def test_a_restart_ends_the_questions_of_before() -> None:
+    async def scenario(boot: Boot) -> None:
+        await asyncio.sleep(5)
+        boot.sim.reset()
+        await asyncio.sleep(12)
+        assert boot.times == [0, 5, 15]
+
+    Boot((500, {})).play(scenario)
+
+
+def test_an_upgrade_starts_the_questions_again(monkeypatch) -> None:
+    async def upgrade(sim: SimLoop, _url: str, _version: str) -> None:
+        await asyncio.sleep(3)
+        sim.reset()
+        await asyncio.sleep(0.1)  # what ordered it is not interrupted
+        ended.append(True)
+
+    async def scenario(boot: Boot) -> None:
+        await asyncio.sleep(4)
+        assert boot.state == contract.CONVERSATION_ACTIVATING  # for the second time
+        assert boot.times == [0, 3] and ended == [True]
+        await boot.ready()
+        assert boot.times == [0, 3, 13]
+
+    ended: list[bool] = []
+    monkeypatch.setattr(m5stack_agent.m5stack_firmware, "upgrade", upgrade)
+    firmware = {"firmware": {"version": "9.9.9", "url": "http://127.0.0.1:1/x", "force": 1}}
+    Boot((200, firmware), (500, {}), (200, NOWHERE)).play(scenario)
 
 
 def test_presses_while_it_asks_after_a_restart() -> None:

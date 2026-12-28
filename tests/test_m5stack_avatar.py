@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import random
 
+import pytest
+
 from stackchan_sim.m5stack_avatar import Avatar
 from stackchan_sim.web.simloop import SimLoop
 
@@ -125,3 +127,128 @@ def test_a_new_emotion_opens_the_eyes_and_lasts_after_the_blink() -> None:
         if weights[-1] == 25:
             avatar.set_emotion("happy")
     assert set(weights) == {100, 25, 72} and weights[-1] == 72 and weights.count(25) == 1
+
+
+class Dice:
+    """Gives the numbers that a test chose, and keeps the ranges that they were asked from."""
+
+    def __init__(self, *numbers: int) -> None:
+        self.numbers = list(numbers)
+        self.ranges: list[tuple[int, int]] = []
+
+    def randint(self, low: int, high: int) -> int:
+        self.ranges.append((low, high))
+        return self.numbers.pop(0)
+
+
+# From skins/default/eyes.cpp (setEmotion).
+@pytest.mark.parametrize("emotion, weight, rotation", [
+    ("neutral", 100, 0), ("happy", 72, 1550), ("angry", 70, 450),
+    ("sad", 70, -400), ("doubt", 75, 0), ("sleepy", 35, -50),
+])
+def test_the_eyes_of_each_emotion(emotion: str, weight: int, rotation: int) -> None:
+    avatar = Avatar()
+    avatar.set_emotion(emotion)
+    frame = avatar.frame(0.0, False)
+    assert (frame["left_eye"]["weight"], frame["left_eye"]["rotation"]) == (weight, rotation)
+    assert (frame["right_eye"]["weight"], frame["right_eye"]["rotation"]) == (weight, -rotation)
+
+
+@pytest.mark.parametrize("name, low, high", [("weight", 0, 100), ("size", -100, 100)])
+def test_the_limits_themselves_are_allowed(name: str, low: int, high: int) -> None:
+    eye = Avatar().left_eye
+    for given, kept in ((low, low), (low - 1, low), (high, high), (high + 1, high)):
+        eye.set(**{name: given})
+        assert getattr(eye, name) == kept
+
+
+def test_breathing_starts_from_the_limited_position() -> None:
+    avatar = Avatar()
+    avatar.left_eye.set(x=300, y=-300)
+    eye = [avatar.frame(t, False, attentive=True)["left_eye"] for t in (0.0, 0.7)][1]
+    assert (eye["x"], eye["y"]) == (100, -100 + 8)
+
+
+# From modifiers/breath.h: 16 * sin, every 0.6 s of a cycle of 6.6 s.
+def test_the_steps_of_a_breath() -> None:
+    avatar = Avatar()
+    heights = [avatar.frame(0.6 * i + (i > 0) * 0.01, False, attentive=True)["mouth"]["y"] for i in range(12)]
+    assert heights == [0, 8, 14, 15, 12, 4, -4, -12, -15, -14, -8, 0]
+
+
+# From modifiers/speaking.h.
+def test_the_mouth_opens_and_closes_every_180_ms() -> None:
+    avatar = Avatar(dice := Dice(60, 10, 70, 20))
+    weights = [avatar.frame(i / 100, True, idle=False)["mouth"]["weight"] for i in range(74)]
+    changes = [i for i in range(1, 74) if weights[i] != weights[i - 1]]
+    assert changes == [18, 36, 54, 72]
+    assert dice.ranges == [(40, 80), (0, 20)] * 2
+
+
+# From decorators/heart.cpp and dizzy.cpp.
+def test_the_heart_swings_every_half_second() -> None:
+    avatar = Avatar()
+    avatar.show_affection(2.0)
+    hearts = [avatar.frame(t, False)["decorations"]["heart"] for t in (0.0, 0.49, 0.51, 0.99, 1.01, 1.99, 2.01)]
+    assert hearts == [150, 150, 200, 200, 150, 200, None]
+
+
+def test_the_spirals_turn_30_degrees_every_300_ms() -> None:
+    avatar = Avatar()
+    avatar.dizzy = True
+    turns = [avatar.frame(t, False)["decorations"]["dizzy"] for t in (1.0, 1.29, 1.31, 1.59, 1.61, 4.59, 4.61)]
+    assert turns == [0, 0, -300, -300, -600, -3300, 0]
+
+
+# From modifiers/idle_expression.h.
+@pytest.mark.parametrize("numbers, ranges, eyes, mouth", [
+    ((69, 20, -15, 10), [(-20, 20), (-15, 15), (0, 10)], (20, -15, 30), (0, 10, 7, 55)),
+    ((70, -30), [(-30, 30)], (5, 5, 30), (5, 5, -30, 55)),
+    ((79, 30), [(-30, 30)], (5, 5, 30), (5, 5, 30, 55)),
+    ((80,), [], (0, 0, 0), (0, 0, 0, 0)),
+])
+def test_each_small_change_of_the_idle_face(numbers, ranges, eyes, mouth) -> None:
+    avatar = Avatar(dice := Dice(2000, *numbers, 6000, 100, 2000, 100))
+    for part in (avatar.left_eye, avatar.right_eye):
+        part.set(x=5, y=5, size=30)
+    avatar.mouth.set(x=5, y=5, rotation=7, weight=55)
+
+    def look(t: float) -> tuple[tuple, tuple]:
+        frame = avatar.frame(t, False)
+        left, right, m = frame["left_eye"], frame["right_eye"], frame["mouth"]
+        assert left == right
+        return (left["x"], left["y"], left["size"]), (m["x"], m["y"], m["rotation"], m["weight"])
+
+    # The time before it breathes for the first time.
+    before = (5, 5, 30), (5, 5, 7, 55)
+    assert look(0.0) == look(0.49) == before
+    assert look(0.51) == (eyes, mouth)
+    assert dice.ranges == [(2000, 6000), (0, 100), *ranges]
+    count = len(dice.ranges)
+    look(2.5)
+    assert len(dice.ranges) == count  # the next one comes 2 s after the first, then 6 s
+    look(2.52)
+    assert len(dice.ranges) == count + 2
+    look(8.5)
+    assert len(dice.ranges) == count + 2
+    look(8.53)
+    assert len(dice.ranges) == count + 4
+
+
+def test_a_blink_that_was_due_while_dizzy_comes_right_after() -> None:
+    avatar = Avatar()
+    weights = []
+    for t, dizzy in ((0.0, False), (1.0, True), (6.0, True), (6.1, False), (6.31, False)):
+        avatar.dizzy = dizzy
+        weights.append(avatar.frame(t, False, attentive=True)["left_eye"]["weight"])
+    assert weights == [100, 100, 100, 25, 100]
+
+
+def test_a_frozen_face_keeps_the_offset_of_the_breath() -> None:
+    avatar = Avatar()
+    for t in (0.0, 0.7):
+        avatar.frame(t, False, attentive=True)
+    avatar.freeze()
+    # Later breathing moves it from there.
+    heights = [avatar.frame(t, False, attentive=True)["mouth"]["y"] for t in (5.0, 5.7)]
+    assert heights == [8, 16]

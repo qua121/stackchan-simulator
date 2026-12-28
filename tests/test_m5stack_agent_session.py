@@ -131,6 +131,19 @@ def test_another_hello_during_the_conversation() -> None:
     Talk().play(scenario)
 
 
+def test_a_hello_without_a_session_keeps_the_last_one() -> None:
+    async def scenario(talk: Talk) -> None:
+        await talk.say({**HELLO, "session_id": "one"})
+        await talk.lines[-1].close()
+        await asyncio.sleep(0.1)
+        talk.hello = {name: value for name, value in HELLO.items() if name != "session_id"}
+        await talk.press()
+        assert len(talk.lines) == 2
+        assert (talk.sent[-1]["type"], talk.sent[-1]["session_id"]) == ("listen", "one")
+
+    Talk().play(scenario)
+
+
 def test_speech_that_comes_before_the_hello() -> None:
     class Hasty(Talk):
         async def _serve(self, line: ServerConnection) -> None:
@@ -738,6 +751,16 @@ def test_a_device_that_has_to_be_registered(server_log) -> None:
     assert "12-34" in server_log.text
 
 
+def test_a_device_that_has_to_be_registered_answers_no_challenge() -> None:
+    async def scenario(boot: Boot) -> None:
+        await boot.ready()
+        assert "番号: 12 " in boot.sim.speech_text
+        await asyncio.sleep(60)
+        assert [path for _, path in boot.asked] == ["/ota/"]
+
+    Boot((200, NOWHERE | {"activation": {"code": "12", "challenge": "x"}})).play(scenario)
+
+
 @pytest.mark.parametrize("answer, warning", [
     ({}, "WebSocket の接続先を受け取れません"),
     ({"mqtt": {}}, "WebSocket の接続先を受け取れません"),
@@ -771,3 +794,11 @@ def test_presses_while_it_asks_after_a_restart() -> None:
         assert m5stack_agent.NOT_CONNECTED_TEXT in boot.sim.speech_text
 
     Boot((200, NOWHERE)).play(scenario)
+
+
+def test_the_silence_is_a_packet_of_60_ms() -> None:
+    """RFC 6716, 3.1 and 3.2.5: 20 ms frames, as many as the second byte says, all as long."""
+    head, count, frames = m5stack_agent._SILENCE[0], m5stack_agent._SILENCE[1], m5stack_agent._SILENCE[2:]
+    assert (head >> 3, head & 3) == (31, 3)
+    assert count == 3  # without padding, and of one length
+    assert len(frames) % count == 0

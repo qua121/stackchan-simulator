@@ -552,3 +552,23 @@ def test_numbers_become_whole(device: Device, value: float, stored: int) -> None
 def test_angles_lose_their_decimals(device: Device, monkeypatch) -> None:
     monkeypatch.setattr(m5stack_mcp, "read_head", lambda *_pose: (299, -19))
     assert json.loads(device.call("get_head_angles")) == {"yaw": 29, "pitch": -1}
+
+
+def test_the_values_of_arguments_that_are_left_out(device: Device) -> None:
+    """As the device announces them."""
+    tools = device.rpc("tools/list", {"withUserTools": True})["result"]["tools"]
+    found = {
+        (tool["name"].rpartition(".")[2], name): kind["default"]
+        for tool in tools
+        for name, kind in tool["inputSchema"]["properties"].items()
+        if "default" in kind
+    }
+    # The device gives its description of the address as its value; ours has other words.
+    assert isinstance(found.pop(("upgrade_firmware", "url")), str)
+    assert found == {
+        ("set_head_angles", "yaw"): -9999, ("set_head_angles", "pitch"): -9999,
+        ("set_head_angles", "speed"): 150, ("snapshot", "quality"): 80,
+        ("set_led_color", "red"): 0, ("set_led_color", "green"): 0, ("set_led_color", "blue"): 0,
+        ("create_reminder", "duration_seconds"): 60, ("create_reminder", "message"): "Time's up!",
+        ("create_reminder", "repeat"): False, ("stop_reminder", "id"): -1,
+    }

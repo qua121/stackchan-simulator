@@ -269,6 +269,8 @@ def test_no_server(tool: str, text: str) -> None:
             "x",
             "http://",
             "http://:1:2/",
+            "http://127.0.0.1:99999/x",
+            "http://127.0.0.1:x/x",
             "http://127.0.0.1/\x01",
         ):
             assert (await robot.use(tool, url)).startswith(text.format(url))

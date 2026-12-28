@@ -95,3 +95,11 @@ def test_an_empty_role_is_remembered_as_one(path) -> None:
                 if method == "GET":
                     answers.append("はい" in response.text)
     assert answers == [False, True]
+
+
+def test_a_new_device(path) -> None:
+    memory = DeviceMemory(path)
+    values = {name: memory[name] for name in ("volume", "speaker", "led", "role", "wake_word", "brightness")}
+    assert values == {
+        "volume": 180, "speaker": 3, "led": True, "role": "", "wake_word": False, "brightness": 75,
+    }

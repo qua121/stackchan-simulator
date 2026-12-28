@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 
 import pytest
 from websockets.asyncio.server import serve
@@ -43,6 +44,14 @@ def test_message_format() -> None:
 )
 def test_other_messages_are_ignored(message: bytes) -> None:
     assert decode(message, MAC) is None
+
+
+def test_the_known_kinds() -> None:
+    """As in isKnownType and isAddressedType of local_network_protocol.h."""
+    known = {kind for kind in range(256) if decode(encode(kind, ADDRESS, 0, 1), MAC)}
+    assert known == {*range(0x01, 0x08), *range(0x09, 0x0F), *range(0x10, 0x1C)}
+    without_address = {kind for kind in range(256) if decode(encode(kind, b"", 0, 1), MAC)}
+    assert known - without_address == {*range(0x02, 0x07), 0x12, 0x13}
 
 
 def test_endpoint() -> None:
@@ -123,8 +132,11 @@ def test_an_app_that_stops_reading_is_given_up() -> None:
                 async with asyncio.timeout(10):
                     while not await link.send(DataType.PONG, b""):
                         await asyncio.sleep(0.01)
-                    while await link.send(DataType.JPEG, picture):
-                        pass
+                    is_sent = True
+                    while is_sent:
+                        start = time.perf_counter()
+                        is_sent = await link.send(DataType.JPEG, picture)
+                    assert time.perf_counter() - start == pytest.approx(0.2, abs=0.03)
             finally:  # else the server would wait for the app forever
                 done.set()
                 running.cancel()
@@ -162,6 +174,32 @@ class Link:
                     await asyncio.gather(running, return_exceptions=True)
 
         run(main())
+
+
+def test_an_app_that_does_not_answer_is_tried_every_four_seconds() -> None:
+    """It waits for 2 s, and 2 s more until it tries again."""
+
+    async def scenario() -> None:
+        times: list[float] = []
+
+        async def silent(reader, writer) -> None:
+            times.append(time.perf_counter())
+            await reader.read()
+            writer.close()
+
+        async def ignore(_kind: int, _payload: bytes) -> None:
+            return None
+
+        async with await asyncio.start_server(silent, "127.0.0.1", 0) as listening:
+            link = m5stack_lan.LanLink(MAC, "token", ignore)
+            running = asyncio.create_task(link.run())
+            link.set_endpoint((["127.0.0.1"], listening.sockets[0].getsockname()[1]))
+            await asyncio.sleep(9)
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+        assert [t - times[0] for t in times] == pytest.approx([0, 4, 8], abs=0.1)
+
+    run(scenario())
 
 
 def test_the_first_address_that_works_is_used() -> None:

@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 import random
 
+import pytest
+
 from stackchan_sim import idle, params
 from stackchan_sim.web import contract
 from stackchan_sim.web.simloop import SimLoop
@@ -73,3 +75,42 @@ def test_idle_head_and_eyes_look_the_same_way() -> None:
     for (right, down), (pan, tilt) in seen:
         assert (pan, tilt) == (int(15 * right), -int(10 * down))
     assert max(right for (right, _), _ in seen) > 0.7
+
+
+class Dice(random.Random):
+    """Gives the same gaze and the shortest time to the next one."""
+
+    def uniform(self, _low: float, high: float) -> float:
+        return high
+
+    def randrange(self, *_: int) -> int:
+        return 0
+
+
+@pytest.mark.parametrize("timing, move_s, pause_s", [
+    (idle.AI_STACKCHAN2, 0.5, 0.05),  # 15 deg at 30 deg/s
+    (idle.AI_STACKCHAN_EX, 1.0, 5.0),
+])
+def test_how_long_the_head_moves_and_rests(timing, move_s: float, pause_s: float) -> None:
+    """Like moveRandom of the firmwares."""
+    home, start = (0.0, 0.5), 10.0
+    motion = idle.IdleMotion(start - 5, *home, rng=Dice(), timing=timing)
+    motion.target(start - 5, home)  # nothing to move yet
+    first = math.radians(15), 0.5 - math.radians(10)
+    motion.target(start + 1, home)
+    begin = motion._t0
+    assert begin == start + 1
+    assert motion.target(begin + move_s / 2, home) == pytest.approx((first[0] / 2, 0.5 - math.radians(5)))
+    assert motion.target(begin + move_s - 0.01, home)[0] < first[0]
+    away = (0.3, 0.5)
+    for rested in (0.01, pause_s - 0.02, pause_s - 0.01):
+        assert motion.target(begin + move_s + rested, away) == pytest.approx(first)
+    motion.target(begin + move_s + pause_s + 0.01, away)
+    assert motion.target(begin + move_s + pause_s + 0.1, away)[0] > first[0]
+
+
+def test_the_first_gaze_comes_after_a_second() -> None:
+    motion = idle.IdleMotion(0.0, 0.0, 0.5, rng=Dice())
+    for t, gaze in ((0.0, (0.0, 0.0)), (0.99, (0.0, 0.0)), (1.01, (1.0, 1.0))):
+        motion.target(t, (0.0, 0.5))
+        assert motion.gaze == gaze

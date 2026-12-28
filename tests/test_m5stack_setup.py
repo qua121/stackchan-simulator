@@ -8,7 +8,7 @@ from websockets.exceptions import ConnectionClosedError
 from websockets.sync.client import connect
 
 from stackchan_sim.emulator import Emulator
-from stackchan_sim.web import arduino_json, contract
+from stackchan_sim.web import arduino_json, contract, m5stack_wifi
 from stackchan_sim.web.m5stack_radio import CONFIG, Fragments
 from stackchan_sim.web.m5stack_setup import SetupApp
 from stackchan_sim.web.m5stack_wifi import Failure, WifiNetwork, WifiStation
@@ -104,3 +104,16 @@ def test_a_reset_starts_the_setup_again() -> None:
     app._show_again()
     assert sim.setup_id == "000000000000"
     assert not any(app._screen.update(t) for t in range(20))
+
+
+def test_what_the_app_is_told_for_each_reason_of_the_driver() -> None:
+    """As in wifi_failure.h, with the numbers of ESP-IDF's wifi_err_reason_t."""
+    known = {
+        "ap_not_found": {201}, "ap_full": {5}, "authentication_failed": {23, 202},
+        "handshake_failed": {14, 15, 204}, "unsupported_security": {18, 19, 20, 24, 210, 211},
+        "weak_signal": {200, 212}, "association_failed": {4, 203}, "connection_timeout": {2, 39, 205},
+    }
+    codes = {reason: code for code, reasons in known.items() for reason in reasons}
+    for reason in m5stack_wifi.REASONS:
+        failure = m5stack_wifi._refusal(reason, reported_5ghz=False)
+        assert (failure.code, failure.reason) == (codes.get(reason, "connection_failed"), reason)

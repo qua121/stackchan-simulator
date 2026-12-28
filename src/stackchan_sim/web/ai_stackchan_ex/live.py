@@ -306,7 +306,9 @@ def _is_a(value: Any, kind: str) -> bool:
 def _refusal(schema: dict, args: dict) -> str:
     """Why the arguments do not fit; empty if they do."""
     required = schema.get("required")
-    if isinstance(required, list) and any(name not in args for name in required):
+    if isinstance(required, list) and any(
+        not isinstance(name, str) or name not in args for name in required
+    ):
         return "Missing required argument"
     properties = schema.get("properties")
     for name, rule in properties.items() if isinstance(properties, dict) else ():

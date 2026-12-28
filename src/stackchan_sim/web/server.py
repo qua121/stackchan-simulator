@@ -25,6 +25,7 @@ import dataclasses
 import json
 import logging
 import math
+import os
 from collections.abc import Coroutine
 from pathlib import Path
 
@@ -176,6 +177,16 @@ def _dispatch(loop: SimLoop, msg: dict) -> bool:
     else:
         raise ValueError(f"unknown message type: {mtype!r}")
     return True
+
+
+class _Pages(StaticFiles):
+    """Static files; what Windows does not take as a file name is simply not there."""
+
+    def lookup_path(self, path: str) -> tuple[str, os.stat_result | None]:
+        try:
+            return super().lookup_path(path)
+        except OSError:
+            return "", None
 
 
 def _is_foreign(ws: WebSocket) -> bool:
@@ -391,7 +402,7 @@ def create_app(
     # Mount static frontend last so API routes take precedence. The directory is
     # built by another agent; create a placeholder if missing so startup works.
     _STATIC_DIR.mkdir(parents=True, exist_ok=True)
-    app.mount("/", StaticFiles(directory=str(_STATIC_DIR), html=True), name="static")
+    app.mount("/", _Pages(directory=str(_STATIC_DIR), html=True), name="static")
 
     return app
 

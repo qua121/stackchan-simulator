@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import errno
 import json
 import math
 from collections.abc import Awaitable, Callable
 
 import httpx
 import pytest
+from starlette.staticfiles import StaticFiles
 from virtual_time import run
 
 from stackchan_sim import params
@@ -601,6 +603,18 @@ def test_what_is_no_mesh(name: str) -> None:
 def test_what_is_no_page(path: str) -> None:
     async def scenario(dashboard: Dashboard) -> None:
         assert (await dashboard.http.get(path)).status_code == 404
+
+    play(scenario)
+
+
+def test_a_name_that_windows_does_not_take(monkeypatch) -> None:
+    def refuse(_self: StaticFiles, path: str) -> tuple:
+        raise OSError(errno.EINVAL, "The filename syntax is incorrect", path)
+
+    monkeypatch.setattr(StaticFiles, "lookup_path", refuse)
+
+    async def scenario(dashboard: Dashboard) -> None:
+        assert (await dashboard.http.get("/a:b")).status_code == 404
 
     play(scenario)
 

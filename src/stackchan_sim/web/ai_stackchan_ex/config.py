@@ -13,14 +13,22 @@ import re
 from typing import Any
 
 from ..device_memory import DeviceMemory
+from .tools import Crash
 
 LLM_CHATGPT = 0
 LLM_GEMINI = 3
 LLM_CUSTOM_OPENAI = 4
 MAX_MCP_SERVERS = 5
 
-# Both files hold strings in double quotes, where YAML turns line breaks into spaces.
-_LINE_BREAKS = re.compile(r"[ \t]*(\r\n|\r|\n)((?:[ \t]*(?:\r\n|\r|\n))*)[ \t]*")
+# The files hold strings in double quotes, where YAML 1.1 (libyaml) joins the lines: a
+# single break becomes a space, the last two kinds of break stay as they are.
+_BREAK = r"(?:\r\n|[\r\n\x85\u2028\u2029])"
+_LINE_BREAKS = re.compile(rf"[ \t]*({_BREAK})((?:[ \t]*{_BREAK})*)[ \t]*")
+# What it cannot read: characters that it does not know, and lines that end a document.
+_UNREADABLE = re.compile(
+    "[^\t\n\r -~\x85\xa0-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]"
+    rf"|{_BREAK}(?:---|\.\.\.)(?:[ \t]|{_BREAK})"
+)
 
 _AXES = {
     "pin": (33, 32),
@@ -65,13 +73,34 @@ def _int16(value: int) -> int:
     return value if -(2**15) <= value < 2**15 else 0
 
 
-def _stored_text(value: Any) -> str:
-    """A string as it comes back from the YAML file; empty for anything else."""
+def _text(value: Any) -> str:
+    """A string up to its first zero byte; empty for anything else."""
+    return value.partition("\0")[0] if isinstance(value, str) else ""
+
+
+def _read_back(value: Any) -> Any:
+    """The settings with their strings as they come back from the YAML files.
+
+    Raises :class:`Crash` for text that breaks a file. The device crashes when it reads
+    that, which for some settings is only after they were saved.
+    """
+    if isinstance(value, dict):
+        return {name: _read_back(member) for name, member in value.items()}
+    if isinstance(value, list):
+        return [_read_back(item) for item in value]
     if not isinstance(value, str):
-        return ""
+        return value
+    if _UNREADABLE.search(value):
+        raise Crash("the settings file cannot be read")
 
     def fold(match: re.Match) -> str:
-        return "\n" * len(re.findall(r"\r\n|\r|\n", match[2])) or " "
+        first, *others = (
+            line_break if line_break in "\u2028\u2029" else "\n"
+            for line_break in re.findall(_BREAK, match[1] + match[2])
+        )
+        if first != "\n":
+            return first + "".join(others)
+        return "".join(others) or " "
 
     return _LINE_BREAKS.sub(fold, value)
 
@@ -87,7 +116,7 @@ def _basic(given: Any) -> dict:
     return {
         "servo": servo,
         "takao_base": _member(given, "takao_base") is True,
-        "servo_type": _stored_text(_member(given, "servo_type")) or "PWM",
+        "servo_type": _text(_member(given, "servo_type")) or "PWM",
     }
 
 
@@ -95,25 +124,19 @@ def _checked_server(index: int, server: Any) -> dict:
     where = f"llm.mcpServers[{index}]"
     if not isinstance(server, dict):
         raise InvalidConfig(f"{where} must be an object")
-    name, disabled, url, port = (
-        server.get(key) for key in ("name", "disabled", "url", "port")
-    )
-    if not isinstance(name, str) or not name:
+    name, url = _text(server.get("name")), _text(server.get("url"))
+    disabled, port = server.get("disabled"), server.get("port")
+    if not name:
         raise InvalidConfig(f"{where}.name is required")
     if not isinstance(disabled, bool):
         raise InvalidConfig(f"{where}.disabled must be true or false")
-    if not isinstance(url, str) or not url:
+    if not url:
         raise InvalidConfig(f"{where}.url is required")
     if not _is_int(port):
         raise InvalidConfig(f"{where}.port must be an integer")
     if not 1 <= port <= 65535:
         raise InvalidConfig(f"{where}.port must be from 1 to 65535")
-    return {
-        "name": _stored_text(name),
-        "disabled": disabled,
-        "url": _stored_text(url),
-        "port": port,
-    }
+    return {"name": name, "disabled": disabled, "url": url, "port": port}
 
 
 def _llm(given: Any) -> dict:
@@ -159,15 +182,15 @@ class Config:
     def save(self, given: Any) -> None:
         """Take the settings from a request; what is missing gets its default.
 
-        Raises :class:`InvalidConfig`, and then changes nothing.
+        Raises :class:`InvalidConfig` or :class:`Crash`, and then changes nothing.
         """
         llm = _llm(_member(given, "ex", "llm"))
-        self.llm = llm
-        self._basic = _basic(_member(given, "basic"))
-        self._secrets = {
-            group: {name: _stored_text(_member(given, "sec", group, name)) for name in names}
+        basic = _basic(_member(given, "basic"))
+        secrets = {
+            group: {name: _text(_member(given, "sec", group, name)) for name in names}
             for group, names in _SECRETS.items()
         }
+        self.llm, self._basic, self._secrets = _read_back([llm, basic, secrets])
         self.saved = True
         values = {"basic": self._basic, "llm": self.llm}
         self._memory.store(ex_config=json.dumps(values, ensure_ascii=False))

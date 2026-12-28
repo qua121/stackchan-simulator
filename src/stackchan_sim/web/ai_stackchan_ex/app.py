@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -37,12 +38,16 @@ from ..device_http import (
     plain_text,
     request_args,
 )
+from ..traffic import CHANNEL_HTTP
 from .config import InvalidConfig
 from .robot import PoweredOff, Robot
 from .tools import Crash
 
 _PAGES = Path(__file__).parent / "pages"
 _RESTART_DELAY_S = 0.2
+_BREAKS_FILE = "送られた設定に、設定ファイルを壊す文字があります。実機はファイルを読むときに異常終了します"
+
+_log = logging.getLogger(__name__)
 
 
 def _json(value: object) -> Response:
@@ -140,6 +145,11 @@ def create_ex_app(robot: Robot) -> FastAPI:
             robot.config.save(given)
         except InvalidConfig as exc:
             return plain_text(str(exc), 400)
+        except Crash:
+            _log.warning(_BREAKS_FILE)
+            sim.traffic.add(CHANNEL_HTTP, "異常終了", response=_BREAKS_FILE, ok=False)
+            await robot.restart()
+            return NoAnswer()
         return _json({"status": "ok"})
 
     async def restart_soon() -> None:

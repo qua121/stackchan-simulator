@@ -6,6 +6,7 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 
+import httpx
 import pytest
 from virtual_time import run
 
@@ -219,3 +220,110 @@ def test_a_failed_upgrade_goes_on(monkeypatch: pytest.MonkeyPatch) -> None:
         assert not device.sim.upgrading
 
     _boot([answer], scenario)
+
+
+def _ask(monkeypatch, answer: tuple[int, bytes] | Exception, work):
+    """What ``work(sim)`` gives if the server answers so, and the request."""
+    requests = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer[0], content=answer[1])
+
+    def client(_url: str, timeout: float) -> httpx.AsyncClient:
+        assert timeout == 15.0
+        return httpx.AsyncClient(transport=httpx.MockTransport(handle))
+
+    async def noop(_message: dict) -> None:
+        return None
+
+    monkeypatch.setattr(m5stack_activation, "http_client", client)
+    sim = SimLoop(noop, profile="m5stack")
+    return run(work(sim)), requests[0], sim
+
+
+def _fetch(monkeypatch, answer: object, status: int = 200) -> m5stack_activation.Config:
+    data = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+    return _ask(
+        monkeypatch, (status, data), lambda sim: m5stack_activation.fetch(sim, "http://a/b")
+    )[0]
+
+
+def test_the_device_describes_itself(monkeypatch) -> None:
+    _, request, sim = _ask(
+        monkeypatch, (200, b"{}"), lambda sim: m5stack_activation.fetch(sim, "http://a/b")
+    )
+    assert (request.method, str(request.url)) == ("POST", "http://a/b")
+    names = ("Activation-Version", "Client-Id", "Accept-Language", "Content-Type")
+    assert [request.headers[name] for name in names] == [
+        "1", sim.memory.uuid, "en-US", "application/json",
+    ]
+    assert request.headers["User-Agent"].startswith("m5stack-stack-chan/")
+
+
+def test_the_shortest_address_has_ten_characters(monkeypatch) -> None:
+    async def fetch(sim, url):
+        return await m5stack_activation.fetch(sim, url)
+
+    _ask(monkeypatch, (200, b"{}"), lambda sim: fetch(sim, "http://a/b"))
+    with pytest.raises(m5stack_activation.ConfigError, match="too short"):
+        _ask(monkeypatch, (200, b"{}"), lambda sim: fetch(sim, "http://a/"))
+
+
+def test_what_the_device_takes_from_the_answer(monkeypatch) -> None:
+    config = _fetch(monkeypatch, {
+        "WebSocket": {"url": "ws://x", "version": 2.9, "on": True, "none": None},
+        "mqtt": {}, "activation": {"code": "", "challenge": "abc", "message": 5},
+        "firmware": {"version": "9", "url": "http://f", "force": 1.5},
+    })
+    assert config.websocket == {"url": "ws://x", "version": 2}
+    assert config.has_mqtt and config.needs_binding
+    assert (config.code, config.challenge) == ("", "abc")
+    assert (config.firmware_url, config.firmware_version) == ("http://f", "9")
+
+
+@pytest.mark.parametrize("firmware", [
+    {"version": "9", "url": "http://f"},
+    {"version": "9", "url": "http://f", "force": 0},
+    {"version": "9", "url": "http://f", "force": 2},
+    {"version": "9", "url": "http://f", "force": True},
+    {"url": "http://f", "force": 1},
+    {"version": "9", "force": 1},
+    {"version": 9, "url": "http://f", "force": 1},
+    "x",
+])
+def test_an_upgrade_is_done_only_if_it_is_ordered(monkeypatch, firmware) -> None:
+    config = _fetch(monkeypatch, {"firmware": firmware, "websocket": "x", "mqtt": "x",
+                                  "activation": {"code": 5}})
+    assert (config.firmware_url, config.firmware_version) == (None, "")
+    assert (config.websocket, config.has_mqtt, config.needs_binding) == (None, False, False)
+    assert (config.code, config.challenge) == ("", None)
+
+
+@pytest.mark.parametrize("answer, status, reason", [
+    (b"{}", 201, "HTTP 201"), (b"{}", 500, "HTTP 500"), (b"<html>", 200, "not JSON"),
+    (b"[" * 100_000, 200, "not JSON"),
+])
+def test_answers_that_are_failures(monkeypatch, answer, status, reason) -> None:
+    with pytest.raises(m5stack_activation.ConfigError, match=reason):
+        _fetch(monkeypatch, answer, status)
+
+
+def test_bytes_that_are_no_text_do_no_harm(monkeypatch) -> None:
+    config = _fetch(monkeypatch, b'{"activation": {"code": "\xff"}}')
+    assert config.needs_binding and config.code == "\ufffd"
+
+
+@pytest.mark.parametrize("answer, result", [
+    ((200, b""), "activated"), ((202, b""), "waiting"), ((201, b""), "refused"),
+    ((500, b""), "refused"), (httpx.ConnectError("x"), "refused"),
+])
+def test_the_challenge_is_answered_without_a_serial_number(monkeypatch, answer, result) -> None:
+    for url in ("http://a/ota", "http://a/ota/"):
+        got, request, _sim = _ask(
+            monkeypatch, answer, lambda sim, url=url: m5stack_activation.activate(sim, url)
+        )
+        assert got == result
+        assert str(request.url) == "http://a/ota/activate" and request.content == b"{}"

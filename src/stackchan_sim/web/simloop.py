@@ -51,9 +51,6 @@ Broadcast = Callable[[dict], Awaitable[None]]
 
 #: Most simulated time (s) to catch up on at once; after a longer delay it lags behind.
 _MAX_CATCH_UP_S = 0.25
-#: Time (s) in which the product's body LEDs fade to a new colour.
-
-
 _SLEEP_AFTER_S = 300.0
 _SLEEPY_SPEED = 80
 _PREVIEW_S = 6.0
@@ -1028,8 +1025,6 @@ class SimLoop:
         """Swap in a fresh robot/controller, preserving targets and gains."""
         self._leave_recording()
         self._robot, self._controller = self._build(self.kp, self.kv)
-        if self.mode == contract.MODE_MANUAL:
-            self._robot.set_target(self.manual_pan, self.manual_tilt)
         self._forget_motion()
         self._restart_motion()
 

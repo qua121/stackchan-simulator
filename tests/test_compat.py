@@ -406,3 +406,67 @@ def test_like_device_uses_the_key_it_was_given(monkeypatch) -> None:
     sim.like_device = False
     client.get("/chat", params={"text": "a"})
     assert requests[-1][0] == "Bearer configured"
+
+
+def test_the_settings_pages_send_what_the_device_reads() -> None:
+    client, sim = _client()
+    page = client.get("/apikey")
+    assert page.status_code == 200 and page.headers["content-type"] == "text/html"
+    for name in ("openai", "voicevox", "sttapikey"):
+        assert f'name="{name}"' in page.text
+    assert '"/apikey_set"' in page.text and "if (input.value)" in page.text
+    page = client.post("/role").text  # any method
+    # As text: the device reads nothing else.
+    assert '"/role_set"' in page and '"Content-Type": "text/plain;charset=UTF-8"' in page
+    assert client.get("/apikey_set").status_code == 404
+    assert client.post("/apikey_set", files={"openai": (None, "a"), "sttapikey": (None, "b")}).text == "OK"
+    assert sim.api_keys == {"openai": "a", "voicevox": "", "sttapikey": "b"}
+
+
+def test_a_setting_that_is_not_named_stays_but_for_the_volume() -> None:
+    client, sim = _client()
+    client.get("/setting", params={"speaker": 5, "led": "off", "volume": 3})
+    assert (sim.volume, sim.speaker, sim.led) == (3, 5, False)
+    client.get("/setting")
+    assert (sim.volume, sim.speaker, sim.led) == (180, 5, False)
+    client.get("/setting", params={"speaker": 61, "led": "on", "volume": 256})
+    assert (sim.volume, sim.speaker, sim.led) == (255, 60, True)
+    client.get("/setting")
+    assert sim.led
+    client.get("/setting", params={"speaker": -1, "led": "ON", "volume": -1})
+    assert (sim.volume, sim.speaker, sim.led) == (255, 60, False)
+
+
+def test_a_voice_can_be_named_with_speech_and_chat() -> None:
+    client, sim = _client()
+    client.get("/speech", params={"say": "a", "voice": "7"})
+    client.get("/speech", params={"say": "a", "voice": ""})
+    assert sim.voice == 7
+    page = client.get("/chat", params={"text": "a", "voice": "8"})
+    assert sim.voice == 8
+    assert page.headers["content-security-policy"] == "sandbox"
+    client.get("/chat", params={"text": "a"})
+    assert sim.voice == 8
+
+
+def test_the_request_document_is_shown_as_the_device_writes_it() -> None:
+    client, _sim = _client()
+    page = client.get("/role_get")
+    body = page.text.partition("<pre>")[2].partition("</pre>")[0]
+    assert body.startswith('{\r\n  "model": "gpt-4o-mini",\r\n  "messages": [')
+    assert json.loads(body)["messages"] == conversation.FIRST_MESSAGES
+    page = client.post("/role_set", content="先生です", headers={"Content-Type": "text/plain"})
+    assert page.text.startswith("<html><body><pre>{") and "先生です" in page.text
+    assert page.headers["content-security-policy"] == "sandbox"
+    answer = client.get("/role_get")
+    assert "先生です" in answer.text and answer.headers["content-security-policy"] == "sandbox"
+
+
+def test_without_a_backend_that_of_the_environment_answers(monkeypatch) -> None:
+    async def answer(_messages) -> str:
+        return "環境から"
+
+    monkeypatch.setattr("stackchan_sim.web.llm.from_env", lambda: answer)
+    client, sim = _client()
+    assert "環境から" in client.get("/chat", params={"text": "a"}).text
+    assert sim.last_speech == "環境から"

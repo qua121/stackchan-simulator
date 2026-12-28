@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 TICK_S = 0.02  # the time that one update of the device moves an animation on
 
 _REST = 0.1  # a spring has settled below this offset and speed
@@ -112,22 +114,32 @@ class Spring(Animation):
 def _spring_after(
     t: float, y: float, v: float, stiffness: float, damping: float
 ) -> tuple[float, float]:
-    """Solution of ``y'' = -stiffness * y - damping * y'`` after the time ``t``."""
-    a = damping / 2.0
-    disc = a * a - stiffness
-    r = math.sqrt(abs(disc))
-    if r * t < 1e-6:  # critically damped
-        c, s = 1.0, t
-    elif disc > 0:
-        angle = min(r * t, 300.0)  # as the device does, against overflows
-        c, s = math.cosh(angle), math.sinh(angle) / r
+    """Offset and speed after the time ``t``, as the device computes them.
+
+    That is the solution of ``y'' = -stiffness * y - damping * y'`` unless the spring is
+    overdamped: then the device divides a part of it by the frequency once too often, so
+    that the value sets off with a jump of its speed. Speeds never lead to such a spring,
+    only an app's own stiffness and damping.
+    """
+    if stiffness == 0:  # nothing draws it; the device computes no number then
+        return y, 0.0
+    free = math.sqrt(stiffness)
+    # In single precision, where a critically damped spring has exactly 1.
+    ratio = float(np.float32(damping / (2.0 * free)))
+    a = ratio * free
+    r = free * math.sqrt(abs(ratio * ratio - 1.0))
+    pull = v + a * y
+    if ratio < 1:
+        c, s, bend = math.cos(r * t), math.sin(r * t) / r, -r * r
+    elif ratio == 1:
+        c, s, bend = 1.0, t, 0.0
     else:
-        c, s = math.cos(r * t), math.sin(r * t) / r
+        angle = min(r * t, 300.0)  # against overflows
+        c, s, bend = math.cosh(angle), math.sinh(angle) / r, r * r
+        pull /= r
     decay = math.exp(-a * t)
-    return (
-        decay * ((c + a * s) * y + s * v),
-        decay * (-stiffness * s * y + (c - a * s) * v),
-    )
+    offset = decay * (y * c + pull * s)
+    return offset, decay * (pull * c + bend * y * s) - a * offset
 
 
 class NeonLight:

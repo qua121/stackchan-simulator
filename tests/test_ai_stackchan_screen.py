@@ -254,7 +254,7 @@ def test_it_listens_but_does_not_answer_while_speech_is_stuck(sim) -> None:
         await press
 
     run(scenario())
-    assert not asked
+    assert not asked and not sim.chat_history  # unlike with /chat, which says "busy"
     sim.reset()
     assert not sim.speech_stuck
 

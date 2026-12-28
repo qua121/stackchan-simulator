@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import socket
@@ -10,11 +11,14 @@ import time
 
 import httpx
 import pytest
+from PIL import Image
+from virtual_time import run
 from websockets.sync.client import connect
 
 from stackchan_sim import emulator
 from stackchan_sim.emulator import Emulator
 from stackchan_sim.web import llm
+from stackchan_sim.web.ai.llm_openai import OpenAICompatChat
 from stackchan_sim.web.simloop import SimLoop
 
 
@@ -330,3 +334,181 @@ def test_the_address_of_a_failed_request_is_told_without_secrets(
     terminal = capsys.readouterr().err
     assert reason in terminal
     assert "my-" not in str(log) + terminal
+
+
+def test_the_options_reach_the_parts(tmp_path, monkeypatch) -> None:
+    given = {}
+
+    def create(sim, app, **options):
+        given.update(options, app=app)
+        return original(sim, app, **options)
+
+    original = emulator.m5stack_apps.create_app
+    monkeypatch.setattr(emulator.m5stack_apps, "create_app", create)
+    Image.new("RGB", (32, 24), "red").save(tmp_path / "a.png")
+    networks = [("家", "password", None)]
+    robot = Emulator(
+        profile="m5stack", product_app="espnow", espnow_role="sender", espnow_channel=7,
+        espnow_id=3, wifi_networks=networks, camera_file=str(tmp_path / "a.png"),
+        idle_motion=True, like_device=True, speed=3,
+    )
+    assert given == {
+        "app": "espnow", "role": "sender", "channel": 7, "robot_id": 3, "networks": networks
+    }
+    sim = robot._sim
+    assert (sim.mode, sim.like_device, sim._speed, sim.profile) == ("idle", True, 3, "m5stack")
+    assert sim.camera._path == tmp_path / "a.png"
+    plain = Emulator()._sim
+    assert (plain.mode, plain.like_device, plain.camera._path) == ("manual", False, None)
+
+
+def test_it_starts_only_once_and_an_unused_one_can_be_stopped() -> None:
+    robot = Emulator()
+    robot.stop()
+    robot.wait()
+    with pytest.raises(RuntimeError, match="動いていません"):
+        robot.status()
+    with robot:
+        with pytest.raises(RuntimeError, match="一度だけ"):
+            robot.start()
+        assert robot.status().expression == "neutral"
+        waiting = threading.Thread(target=robot.wait)
+        waiting.start()
+        time.sleep(0.05)
+        assert waiting.is_alive()
+    waiting.join(5)
+    assert not waiting.is_alive()
+    with pytest.raises(RuntimeError, match="動いていません"):
+        robot.status()
+
+
+def test_a_second_port_in_use_frees_the_first() -> None:
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        with pytest.raises(OSError):
+            Emulator(dashboard_port=port, port=taken.getsockname()[1]).start()
+    socket.create_server(("127.0.0.1", port)).close()
+
+
+def test_a_start_that_fails_or_takes_too_long_is_told(monkeypatch) -> None:
+    async def fail(_sockets) -> None:
+        return None
+
+    robot = Emulator()
+    monkeypatch.setattr(robot, "_serve", fail)
+    started = time.perf_counter()
+    with pytest.raises(RuntimeError, match="起動できませんでした"):
+        robot.start()
+    assert time.perf_counter() - started < 15  # at once, not after the timeout
+
+    monkeypatch.setattr(emulator, "_START_TIMEOUT_S", 0.0)
+
+    async def slow(self, config=None) -> None:
+        while not self.should_exit:
+            time.sleep(0.01)
+
+    monkeypatch.setattr(emulator.uvicorn.Server, "serve", lambda self, sockets: slow(self))
+    robot = Emulator()
+    with pytest.raises(RuntimeError, match="起動できませんでした"):
+        robot.start()
+    assert not robot._thread.is_alive()
+
+
+def test_only_the_dashboard_tells_its_server_and_the_date(stackchan) -> None:
+    device = httpx.get(f"{stackchan.api_url}/inline").headers
+    assert "server" not in device and "date" not in device
+    dashboard = httpx.get(f"{stackchan.dashboard_url}/healthz").headers
+    assert "server" in dashboard and "date" in dashboard
+
+
+def test_an_ex_robot_knows_its_own_address() -> None:
+    robot = Emulator(firmware="ai-stackchan-ex")
+    with robot:
+        assert robot._robot.url == robot.api_url
+
+
+class _Answers:
+    async def __call__(self, messages: list[dict]) -> str:
+        return "はい"
+
+
+def test_what_can_be_a_chat_backend() -> None:
+    async def nothing(_messages):
+        return None
+
+    def later(messages):
+        return _Answers()(messages)
+
+    cases = ((_Answers(), "はい"), (later, "はい"), (nothing, None), (None, "a"))
+    for chat, answer in cases:
+        assert run(emulator._backend(chat)([{"role": "user", "content": "a"}])) == answer
+
+
+def test_the_client_of_an_llm_server_is_used_as_it_is() -> None:
+    chat = OpenAICompatChat("http://127.0.0.1:1", "x", "y")
+    assert emulator._backend(chat) is chat
+
+
+def test_a_function_is_asked_in_a_thread_that_does_not_keep_the_program() -> None:
+    threads = []
+
+    def ask(value: int) -> int:
+        threads.append(threading.current_thread())
+        return value + 1
+
+    def stop() -> None:
+        raise StopIteration("x")
+
+    assert asyncio.run(emulator._in_thread(ask, 1)) == 2
+    assert threads[0] is not threading.current_thread() and threads[0].daemon
+    with pytest.raises(RuntimeError) as failure:
+        asyncio.run(emulator._in_thread(stop))
+    assert isinstance(failure.value.__cause__, StopIteration)
+
+
+def test_an_answer_after_the_question_was_given_up_is_dropped() -> None:
+    release, problems = threading.Event(), []
+
+    async def scenario() -> None:
+        asyncio.get_running_loop().set_exception_handler(lambda _l, c: problems.append(c))
+        asking = asyncio.ensure_future(emulator._in_thread(release.wait))
+        await asyncio.sleep(0.01)
+        asking.cancel()
+        release.set()
+        await asyncio.sleep(0.1)
+
+    asyncio.run(scenario())
+    assert not problems
+
+
+def test_an_answer_after_the_end_of_the_emulator_is_dropped(monkeypatch) -> None:
+    release, problems = threading.Event(), []
+    monkeypatch.setattr(threading, "excepthook", problems.append)
+
+    async def scenario() -> None:
+        asyncio.ensure_future(emulator._in_thread(release.wait))
+        await asyncio.sleep(0.01)
+
+    asyncio.run(scenario())
+    release.set()
+    for thread in threading.enumerate():
+        if thread.name == "stackchan-chat":
+            thread.join(5)
+    assert not problems
+
+
+def test_moving_is_no_change_but_the_rest_is(stackchan) -> None:
+    changes = emulator._Changes(stackchan._sim)
+    stackchan._read(lambda: stackchan._sim.set_target(1.0, 0.2))
+
+    def note() -> None:
+        changes()
+
+    for _ in range(5):
+        stackchan._read(note)
+        time.sleep(0.01)
+    assert len(changes.take()) == 2  # the first one and the present
+    stackchan._read(lambda: (stackchan._sim.set_expression(4), note()))
+    assert [s.expression for s in changes.take()] == ["sad", "sad"]
+    assert len(changes.take()) == 1

@@ -9,9 +9,11 @@ programs live in real time.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import ctypes
 import sys
 import time
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Iterator
 from typing import Any, TypeVar
 from unittest import mock
 
@@ -19,6 +21,9 @@ _T = TypeVar("_T")
 
 #: Real time that data on its way between two sockets of this computer may take.
 _DELIVERY_S = 0.002
+#: Real time that a connection may take. Windows needs two seconds to find out that nobody
+#: listens at a port.
+_CONNECT_S = 10.0
 
 
 class _Selector:
@@ -35,7 +40,10 @@ class _Selector:
         if timeout is None or self._loop.threads:
             # A thread wakes the loop when it has finished.
             return self._selector.select(timeout if timeout == 0 else None)
-        events = self._selector.select(min(timeout, _DELIVERY_S))
+        if self._loop.connecting and timeout > 0:
+            events = self._selector.select(_CONNECT_S)
+        else:
+            events = self._selector.select(min(timeout, _DELIVERY_S))
         if not events:
             self._loop.now += timeout
         return events
@@ -48,12 +56,20 @@ class _Loop(_BaseLoop):
     def __init__(self) -> None:
         self.now = 1000.0
         self.threads = 0
+        self.connecting = 0
         super().__init__()
         self._selector = _Selector(self._selector, self)
         self._clock_resolution = 1e-9
 
     def time(self) -> float:
         return self.now
+
+    async def sock_connect(self, sock: Any, address: Any) -> None:
+        self.connecting += 1
+        try:
+            await super().sock_connect(sock, address)
+        finally:
+            self.connecting -= 1
 
     def run_in_executor(self, executor: Any, func: Any, *args: Any) -> asyncio.Future:
         self.threads += 1
@@ -65,8 +81,21 @@ class _Loop(_BaseLoop):
         self.threads -= 1
 
 
+@contextlib.contextmanager
+def _short_waits() -> Iterator[None]:
+    """Let Windows wait as briefly as asked; it takes up to 16 ms otherwise."""
+    if sys.platform != "win32":
+        yield
+        return
+    ctypes.windll.winmm.timeBeginPeriod(1)
+    try:
+        yield
+    finally:
+        ctypes.windll.winmm.timeEndPeriod(1)
+
+
 def run(work: Coroutine[Any, Any, _T]) -> _T:
     """``asyncio.run`` on such a clock, which ``time.perf_counter`` shows too."""
     loop = _Loop()
-    with mock.patch.object(time, "perf_counter", loop.time):
+    with _short_waits(), mock.patch.object(time, "perf_counter", loop.time):
         return asyncio.run(work, loop_factory=lambda: loop)

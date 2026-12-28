@@ -17,7 +17,7 @@ def print_safely() -> None:
     to another program. It is UTF-8 then.
     """
     for stream in (sys.stdout, sys.stderr):
-        if stream is None or not hasattr(stream, "reconfigure"):
+        if not hasattr(stream, "reconfigure"):
             continue  # there is no output, or not to a file
         if not codecs.lookup(stream.encoding).name.startswith(_JAPANESE):
             stream.reconfigure(encoding="utf-8")

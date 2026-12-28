@@ -24,7 +24,9 @@ def test_message_format() -> None:
     message = encode(0x11, b"hi", session=258, sequence=3)
     assert message.hex() == "534301110000" + "0000000000000102" + "00000003" + "0002" + "6869"
     assert decode(message, MAC) == (0x11, b"hi")
-    assert decode(encode(0x04, ADDRESS + b"{}", 0, 1), MAC) == (0x04, b"{}")
+    for kind in (*range(0x02, 0x07), 0x12, 0x13):
+        assert decode(encode(kind, ADDRESS + b"{}", 0, 1), MAC) == (kind, b"{}")
+    assert decode(encode(0x07, ADDRESS, 0, 1), MAC) == (0x07, ADDRESS)
 
 
 @pytest.mark.parametrize(
@@ -129,3 +131,94 @@ def test_an_app_that_stops_reading_is_given_up() -> None:
                 await asyncio.gather(running, return_exceptions=True)
 
     run(scenario())
+
+
+class Link:
+    """The device's side, and an app that listens at ``port``."""
+
+    def __init__(self) -> None:
+        self.apps: list = []  # their connections, one after the other
+        self.at_app: list[bytes] = []
+        self.received: list[tuple[int, bytes]] = []
+
+    async def _receive(self, kind: int, payload: bytes) -> None:
+        self.received.append((kind, payload))
+
+    async def _app(self, ws) -> None:
+        self.apps.append(ws)
+        async for message in ws:
+            self.at_app.append(message)
+
+    def play(self, scenario) -> None:
+        async def main() -> None:
+            self.link = m5stack_lan.LanLink(MAC, "token", self._receive)
+            async with serve(self._app, "127.0.0.1", 0) as listening:
+                self.port = listening.sockets[0].getsockname()[1]
+                running = asyncio.create_task(self.link.run())
+                try:
+                    await scenario(self)
+                finally:
+                    running.cancel()
+                    await asyncio.gather(running, return_exceptions=True)
+
+        run(main())
+
+
+def test_the_first_address_that_works_is_used() -> None:
+    async def scenario(link: Link) -> None:
+        await asyncio.sleep(9)
+        assert link.apps == [] and not await link.link.send(DataType.PONG, b"")
+        link.link.set_endpoint((["no address", "[x", "127.0.0.1"], link.port))
+        await asyncio.sleep(0.1)
+        (app,) = link.apps
+        assert app.request.path == "/ws"
+        for number in (1, 2):
+            assert await link.link.send(DataType.PONG, b"x" * number)
+        await asyncio.sleep(0.05)
+        session = link.at_app[0][6:14]
+        assert link.at_app == [
+            encode(DataType.PONG, b"x" * n, int.from_bytes(session, "big"), n) for n in (1, 2)
+        ]
+        assert session[0] < 0x80
+        assert await link.link.send(DataType.JPEG, bytes(m5stack_lan.MAX_PAYLOAD))
+        assert not await link.link.send(DataType.JPEG, bytes(m5stack_lan.MAX_PAYLOAD + 1))
+        await app.send("SC\x01 a text that is longer than the head of a message")
+        await app.send(b"no message")
+        await app.send(encode(DataType.TEXT_MESSAGE, b"{}", 0, 1))
+        await asyncio.sleep(0.05)
+        assert link.received == [(DataType.TEXT_MESSAGE, b"{}")]
+
+    Link().play(scenario)
+
+
+def test_when_it_connects_again() -> None:
+    async def scenario(link: Link) -> None:
+        where = ["127.0.0.1", "127.0.0.1"], link.port
+        link.link.set_endpoint(where)
+        await asyncio.sleep(0.1)
+        await link.apps[0].close()
+        await asyncio.sleep(1.7)
+        assert len(link.apps) == 1  # two seconds after the last attempt
+        assert not await link.link.send(DataType.PONG, b"")
+        await asyncio.sleep(0.4)
+        assert len(link.apps) == 2
+        await asyncio.sleep(3)
+        await link.apps[1].close()
+        await asyncio.sleep(0.1)
+        assert len(link.apps) == 3  # at once: the last attempt was long ago
+        link.link.set_endpoint((["127.0.0.1"], 1))  # does not end what works
+        await asyncio.sleep(3)
+        assert await link.link.send(DataType.PONG, b"")
+        link.apps[2].transport.abort()
+        await asyncio.sleep(5)
+        assert len(link.apps) == 3  # nobody at the new address
+        link.link.set_endpoint(where)
+        await asyncio.sleep(0.1)
+        assert len(link.apps) == 4  # at once
+        await asyncio.sleep(0.05)
+        link.at_app.clear()
+        await link.link.send(DataType.PONG, b"")
+        await asyncio.sleep(0.05)
+        assert link.at_app[0][14:18] == b"\0\0\0\x01"  # counted anew
+
+    Link().play(scenario)

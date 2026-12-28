@@ -105,7 +105,6 @@ def _form_args(body: bytes, boundary: bytes) -> Args:
             continue
         name = line.partition(b"=")[2][1:]
         is_file = b"=" in name
-        name = name.partition(b'"')[0] if is_file else name[:-1]
         if lines.next()[:12].lower() == b"content-type":
             lines.next()
         if is_file:
@@ -116,7 +115,7 @@ def _form_args(body: bytes, boundary: bytes) -> Args:
         while not (line := lines.next()).startswith(delimiter):
             # Empty lines at the start are lost.
             value = value + b"\n" + line if value else line
-        args.append((_text(name), _text(value)))
+        args.append((_text(name[:-1]), _text(value)))
         if line == delimiter + b"--":
             return args
 

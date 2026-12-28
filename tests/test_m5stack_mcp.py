@@ -148,6 +148,8 @@ def test_reminders(device: Device) -> None:
     assert device.call("get_reminders") == (
         '[{"id": 3, "duration_ms": 1000, "message": "say "hi"", "repeat": false}]'
     )
+    device.call("create_reminder", message="")
+    assert "Time's up!" in device.call("get_reminders")
 
 
 def test_transport_rules(device: Device) -> None:
@@ -370,3 +372,68 @@ def test_list_starts_at_the_cursor(device: Device) -> None:
             "code": -32603,
             "message": "Failed to add tool  because of payload size limit",
         }
+
+
+@pytest.mark.parametrize("params, message", [
+    (None, "Missing params"),
+    ({}, "Missing tool name"),
+    ({"name": 5}, "Missing tool name"),
+    ({"name": "self.reboot", "arguments": []}, "Invalid arguments: expected object"),
+    ({"name": "Self.reboot"}, "Unknown tool: Self.reboot"),
+])
+def test_calls_that_name_no_tool(device: Device, params, message: str) -> None:
+    error = {"code": -32602, "message": message}
+    assert device.rpc("tools/call", params)["error"] == error
+
+
+@pytest.mark.parametrize("message", [
+    {"id": True}, {"id": None}, {"id": 1.5}, {"params": []}, {"params": None},
+    {"jsonrpc": "1.0"}, {"method": 5}, {"jsonrpc": None},
+])
+def test_messages_that_the_server_refuses(device: Device, message: dict) -> None:
+    good = {"jsonrpc": "2.0", "id": "text", "method": "tools/list"}
+    answer = device.http.post("/mcp", json=good)
+    assert answer.status_code == 200 and answer.json()["id"] == "text"
+    assert device.http.post("/mcp", json=good | message).status_code == 400
+
+
+@pytest.mark.parametrize("origin, status", [
+    ("http://127.0.0.1", 200), ("https://[::1]:5", 200), ("null", 403), ("http://[x", 403),
+    ("http://localhost.evil.example", 403),
+])
+def test_origins(device: Device, origin: str, status: int) -> None:
+    message = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    answer = device.http.post("/mcp", json=message, headers={"Origin": origin})
+    assert answer.status_code == status
+
+
+def test_the_other_general_tools(device: Device) -> None:
+    def call(tool: str, **arguments) -> str:
+        params = {"name": f"self.{tool}", "arguments": arguments}
+        return device.rpc("tools/call", params)["result"]["content"][0]["text"]
+
+    assert [call("screen.set_theme", theme=t) for t in ("light", "dark", "red")] == [
+        "true", "true", "false",
+    ]
+    assert json.loads(call("get_device_status"))["screen"]["theme"] == "light"
+    assert json.loads(call("screen.get_info")) == {
+        "width": 320, "height": 240, "monochrome": False,
+    }
+    assert call("assets.set_download_url", url="http://x/a") == "true"
+    assert device.sim.memory["assets_url"] == "http://x/a"
+
+
+@pytest.mark.parametrize("value, stored", [(100, 100), (0, 0), (99.9, 99), (-0.5, 0)])
+def test_numbers_become_whole(device: Device, value: float, stored: int) -> None:
+    params = {"name": "self.audio_speaker.set_volume", "arguments": {"volume": value}}
+    assert device.rpc("tools/call", params)["result"]["isError"] is False
+    assert device.sim.output_volume == stored
+    for wrong in (-1, 101, 1e300):
+        params["arguments"]["volume"] = wrong
+        assert "volume" in device.rpc("tools/call", params)["error"]["message"]
+    assert device.sim.output_volume == stored
+
+
+def test_angles_lose_their_decimals(device: Device, monkeypatch) -> None:
+    monkeypatch.setattr(m5stack_mcp, "read_head", lambda *_pose: (299, -19))
+    assert json.loads(device.call("get_head_angles")) == {"yaw": 29, "pitch": -1}

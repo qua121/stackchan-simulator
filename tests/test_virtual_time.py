@@ -18,7 +18,7 @@ def test_sleeping_takes_no_time_but_is_exact() -> None:
         return time.perf_counter() - start
 
     real = time.perf_counter()
-    assert run(scenario()) == pytest.approx(1000, abs=1e-6)
+    assert run(scenario(), limit_s=2000) == pytest.approx(1000, abs=1e-6)
     assert time.perf_counter() - real < 5  # the true clock is back
 
 
@@ -113,3 +113,14 @@ def test_a_refused_connection_is_faster_than_a_deadline() -> None:
         task.cancel()
 
     run(main())
+
+
+def test_what_never_comes_is_not_awaited_forever() -> None:
+    """A broken program makes a test fail, and does not keep the computer busy."""
+
+    async def main() -> None:
+        while True:
+            await asyncio.sleep(0.1)
+
+    with pytest.raises(TimeoutError, match="virtual"):
+        run(main())

@@ -42,3 +42,8 @@ packages = ["src/stackchan_sim"]
 dev = [
     "pytest>=9.0.3",
 ]
+
+[tool.pytest.ini_options]
+# A test that never ends shows where it is and ends the run (the slowest takes about 4 s).
+faulthandler_timeout = 120
+faulthandler_exit_on_timeout = true

@@ -102,10 +102,10 @@ def test_the_mouth_turns_about_its_centre_when_it_was_turned() -> None:
     avatar = Avatar()
     pivots = []
     # The size it had on the screen counts, not the one it gets at the same time.
-    for values in ({"rotation": 300}, {"weight": 100}, {"rotation": 400, "weight": 50}):
+    for values in ({"rotation": 300}, {"weight": 100}, {"rotation": 400, "weight": 50}, {"x": 5}):
         avatar.mouth.set(**values)
         pivots.append(avatar.frame(0.0, False, idle=False)["mouth"]["pivot"])
-    assert pivots == [0, 0, 100]
+    assert pivots == [0, 0, 100, 100]
 
 
 def test_breathing_moves_the_face_from_where_it_is() -> None:
@@ -252,3 +252,87 @@ def test_a_frozen_face_keeps_the_offset_of_the_breath() -> None:
     # Later breathing moves it from there.
     heights = [avatar.frame(t, False, attentive=True)["mouth"]["y"] for t in (5.0, 5.7)]
     assert heights == [8, 16]
+
+
+def _eyes(avatar: Avatar, *times: float, idle: bool = True) -> list[int]:
+    return [avatar.frame(t, False, idle, attentive=True)["left_eye"]["weight"] for t in times]
+
+
+def test_each_change_comes_at_its_time_and_not_after_it() -> None:
+    avatar = Avatar(Dice(4000, 80))
+    avatar.show_affection(2.0)
+    hearts = [avatar.frame(t, False, attentive=True)["decorations"]["heart"] for t in (0.0, 1.5, 2.0)]
+    assert hearts == [150, 200, None]
+    assert _eyes(Avatar(), 0.0, 5.0, 5.2) == [100, 100, 25]
+    avatar = Avatar(dice := Dice(4000, 80))
+    for t, asked in ((0.0, 0), (0.25, 0), (0.5, 2)):
+        avatar.frame(t, False)
+        assert len(dice.ranges) == asked
+
+
+def test_blinks_are_at_least_5_2_seconds_apart(monkeypatch) -> None:
+    chance = random.Random(1)
+    monkeypatch.setattr(chance, "uniform", lambda _low, high: high)
+    avatar = Avatar(chance)
+    # Closed at 5.2, open at 5.4, and closed again 5.7 s later.
+    assert _eyes(avatar, 0.0, 5.21, 5.42, 11.1, 11.13) == [100, 25, 100, 100, 25]
+
+
+def test_the_heart_and_the_spirals_begin_again_each_time() -> None:
+    avatar = Avatar()
+    avatar.frame(0.0, False)
+    avatar.show_affection(2.0)
+    hearts = [avatar.frame(t, False)["decorations"]["heart"] for t in (0.75, 1.2, 1.3)]
+    assert hearts == [150, 150, 200]
+    turns = []
+    for t, dizzy in ((5.0, True), (5.4, True), (6.0, False), (7.0, True), (7.4, True)):
+        avatar.dizzy = dizzy
+        decorations = avatar.frame(t, False)["decorations"]
+        turns.append(decorations["dizzy"])
+        assert decorations["blush"] == dizzy  # also without a heart
+    assert turns == [0, -300, None, 0, -300]
+
+
+def test_a_position_out_of_range_stays_until_it_breathes() -> None:
+    avatar = Avatar()
+    avatar.left_eye.set(x=300)
+    xs = [avatar.frame(t, False, attentive=True)["left_eye"]["x"] for t in (0.0, 0.5, 0.7)]
+    assert xs == [300, 300, 100]
+
+
+def test_breath_and_blinks_begin_again_after_a_pause() -> None:
+    avatar = Avatar()
+    # The pause opens closed eyes, and takes the breath back.
+    assert _eyes(avatar, 0.0, 5.25) == [100, 25]
+    paused = avatar.frame(5.3, False, idle=False)
+    assert (paused["left_eye"]["weight"], paused["mouth"]["y"]) == (100, 0)
+    heights = [avatar.frame(t, False, attentive=True)["mouth"]["y"] for t in (8.0, 8.5, 8.7)]
+    assert heights == [0, 0, 8]
+    assert _eyes(avatar, 13.1, 13.25) == [100, 25]
+
+
+def test_a_frozen_face_keeps_its_eyes_closed() -> None:
+    avatar = Avatar()
+    assert _eyes(avatar, 0.0, 5.25) == [100, 25]
+    avatar.freeze()
+    assert _eyes(avatar, 5.5, idle=False) == [25]
+    assert _eyes(avatar, 6.0, 11.1, 11.25, 11.5) == [25] * 4  # it blinks between closed and closed
+
+
+def test_speech_puts_off_the_next_change_of_the_idle_face() -> None:
+    avatar = Avatar(dice := Dice(2000, 80, 2000, 80))
+    for t, speaking in ((0.0, False), (0.51, False), (1.0, True), (5.0, False), (5.49, False)):
+        avatar.frame(t, speaking)
+    assert len(dice.ranges) == 2
+    avatar.frame(5.51, False)
+    assert len(dice.ranges) == 4
+
+
+def test_each_speech_begins_with_the_mouth_closed_and_opens_it_first() -> None:
+    avatar = Avatar(dice := Dice(60, 70, 10))
+    weights = [
+        avatar.frame(t, speaking, idle=False)["mouth"]["weight"]
+        for t, speaking in ((0.0, True), (0.2, True), (0.3, False), (9.0, True), (9.1, True), (9.2, True), (9.4, True))
+    ]
+    assert weights == [0, 60, 0, 0, 0, 70, 10]
+    assert dice.ranges == [(40, 80), (40, 80), (0, 20)]

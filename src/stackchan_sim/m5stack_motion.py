@@ -67,6 +67,8 @@ class AxisMotion:
     ):
         self._min = minimum
         self._max = maximum
+        self._min_step = -math.inf  # for each command, unlike the limits of a goal
+        self._max_step = math.inf
         self._spring = Spring(angle, DEFAULT_SPRING)
         self._settling = False  # whether the goal is still to be commanded exactly
         self._rotation = 0.0  # 0.1 deg/s
@@ -88,6 +90,15 @@ class AxisMotion:
     @limits.setter
     def limits(self, limits: tuple[int, int]) -> None:
         self._min, self._max = limits
+
+    def keep_limits(self, other: AxisMotion) -> None:
+        """Take over the limits of ``other``, which may have given up."""
+        self.limits = other.limits
+        self._min_step, self._max_step = other._min_step, other._max_step
+
+    def _go_to(self, angle: float) -> None:
+        step = self._quantize(angle) * _STEPS_PER_UNIT
+        self.command = min(max(step, self._min_step), self._max_step) / _STEPS_PER_UNIT
 
     @property
     def goal(self) -> float:
@@ -158,7 +169,10 @@ class AxisMotion:
     def _give_up(self, now: float) -> None:
         step, upward = self._last_check
         angle = min(max(int(step / _STEPS_PER_UNIT), self._min), self._max)
-        self.limits = (self._min, angle) if upward else (angle, self._max)
+        if upward:
+            self._max, self._max_step = angle, min(step, self._max_step)
+        else:
+            self._min, self._min_step = angle, max(step, self._min_step)
         self._spring.teleport(angle, now)
         self._settling = False
         self._last_check = None
@@ -174,10 +188,10 @@ class AxisMotion:
             self._rotation = 0.0
         if not self._spring.done:
             self._spring.advance(UPDATE_PERIOD_S)
-            self.command = self._quantize(self._spring.value)
+            self._go_to(self._spring.value)
         elif self._settling:
             self._settling = False
-            self.command = self._quantize(self._spring.end)
+            self._go_to(self._spring.end)
         else:
             self.command += self._rotation * UPDATE_PERIOD_S
         if moves and self._gives_up and self._is_stuck(period_s):

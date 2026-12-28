@@ -36,9 +36,11 @@ def test_idle_range_and_speed() -> None:
 
 def test_idle_stays_within_joint_limits() -> None:
     limits = params.LIMITS
-    path = _run((limits.pan_max, limits.tilt_min))
-    assert max(p for p, _ in path) <= limits.pan_max
-    assert min(t for _, t in path) >= limits.tilt_min
+    for home in (limits.pan_max, limits.tilt_min), (limits.pan_min, limits.tilt_max):
+        path = _run(home)
+        assert limits.pan_min <= min(path)[0] and max(path)[0] <= limits.pan_max
+        tilts = [tilt for _, tilt in path]
+        assert limits.tilt_min <= min(tilts) and max(tilts) <= limits.tilt_max
 
 
 def test_idle_mode_moves_head_around_manual_target() -> None:
@@ -112,5 +114,18 @@ def test_how_long_the_head_moves_and_rests(timing, move_s: float, pause_s: float
 def test_the_first_gaze_comes_after_a_second() -> None:
     motion = idle.IdleMotion(0.0, 0.0, 0.5, rng=Dice())
     for t, gaze in ((0.0, (0.0, 0.0)), (0.99, (0.0, 0.0)), (1.01, (1.0, 1.0))):
+        motion.target(t, (0.0, 0.5))
+        assert motion.gaze == gaze
+
+
+# From m5stack-avatar (Avatar.cpp): 500 ms and 0 to 19 times 100 ms more.
+@pytest.mark.parametrize("number, seconds", [(0, 0.5), (5, 1.0), (19, 2.4)])
+def test_how_long_a_gaze_lasts(number: int, seconds: float) -> None:
+    dice = Dice()
+    dice.randrange = lambda count: {20: number}[count]
+    motion = idle.IdleMotion(0.0, 0.0, 0.5, rng=dice)
+    motion.target(1.01, (0.0, 0.5))
+    dice.uniform = lambda low, high: low
+    for t, gaze in ((1.0 + seconds, (1.0, 1.0)), (1.02 + seconds, (-1.0, -1.0))):
         motion.target(t, (0.0, 0.5))
         assert motion.gaze == gaze

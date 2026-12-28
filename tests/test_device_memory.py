@@ -43,10 +43,22 @@ def test_nothing_is_written_until_a_value_changes(path) -> None:
 
 
 @pytest.mark.parametrize("text", ["", "{", "[1]", "\"a\""])
-def test_unreadable_file_means_a_new_device(path, text) -> None:
+def test_unreadable_file_means_a_new_device(path, text, caplog) -> None:
     path.parent.mkdir()
     path.write_text(text, encoding="utf-8")
     assert DeviceMemory(path)["volume"] == 180
+    assert [record.getMessage()[:9] for record in caplog.records] == ["保存した設定を読め"]
+
+
+def test_a_new_device_has_no_file_and_that_is_no_problem(path, caplog) -> None:
+    DeviceMemory(path)
+    assert not caplog.records
+
+
+def test_folders_are_made_for_the_file(tmp_path) -> None:
+    path = tmp_path / "a" / "b" / "memory.json"
+    DeviceMemory(path).store(volume=10)
+    assert DeviceMemory(path)["volume"] == 10
 
 
 def test_values_of_the_wrong_type_are_ignored(path) -> None:
@@ -56,11 +68,12 @@ def test_values_of_the_wrong_type_are_ignored(path) -> None:
     assert (memory["volume"], memory["role"]) == (180, "猫")
 
 
-def test_failure_to_write_keeps_the_new_value(tmp_path) -> None:
+def test_failure_to_write_keeps_the_new_value(tmp_path, caplog) -> None:
     (tmp_path / "file").write_text("")
     memory = DeviceMemory(tmp_path / "file" / "memory.json")
     memory.store(volume=10)
     assert memory["volume"] == 10
+    assert "保存できません" in caplog.text
 
 
 def test_emulator_is_new_each_time_unless_given_a_file(path) -> None:

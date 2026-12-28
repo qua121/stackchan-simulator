@@ -516,7 +516,7 @@ class SimLoop:
         before = self._motion
         self._motion = HeadMotion(*pose, limits) if profile.m5stack_motion else None
         if self._motion is not None and before is not None:
-            self._motion.pitch.limits = before.pitch.limits  # it may have given up
+            self._motion.pitch.keep_limits(before.pitch)  # it may have given up
         if self._motion is not None:
             self._idle_head = IdleHead(
                 self._t, self._motion.yaw.limits, self._motion.pitch.limits

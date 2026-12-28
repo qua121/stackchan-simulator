@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import random
 
+import pytest
+
 from stackchan_sim.m5stack_idle import IdleHead
 from stackchan_sim.web import contract
 from stackchan_sim.web.simloop import SimLoop
@@ -48,3 +50,42 @@ def test_product_looks_around_in_idle_mode_but_not_while_speaking() -> None:
         sim._tick(8)
         yaws.append(sim.head_angles()[0])
     assert max(yaws) - min(yaws) > 200
+
+
+class Dice:
+    """Gives the numbers that a test chose, and keeps the ranges that they were asked from."""
+
+    def __init__(self, *numbers: float) -> None:
+        self.numbers = list(numbers)
+        self.ranges: list[tuple[float, float]] = []
+
+    def randint(self, low: float, high: float) -> float:
+        self.ranges.append((low, high))
+        return self.numbers.pop(0)
+
+    uniform = randint
+
+
+# From perform_idle_motion (modifiers/idle_motion.h) and calculateNormalizedLookAngles
+# (motion_math.cpp).
+@pytest.mark.parametrize("angles, numbers, ranges, move", [
+    ((0, 200), (0, 0.25, -0.5, 200), [(-0.4, 0.4), (-0.95, 0.2), (150, 300)], (320, 240, 200)),
+    ((0, 200), (49, -0.25, 0.1, 150), [(-0.4, 0.4), (-0.95, 0.2), (150, 300)], (-320, 492, 150)),
+    ((10, 200), (50, 100, 50, 120), [(-150, 150), (-80, 80), (100, 250)], (110, 250, 120)),
+    ((790, 590), (79, 100, 50, 120), [(-150, 150), (-80, 80), (100, 250)], (800, 600, 120)),
+    ((-790, 30), (79, -100, -50, 120), [(-150, 150), (-80, 80), (100, 250)], (-800, 0, 120)),
+    ((10, 200), (80, -300, 350, 400), [(-500, 500), (100, 400), (250, 400)], (-300, 350, 400)),
+    ((10, 200), (89, -300, 350, 400), [(-500, 500), (100, 400), (250, 400)], (-300, 350, 400)),
+    ((10, 200), (90, 60, 110), [(50, 400), (100, 300)], (0, 60, 110)),
+])
+def test_where_it_looks(angles, numbers, ranges, move) -> None:
+    dice = Dice(5000, *numbers)
+    idle = IdleHead(0.0, (-1280, 1280), (30, 870), dice)
+    assert idle.next_move(1.0, angles, moving=False) == move
+    assert dice.ranges == [(4000, 8000), (0, 100), *ranges]
+
+
+def test_it_looks_around_within_the_limits_that_are_left() -> None:
+    idle = IdleHead(0.0, (-1000, 1280), (30, 870), Dice(5000, 0, 0, 0, 200))
+    idle.pitch_limits = (30, 330)
+    assert idle.next_move(1.0, (0, 200), moving=False) == (140, 180, 200)

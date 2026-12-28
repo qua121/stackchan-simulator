@@ -665,7 +665,7 @@ class Boot:
                 await asyncio.gather(running, return_exceptions=True)
 
     def play(self, scenario: Callable[[Boot], Awaitable[None]]) -> None:
-        run(self._main(scenario))
+        run(self._main(scenario), limit_s=6000)
 
 
 NOWHERE = {"websocket": {"url": "ws://127.0.0.1:1"}}

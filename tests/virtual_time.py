@@ -145,8 +145,22 @@ def _watched_sockets(loop: _Loop) -> Iterator[None]:
         yield
 
 
-def run(work: Coroutine[Any, Any, _T]) -> _T:
-    """``asyncio.run`` on such a clock, which ``time.perf_counter`` shows too."""
+async def _limited(work: Coroutine[Any, Any, _T], limit_s: float) -> _T:
+    limit = asyncio.timeout(limit_s)
+    try:
+        async with limit:
+            return await work
+    except TimeoutError as exc:
+        if limit.expired():
+            raise TimeoutError(f"not done after {limit_s:g} s of virtual time") from exc
+        raise
+
+
+def run(work: Coroutine[Any, Any, _T], limit_s: float = 300.0) -> _T:
+    """``asyncio.run`` on such a clock, which ``time.perf_counter`` shows too.
+
+    ``limit_s`` of its time ends what waits for something that never comes.
+    """
     loop = _Loop()
     with _short_waits(), _watched_sockets(loop), mock.patch.object(time, "perf_counter", loop.time):
-        return asyncio.run(work, loop_factory=lambda: loop)
+        return asyncio.run(_limited(work, limit_s), loop_factory=lambda: loop)

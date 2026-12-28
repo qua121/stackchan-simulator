@@ -219,3 +219,22 @@ def test_the_expression_after_an_utterance() -> None:
     robot.let_go()
     robot.run(3.1)
     assert (robot.body.expression, robot.body.moves[-1]) == (0, (0, 100, 200))
+
+
+# From hal_head_touch.cpp: the zones are read every 50 ms.
+def test_a_finger_between_two_samples_is_not_noticed() -> None:
+    robot = Robot()
+    robot.reactions.touch((3, 0, 0))
+    robot.run(0.06)
+    robot.reactions.touch((0, 0, 3))
+    robot.run(0.03)
+    robot.reactions.touch((3, 0, 0))
+    robot.run(0.06)
+    assert not robot.reactions.active
+
+
+def test_stopping_without_a_reaction_leaves_the_mouth() -> None:
+    robot = Robot()
+    robot.body.avatar.mouth.set(rotation=5, weight=40)
+    robot.reactions.stop()
+    assert robot.mouth == (5, 40)

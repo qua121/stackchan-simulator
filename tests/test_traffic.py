@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -196,3 +197,96 @@ def test_urls_without_secrets(url, shown) -> None:
     if "://" in url:
         assert public_text(f"for url '{url}' (x)") == f"for url '{shown}' (x)"
     assert public_text(f"{url} isn't valid", url) == f"{shown} isn't valid"
+
+
+@pytest.mark.parametrize("messages, answers_first, result, ok", [
+    (["http.request", "http.disconnect"], False, "応答の前に相手が切断", False),
+    (["http.request", "http.disconnect", "http.request"], False, "応答の前に相手が切断", False),
+    (["http.request", "http.disconnect"], True, "200、", True),  # it has its answer
+    (["http.request"], False, "200、", True),
+])
+def test_a_client_that_leaves_before_the_answer(messages, answers_first, result, ok) -> None:
+    async def app(_scope, receive, send) -> None:
+        if answers_first:
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+        for _ in messages:
+            await receive()
+        if not answers_first:
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def scenario() -> None:
+        left = iter(messages)
+
+        async def receive() -> dict:
+            return {"type": next(left)}
+
+        scope = {"type": "http", "method": "GET", "path": "/x", "query_string": b""}
+        await LogHttp(app, log, "http")(scope, receive, _noop)
+
+    log = TrafficLog()
+    run(scenario())
+    (entry,) = log.entries
+    assert entry["result"].startswith(result) and entry["ok"] == ok
+
+
+def _logged(path: str = "/x", request: bytes = b"", response: bytes = b"", seconds=0.0, **scope) -> dict:
+    """The entry of a request whose answer takes some time."""
+
+    async def app(_scope, receive, send) -> None:
+        await receive()
+        await asyncio.sleep(seconds)
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": response})
+
+    async def scenario() -> None:
+        async def receive() -> dict:
+            return {"type": "http.request", "body": request}
+
+        whole = {"type": "http", "method": "POST", "path": path, "query_string": b"", **scope}
+        await LogHttp(app, log, "http")(whole, receive, _noop)
+
+    log = TrafficLog()
+    run(scenario())
+    (entry,) = log.entries
+    return entry
+
+
+@pytest.mark.parametrize("secret", [
+    {"request": b'{"apikey": "sk-secret"}'}, {"response": b'{"apikey": "sk-secret"}'},
+    {"path": "/config", "request": b"sk-secret"}, {"query_string": b"openai=sk-secret"},
+])
+def test_a_key_in_any_one_place_is_enough_to_log_nothing(secret: dict) -> None:
+    assert "sk-secret" not in str(_logged(**secret))
+
+
+def test_the_time_that_an_answer_takes() -> None:
+    assert _logged(seconds=1.5)["result"] == "200、1500 ms"
+
+
+def test_a_request_that_the_device_drops_has_failed() -> None:
+    entry = _logged(**{"device.dropped": True})
+    assert "切断" in entry["result"] and not entry["ok"]
+
+
+def test_when_an_entry_began() -> None:
+    log = TrafficLog()
+    before = time.time()
+    log.add("http", "a")
+    log.add("http", "b", started=5.0)
+    assert before <= log.entries[0]["time"] <= time.time()
+    assert log.entries[1]["time"] == 5.0
+
+
+def test_how_much_of_a_body_is_kept() -> None:
+    assert str(Body(b"a" * 4000)) == "a" * 4000
+    assert str(Body(b"a" * 4001)) == "a" * 4000 + "…（全 4001 バイト）"
+    body = Body(b"a" * 150_000)
+    body.add(b"b" * 150_000)
+    body.add(b"c")
+    assert body.text == "a" * 150_000 + "b" * 50_000
+    assert "全 300001 バイト" in str(body)
+
+
+def test_a_text_without_an_address_stays() -> None:
+    assert public_text("つながりません") == "つながりません"

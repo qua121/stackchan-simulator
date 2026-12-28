@@ -67,6 +67,8 @@ export class FaceRenderer {
     this.gazeMode = 'follow';       // follow | saccade | both
     this.videoShown = false;        // 遠隔操作アプリの映像を顔の上に出すか
     this._video = null;             // 届いた最新の映像 (Image)
+    this._videoSent = 0;            // 届いた映像の数
+    this._videoNumber = 0;          // そのうち、今出しているものの番号
     this.previewShown = false;      // MCP ツールの画像を顔の上に出すか
     this._preview = null;           // その画像 (Image)
     this.toast = '';                // 画面の上に出すエラーの文
@@ -257,9 +259,18 @@ export class FaceRenderer {
 
   // 遠隔操作アプリから届いた映像 (base64 の JPEG、空なら映像なし)。読めない映像は無視する
   setVideoFrame(jpeg) {
-    if (!jpeg) { this._video = null; return; }
+    const number = ++this._videoSent;
+    if (!jpeg) {
+      this._video = null;
+      this._videoNumber = number;
+      return;
+    }
     const image = new Image();
-    image.onload = () => { this._video = image; };
+    image.onload = () => {
+      if (number < this._videoNumber) return; // 読み込む間に、映像が終わったか、新しい映像が出た
+      this._video = image;
+      this._videoNumber = number;
+    };
     image.src = `data:image/jpeg;base64,${jpeg}`;
   }
 

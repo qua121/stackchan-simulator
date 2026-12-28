@@ -23,7 +23,9 @@ export class SpeechIO {
 
   setTtsEnabled(on) {
     this.ttsEnabled = !!on && this.ttsSupported;
-    if (!this.ttsEnabled && this.ttsSupported) window.speechSynthesis.cancel();
+    if (this.ttsEnabled) return;
+    this._lastSpoken = ''; // 切っている間に発話が終わると、同じ文が次の発話かどうか分からない
+    if (this.ttsSupported) window.speechSynthesis.cancel();
   }
 
   // テレメトリの spoken_text を受け取り、新規発話のみ読み上げる（毎フレーム重複回避）。

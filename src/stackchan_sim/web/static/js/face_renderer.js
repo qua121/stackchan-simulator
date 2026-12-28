@@ -34,8 +34,12 @@ const PRODUCT = {
   offset: 16,                    // x, y の ±100 に対応する px
   cheekX: 108, cheekY: 28, cheekColor: '#f7a59e',
   heartX: 108, heartY: -70, heartColor: '#e13232',
+  bubbleArrow: [[191, 183], [210, 197], [193, 206]], // 公式の画像と同じ位置の三角
   eyeMin: 8, eyeMax: 32,         // size の -100 と 100 に対応する直径
 };
+
+const BUBBLE_TEXT_W = 280;
+const BUBBLE_PX_S = 40; // 流れる速さ。実機の速さは部品の既定値で、確かめていない
 
 // M5Stack 製品版の通話の画面（左上からの座標と色は公式ファームウェアの値）。
 // 受話器の絵は写さず、× と ✓ で表す。
@@ -67,6 +71,8 @@ export class FaceRenderer {
     this._preview = null;           // その画像 (Image)
     this.toast = '';                // 画面の上に出すエラーの文
     this.setupId = null;            // 製品版の初期設定が、顔の代わりに出す本体の番号
+    this._speech = '';              // 吹き出しの文
+    this._speechStart = 0;          // それが出た時刻 (performance.now)
     this.panel = '';                // AI_StackChan_Ex が顔に重ねる窓の文
     this.page = null;               // その今のページ
     this.battery = null;            // その電池の印 ({level, charging})
@@ -96,8 +102,9 @@ export class FaceRenderer {
   onChange(cb) { this._onChange = cb; }
 
   // app.js のテレメトリから呼ばれる
-  update({ expression, mouthOpen, pan, tilt, panRange, tiltRange, eyes, gazeMode, avatar }) {
+  update({ expression, mouthOpen, pan, tilt, panRange, tiltRange, eyes, gazeMode, avatar, speech }) {
     this.avatar = avatar ?? null;
+    this._setSpeech(speech ?? '');
     if (typeof expression === 'number') this.expression = expression;
     if (typeof mouthOpen === 'number') this.mouthOpen = mouthOpen;
     if (gazeMode) this.gazeMode = gazeMode;
@@ -378,6 +385,7 @@ export class FaceRenderer {
       ctx.fill();
     }, [(turnedW - w) / 2, (turnedH - h) / 2]);
 
+    if (this._speech) this._productBubble();
     if (this.setupId) this._drawSetup(); // ハートだけは、この上に重なる
 
     // 飾り。形は公式の画像を写さず、同じ位置と色、近い大きさで描き起こしたもの
@@ -458,7 +466,67 @@ export class FaceRenderer {
     this._eye(LAYOUT.rightEye.x + gx, LAYOUT.rightEye.y + dy + gy, name, false);
     this._eye(LAYOUT.leftEye.x + gx, LAYOUT.leftEye.y + dy + gy, name, true);
     this._mouth(LAYOUT.mouth.x, LAYOUT.mouth.y + dy, breath);
+    if (this._speech) this._balloon();
     this._effect(name, breath);
+    ctx.restore();
+  }
+
+  _setSpeech(text) {
+    if (text === this._speech) return;
+    this._speech = text;
+    this._speechStart = performance.now();
+  }
+
+  // m5stack-avatar の吹き出し (Balloon.h)。長い文は、実機でも画面の外へ出る
+  _balloon() {
+    const ctx = this.ctx;
+    let width = 0; // 実機の文字の幅: 半角は 16 px、全角は 32 px
+    for (const c of this._speech) width += /[\u0020-\u007e\uff61-\uff9f]/.test(c) ? 16 : 32;
+    const ellipse = (color, rx, ry) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.ellipse(220, 220, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    ellipse(BG, width + 2, 34);
+    this._polygon(BG, [178, 178], [232, 210], [199, 212]);
+    ellipse(FG, width, 32);
+    this._polygon(FG, [180, 180], [230, 210], [200, 210]);
+    ctx.fillStyle = BG;
+    ctx.font = '32px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(this._speech, 225 - Math.trunc(width / 6), 220, width);
+  }
+
+  // 製品版の吹き出し。入りきらない文は、横に流れて繰り返す
+  _productBubble() {
+    const ctx = this.ctx;
+    const text = this._speech.replace(/\s+/g, ' ');
+    ctx.font = '20px sans-serif';
+    const textWidth = ctx.measureText(text).width;
+    const w = Math.trunc(Math.max(90, Math.min(340, textWidth + 40)));
+    const x = W / 2 + 66 - Math.trunc(((w - 90) * 66) / 250);
+    ctx.fillStyle = FG;
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, 194, w, 52, 26);
+    ctx.fill();
+    this._polygon(FG, ...PRODUCT.bubbleArrow);
+    ctx.fillStyle = BG;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    if (textWidth <= BUBBLE_TEXT_W) {
+      ctx.fillText(text, x, 221);
+      return;
+    }
+    const loop = textWidth + ctx.measureText('   ').width;
+    const moved = (((performance.now() - this._speechStart) / 1000) * BUBBLE_PX_S) % loop;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x - BUBBLE_TEXT_W / 2, 194, BUBBLE_TEXT_W, 52);
+    ctx.clip();
+    ctx.textAlign = 'left';
+    for (const start of [0, loop]) ctx.fillText(text, x - BUBBLE_TEXT_W / 2 - moved + start, 221);
     ctx.restore();
   }
 

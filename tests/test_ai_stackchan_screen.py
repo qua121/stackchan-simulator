@@ -9,12 +9,12 @@ import math
 import httpx
 import pytest
 from websockets.sync.client import connect
+from virtual_time import run
 
 from stackchan_sim import idle
 from stackchan_sim.emulator import Emulator
 from stackchan_sim.web import ai_stackchan_screen, contract
 from stackchan_sim.web.ai_stackchan_screen import Screen
-from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.simloop import SimLoop
 
 
@@ -39,7 +39,7 @@ def sim() -> SimLoop:
 
 def test_battery_level_is_spoken(sim) -> None:
     sim.set_battery(42, True)
-    run_precisely(Screen(sim, None).press(contract.AREA_BATTERY))
+    run(Screen(sim, None).press(contract.AREA_BATTERY))
     assert sim.last_speech == "充電中、バッテリーのレベルは42％です。"
     for level in (101, -1, 4.5, None):
         with pytest.raises(ValueError):
@@ -72,7 +72,7 @@ def test_monologue_asks_itself_until_stopped(sim) -> None:
         assert sim.monologue_at is None
         task.cancel()
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 def test_listening_leads_to_a_conversation_or_an_apology(sim) -> None:
@@ -97,7 +97,7 @@ def test_listening_leads_to_a_conversation_or_an_apology(sim) -> None:
             await listening
         assert sim.expression == 0 and not sim.occupied
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 def test_the_wake_word_starts_a_conversation_once_registered_and_on(sim) -> None:
@@ -129,7 +129,7 @@ def test_the_wake_word_starts_a_conversation_once_registered_and_on(sim) -> None
         sim.reset()
         assert not await starts_talking()
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 def test_an_utterance_cancels_registering_a_wake_word(sim) -> None:
@@ -141,7 +141,7 @@ def test_an_utterance_cancels_registering_a_wake_word(sim) -> None:
         await screen.press(contract.AREA_WAKEWORD_VOICE)
         assert not sim.memory["wake_word"] and sim.head_fixed
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 def test_what_is_said_during_an_utterance_waits_for_its_end(sim) -> None:
@@ -155,12 +155,12 @@ def test_what_is_said_during_an_utterance_waits_for_its_end(sim) -> None:
         await hearing
         assert sim.last_speech == "やあ"
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 def test_listening_ends_without_an_answer(sim, monkeypatch) -> None:
     monkeypatch.setattr(ai_stackchan_screen, "_LISTEN_TIMEOUT_S", 0.01)
-    run_precisely(Screen(sim, None).press(contract.AREA_LISTEN))
+    run(Screen(sim, None).press(contract.AREA_LISTEN))
     assert not sim.listening and not sim.occupied
 
 
@@ -174,9 +174,9 @@ def test_head_stays_at_home_while_fixed() -> None:
 
 def test_not_available_on_the_product_and_unknown_areas(sim) -> None:
     with pytest.raises(ValueError):
-        run_precisely(Screen(sim, None).press("nose"))
+        run(Screen(sim, None).press("nose"))
     with pytest.raises(ValueError):
-        run_precisely(Screen(SimLoop(_noop, profile="m5stack"), None).press("head"))
+        run(Screen(SimLoop(_noop, profile="m5stack"), None).press("head"))
 
 
 def test_requests_wait_for_the_conversation_and_the_page_stays_usable() -> None:
@@ -214,7 +214,7 @@ def test_like_device_records_for_a_fixed_time(sim, monkeypatch) -> None:
             states.append((sim.recording, sim.speech_text, sim.last_speech))
         await press
 
-    run_precisely(scenario())
+    run(scenario())
     assert states[0] == (True, "御用でしょうか？", "")
     assert states[1][2] == "やあ"
 
@@ -253,7 +253,7 @@ def test_it_listens_but_does_not_answer_while_speech_is_stuck(sim) -> None:
         await screen.hear("こんにちは")
         await press
 
-    run_precisely(scenario())
+    run(scenario())
     assert not asked
     sim.reset()
     assert not sim.speech_stuck

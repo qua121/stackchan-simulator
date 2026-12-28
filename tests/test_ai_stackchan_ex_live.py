@@ -8,11 +8,11 @@ import httpx
 import pytest
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.server import serve
+from virtual_time import run
 
 from stackchan_sim.emulator import Emulator
 from stackchan_sim.web import contract
 from stackchan_sim.web.ai_stackchan_ex import LiveRobot, LiveScreen, tools
-from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.simloop import SimLoop
 
 SOUND = base64.b64encode(b"\x00\x40" * 12000).decode()  # 0.5 s
@@ -171,7 +171,7 @@ def test_tools_that_clash_prevent_conversations(robot) -> None:
 
 
 def test_the_countdown_does_not_replace_the_code(robot) -> None:
-    async def run() -> None:
+    async def scenario() -> None:
         screen = LiveScreen(robot)
         await screen.press(contract.AREA_QR)
         assert screen._panel() == robot.url
@@ -185,7 +185,7 @@ def test_the_countdown_does_not_replace_the_code(robot) -> None:
         await robot._watch_timer()
         assert screen._panel() == ""
 
-    run_precisely(run())
+    run(scenario())
 
 
 def test_speech_without_its_sound_ends_the_conversation(talking, server) -> None:

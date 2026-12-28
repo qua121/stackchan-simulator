@@ -7,9 +7,9 @@ import math
 import time
 
 import pytest
+from virtual_time import run
 
 from stackchan_sim.web import contract
-from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.simloop import SimLoop
 
 
@@ -112,7 +112,7 @@ def test_fast_playback_still_shows_the_last_frame() -> None:
             await asyncio.sleep(0.005)
         task.cancel()
 
-    run_precisely(scenario())
+    run(scenario())
     assert 9 in [frame.get("frame_idx") for frame in frames]
 
 
@@ -134,7 +134,7 @@ def test_simulation_keeps_up_with_real_time(speed: int) -> None:
         await task
         return pace
 
-    assert run_precisely(measure()) == pytest.approx(speed, rel=0.04)
+    assert run(measure()) == pytest.approx(speed, rel=0.04)
 
 
 def test_product_sleeps_on_battery_until_it_is_charged() -> None:

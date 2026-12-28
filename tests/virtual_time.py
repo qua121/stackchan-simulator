@@ -1,0 +1,72 @@
+"""Run a test's coroutine on a clock that stands still while there is work to do.
+
+Time goes on only when every task waits for it, and then jumps to the next moment at which
+one of them goes on. So a busy computer cannot make a test miss a deadline, and nobody has
+to wait. For tests whose connections all end in the coroutine itself: other threads and
+programs live in real time.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import time
+from collections.abc import Coroutine
+from typing import Any, TypeVar
+from unittest import mock
+
+_T = TypeVar("_T")
+
+#: Real time that data on its way between two sockets of this computer may take.
+_DELIVERY_S = 0.002
+
+
+class _Selector:
+    """Lets the time jump instead of waiting for it."""
+
+    def __init__(self, selector: Any, loop: _Loop) -> None:
+        self._selector = selector
+        self._loop = loop
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._selector, name)
+
+    def select(self, timeout: float | None = None) -> Any:
+        if timeout is None or self._loop.threads:
+            # A thread wakes the loop when it has finished.
+            return self._selector.select(timeout if timeout == 0 else None)
+        events = self._selector.select(min(timeout, _DELIVERY_S))
+        if not events:
+            self._loop.now += timeout
+        return events
+
+
+_BaseLoop = asyncio.ProactorEventLoop if sys.platform == "win32" else asyncio.SelectorEventLoop
+
+
+class _Loop(_BaseLoop):
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.threads = 0
+        super().__init__()
+        self._selector = _Selector(self._selector, self)
+        self._clock_resolution = 1e-9
+
+    def time(self) -> float:
+        return self.now
+
+    def run_in_executor(self, executor: Any, func: Any, *args: Any) -> asyncio.Future:
+        self.threads += 1
+        future = super().run_in_executor(executor, func, *args)
+        future.add_done_callback(self._thread_ended)
+        return future
+
+    def _thread_ended(self, _future: asyncio.Future) -> None:
+        self.threads -= 1
+
+
+def run(work: Coroutine[Any, Any, _T]) -> _T:
+    """``asyncio.run`` on such a clock, which ``time.perf_counter`` shows too."""
+    loop = _Loop()
+    with mock.patch.object(time, "perf_counter", loop.time):
+        return asyncio.run(work, loop_factory=lambda: loop)

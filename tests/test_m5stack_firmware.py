@@ -8,9 +8,9 @@ import hashlib
 import operator
 
 import pytest
+from virtual_time import run
 
 from stackchan_sim.web import m5stack_firmware
-from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.m5stack_firmware import is_firmware, upgrade_firmware
 from stackchan_sim.web.simloop import SimLoop
 
@@ -82,4 +82,4 @@ def test_upgrade_shows_the_result_and_restarts(monkeypatch: pytest.MonkeyPatch) 
         await upgrade(sim, _image())
         assert (sim.speech_text, sim.upgrading, sim.t) == ("", False, 0.0)
 
-    run_precisely(main())
+    run(main())

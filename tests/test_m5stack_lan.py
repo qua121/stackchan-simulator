@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 
 import pytest
 from websockets.asyncio.server import serve
+from virtual_time import run
 
 from stackchan_sim.web import contract, m5stack_lan
-from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.m5stack_lan import decode, encode, parse_endpoint
 from stackchan_sim.web.m5stack_remote import DataType, RemoteClient
 from stackchan_sim.web.m5stack_remote import encode as encode_for_server
@@ -96,7 +97,7 @@ def test_calls_are_answered_where_they_came_from(monkeypatch) -> None:
             await asyncio.gather(running, return_exceptions=True)
         assert at_server == ['{"type":"hello", "msg":"Hello from StackChan!"}']
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 def test_an_app_that_stops_reading_is_given_up() -> None:
@@ -111,17 +112,20 @@ def test_an_app_that_stops_reading_is_given_up() -> None:
         async def ignore(_kind: int, _payload: bytes) -> None:
             return None
 
+        picture = os.urandom(m5stack_lan.MAX_PAYLOAD)  # does not get smaller on the way
         async with serve(app, "127.0.0.1", 0) as listening:
             link = m5stack_lan.LanLink(MAC, "token", ignore)
             running = asyncio.create_task(link.run())
             link.set_endpoint((["127.0.0.1"], listening.sockets[0].getsockname()[1]))
-            async with asyncio.timeout(10):
-                while not await link.send(DataType.PONG, b""):
-                    await asyncio.sleep(0.01)
-                while await link.send(DataType.JPEG, bytes(m5stack_lan.MAX_PAYLOAD)):
-                    pass
-            running.cancel()
-            await asyncio.gather(running, return_exceptions=True)
-            done.set()
+            try:
+                async with asyncio.timeout(10):
+                    while not await link.send(DataType.PONG, b""):
+                        await asyncio.sleep(0.01)
+                    while await link.send(DataType.JPEG, picture):
+                        pass
+            finally:  # else the server would wait for the app forever
+                done.set()
+                running.cancel()
+                await asyncio.gather(running, return_exceptions=True)
 
-    run_precisely(scenario())
+    run(scenario())

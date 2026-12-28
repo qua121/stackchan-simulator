@@ -7,11 +7,11 @@ import json
 
 import httpx
 from fastapi.testclient import TestClient
+from virtual_time import run
 
 from stackchan_sim.web import contract, conversation
 from stackchan_sim.web.ai import llm_openai
 from stackchan_sim.web.compat import create_compat_app
-from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.simloop import SimLoop
 
 
@@ -270,7 +270,7 @@ def test_requests_wait_for_speech_to_end() -> None:
             assert sim.expression == 5  # applied after the return to neutral
         loop_task.cancel()
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 def test_apikey_set_replaces_all_keys() -> None:

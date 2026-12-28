@@ -11,10 +11,10 @@ import time
 import pytest
 from PIL import Image
 from websockets.asyncio.server import serve
+from virtual_time import run
 
 from stackchan_sim.m5stack_motion import read_head
 from stackchan_sim.web import contract, m5stack_control, m5stack_remote
-from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.m5stack_remote import DataType, RemoteClient, encode
 from stackchan_sim.web.simloop import SimLoop
 
@@ -136,7 +136,7 @@ def test_dashboards_hear_that_a_dance_leaves_idle_mode() -> None:
         _send(RemoteClient(sim, "http://127.0.0.1:1"), DataType.DANCE, [{}])
         await asyncio.sleep(0.01)
 
-    run_precisely(scenario())
+    run(scenario())
     assert [message["mode"] for message in sent] == [contract.MODE_MANUAL]
 
 
@@ -177,7 +177,7 @@ def test_a_call_can_follow_the_end_of_another_at_once(client, sim) -> None:
         await asyncio.sleep(0.01)
         assert sim.caller == "Bob"
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 @pytest.mark.parametrize("payload", [
@@ -215,7 +215,7 @@ def test_text_message(client, sim, monkeypatch) -> None:
         await asyncio.sleep(0.01)
         assert sim.speech_text == " says: "  # half a character is left out
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 def test_dance_plays_keyframes_and_is_replaced(client, sim) -> None:
@@ -237,7 +237,7 @@ def test_dance_plays_keyframes_and_is_replaced(client, sim) -> None:
         await asyncio.sleep(0.04)
         assert _device_angles(sim) == (100, 30)
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 @pytest.mark.parametrize(
@@ -262,7 +262,7 @@ def test_dance_can_leave_a_bubble_on_screen(
         await asyncio.sleep(0.08)
         assert sim.speech_text == bubble
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 def test_effects_reuse_the_number_freed_last() -> None:
@@ -274,7 +274,7 @@ def test_effects_reuse_the_number_freed_last() -> None:
         effects.remove(1)  # has ended: nothing happens
         assert [effects.add(asyncio.sleep(9)) for _ in range(4)] == [0, 2, 1, 4]
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 def test_retry_time_counts_from_the_last_attempt(sim, monkeypatch) -> None:
@@ -298,8 +298,8 @@ def test_retry_time_counts_from_the_last_attempt(sim, monkeypatch) -> None:
             await asyncio.gather(task, return_exceptions=True)
         return again - lost
 
-    assert run_precisely(gap(0.6)) < 0.2
-    assert 0.3 < run_precisely(gap(0.0)) < 0.7
+    assert run(gap(0.6)) < 0.2
+    assert 0.3 < run(gap(0.0)) < 0.7
 
 
 def test_connects_and_reconnects_like_the_device(sim, monkeypatch) -> None:
@@ -333,7 +333,7 @@ def test_connects_and_reconnects_like_the_device(sim, monkeypatch) -> None:
                 await task
             assert sim.agent_screen is True
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 def test_camera_streams_until_stopped_and_received_pictures_reach_the_page() -> None:
@@ -382,7 +382,7 @@ def test_camera_streams_until_stopped_and_received_pictures_reach_the_page() -> 
         assert sim.state_message()["video_shown"] is False
         assert sim.video_frame == b""
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 def test_call_is_answered_and_ended_on_the_screen(client, sim) -> None:
@@ -406,7 +406,7 @@ def test_call_is_answered_and_ended_on_the_screen(client, sim) -> None:
         await client.press(contract.AREA_DECLINE)
         assert call() is None
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 def test_silent_server_is_reported_on_the_screen(sim, monkeypatch) -> None:
@@ -432,7 +432,7 @@ def test_silent_server_is_reported_on_the_screen(sim, monkeypatch) -> None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    run_precisely(scenario())
+    run(scenario())
 
 
 def test_messages_that_arrive_at_once_are_dropped_when_too_many(sim) -> None:
@@ -458,4 +458,4 @@ def test_messages_that_arrive_at_once_are_dropped_when_too_many(sim) -> None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    run_precisely(scenario())
+    run(scenario())

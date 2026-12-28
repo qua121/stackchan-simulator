@@ -12,9 +12,9 @@ import httpx
 import pytest
 from PIL import Image
 from websockets.asyncio.server import serve
+from virtual_time import run
 
 from stackchan_sim.emulator import Emulator
-from stackchan_sim.web.listening import run_precisely
 from stackchan_sim.web.m5stack_camera import Camera, can_show, draw_picture
 from stackchan_sim.web.m5stack_remote import DataType, RemoteClient, encode
 from stackchan_sim.web.simloop import SimLoop
@@ -113,7 +113,7 @@ def test_the_photo_and_the_video_are_the_file(tmp_path) -> None:
             finally:
                 task.cancel()
 
-    assert _is(Image.open(io.BytesIO(run_precisely(scenario())[5:])), (255, 0, 0))
+    assert _is(Image.open(io.BytesIO(run(scenario())[5:])), (255, 0, 0))
 
 
 def test_what_cannot_be_read_is_refused(tmp_path, monkeypatch) -> None:

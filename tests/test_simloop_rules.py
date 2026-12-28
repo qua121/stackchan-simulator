@@ -1126,3 +1126,141 @@ def test_only_the_product_tells_about_its_screen(product) -> None:
     assert told() == [40, False, False, "", None, None, None]
     product.firmware = contract.FIRMWARE_EX_LIVE
     assert told()[5] == contract.CONVERSATION_IDLE
+
+
+# -- what only one of several cases does ------------------------------------------ #
+def test_a_reaction_in_manual_mode_is_a_new_target(product) -> None:
+    product.react_with_head(300, 200, 500)
+    assert product.manual_pan == pytest.approx(math.radians(-30))
+    assert product.manual_tilt == pytest.approx(math.radians(20))
+
+
+def test_a_sleepy_face_lowers_the_head_and_leaves_it_there(product) -> None:
+    product.show_sleepy()
+    assert product.manual_tilt == product._robot.limits.tilt_min
+    _wait(product, 5)
+    product.set_mode(contract.MODE_MANUAL)
+    _wait(product, 2)
+    assert _degrees(product)[1] == round(math.degrees(product._robot.limits.tilt_min))
+
+
+def test_each_setting_alone(sim) -> None:
+    sim.set_setting(speaker=5)
+    sim.set_setting(led=False)
+    sim.set_setting(volume=9)
+    assert (sim.volume, sim.speaker, sim.voice, sim.led) == (9, 5, 5, False)
+
+
+def test_another_servo_does_not_change_the_way_of_moving(product) -> None:
+    product.set_servo(product.servo)
+    product.move_head(300, None, SPRING)
+    assert product.head_is_moving
+
+
+def test_a_recording_goes_on_where_it_was_paused(sim) -> None:
+    sim.rec_start()
+    for _ in range(10):
+        sim._tick(4)
+    sim.rec_stop()
+    sim.play()
+    assert [sim._tick(4)["frame_idx"] for _ in range(4)] == [0, 1, 2, 3]
+    sim.pause()
+    sim._tick(4)
+    sim.play()
+    assert sim._tick(4)["frame_idx"] == 4
+    sim.seek(999)
+    sim.play()
+    assert sim._tick(4)["frame_idx"] == 9
+    sim.seek(5)
+    sim.rec_start()  # another one begins at its start
+    for _ in range(10):
+        sim._tick(4)
+    sim.rec_stop()
+    sim.play()
+    assert sim._tick(4)["frame_idx"] == 0
+
+
+def test_the_idle_head_starts_where_a_hand_has_left_it(product) -> None:
+    product.hold_head(0.5, 0.8)
+    _wait(product, 0.2)
+    product.hold_head(None, None)
+    product.set_mode(contract.MODE_IDLE)
+    _wait(product, 0.8)  # it moves for the first time after a second
+    assert product.head_pose() == pytest.approx((0.5, 0.8), abs=0.02)
+
+
+def test_a_new_move_starts_without_momentum_unless_told_otherwise(product) -> None:
+    for more, keeps in (({}, False), ({"sync": False}, True)):
+        product.reset()
+        product.move_head(900, None, SPRING)
+        _wait(product, 0.1)
+        product.move_head(100, None, SPRING, **more)
+        assert (product._motion.yaw._spring._velocity != 0) == keeps
+        product.reset()
+        product.set_target(-1.5, None)
+        _wait(product, 0.1)
+        product.set_target(-0.1, None, **more)
+        assert (product._motion.yaw._spring._velocity != 0) == keeps
+
+
+def test_only_the_product_moves_like_a_spring_and_gets_dizzy(sim) -> None:
+    sim.set_target(0.5, None)
+    assert sim.head_is_moving is False
+    sim.shake()
+    sim._tick(4)
+    assert not sim._reactions.dizzy
+
+
+def test_another_profile_keeps_the_target_within_its_limits(product) -> None:
+    for name in ("report", "m5stack"):
+        limits = params.MASS_PROFILES[name].limits
+        product.manual_pan, product.manual_tilt = 9.0, 9.0
+        product.set_profile(name)
+        assert (product.manual_pan, product.manual_tilt) == (limits.pan_max, limits.tilt_max)
+        product.manual_pan, product.manual_tilt = -9.0, -9.0
+        product.set_profile(name)
+        assert (product.manual_pan, product.manual_tilt) == (limits.pan_min, limits.tilt_min)
+
+
+def test_speech_without_sound_during_an_utterance_leaves_that(sim) -> None:
+    sim.speak("あいうえお" * 5)
+    sim.speech_fails = True
+    sim.set_expression(SAD)
+    sim.speak("x")
+    assert (sim.speaking, sim.speech_text, sim.expression) == (True, "あいうえお" * 5, HAPPY)
+    sim.show_face("neutral")
+    sim.speak("x")
+    assert (sim.speaking, sim.expression) == (False, HAPPY)
+
+
+def test_the_pages_are_told_to_change_or_drop_the_sound() -> None:
+    page = _Page()
+    run(page.sim.change_gain(0.25))
+    run(page.sim.stop_audio())
+    assert page.messages == [
+        {"type": contract.MSG_AUDIO_GAIN, "gain": 0.25},
+        {"type": contract.MSG_STOP_AUDIO},
+    ]
+
+
+def test_an_alert_shows_its_text_and_plays_its_sound() -> None:
+    page = _Page(profile="m5stack")
+    page.sim.alert("だめ", "sound")
+    page.during(0.1)
+    assert page.sim.speech_text == "だめ"
+    assert [message["name"] for message in page.got(contract.MSG_SOUND)] == ["sound"]
+
+
+def test_what_is_not_a_text_is_said_as_one(sim) -> None:
+    sim.speak(12)
+    assert sim.speech_text == sim.spoken_text == "12"
+
+
+def test_a_recording_plays_faster_too() -> None:
+    page = _Page(speed=5)
+    page.sim.rec_start()
+    for _ in range(150):
+        page.sim._tick(4)
+    page.sim.rec_stop()
+    page.during(0.6, page.sim.play)  # 30 frames would be over without the speed
+    assert page.sim.rec_state != contract.REC_PLAYING

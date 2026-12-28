@@ -387,6 +387,7 @@ def test_a_reset_while_the_page_turns() -> None:
 @pytest.mark.parametrize("before, area, seconds", [
     ((), NEXT, 0.3),
     ((NEXT,), NEXT, 0.3 + 1.0),  # to the volume, which tells its name first
+    ((NEXT, NEXT), NEXT, 0.3),
     ((NEXT, NEXT), contract.AREA_VOLUME_UP, 0.3 + 0.5),
     ((), contract.AREA_WAKEWORD, 0.3 + 0.5 + 1.0),
     ((), contract.AREA_WAKEWORD_NEW, 0.5 + 1.5),
@@ -409,5 +410,101 @@ def test_the_two_beeps_before_a_wake_word() -> None:
             await asyncio.sleep(wait_s)
             assert len(device.sounds) == count
         await pressing
+
+    _use(scenario)
+
+
+def test_the_pages_are_told_when_the_page_begins_to_turn_and_when_it_has() -> None:
+    async def scenario(device: Device) -> None:
+        sim, told = device.sim, []
+
+        async def keep(message: dict) -> None:
+            if message["type"] == contract.MSG_STATE:
+                told.append((sim.page, sim.page_turn, sim.panel.partition(":")[0]))
+
+        sim._broadcast = keep
+        await device.press(NEXT)
+        await asyncio.sleep(1)  # nothing more changes
+        assert told == [
+            (contract.PAGE_TALK, 1, ""),
+            (contract.PAGE_STATUS, 0, ""),
+            (contract.PAGE_STATUS, 0, "Firmware Version"),
+        ]
+
+    _use(scenario)
+
+
+def test_the_volume_page_leaves_the_bubble_alone_while_it_works_or_is_off() -> None:
+    async def scenario(device: Device) -> None:
+        await device.press(PREVIOUS)
+        with device.sim.occupy():
+            device.sim.speech_text = "x"
+            await asyncio.sleep(0.2)
+            assert device.sim.speech_text == "x"
+        device.robot.off = True
+        await asyncio.sleep(0.2)
+        assert device.sim.speech_text == "x"
+
+    _use(scenario)
+
+
+def test_the_first_page_does_without_the_areas_of_others() -> None:
+    async def scenario(device: Device) -> None:
+        await device.press(contract.AREA_VOLUME_UP, contract.AREA_TAB_AI)
+        assert (device.robot.volume, device.sounds) == (120, [])
+        await device.press(NEXT)
+        assert device.sim.panel.startswith("Firmware Version")
+
+    _use(scenario)
+
+
+def test_hiding_the_code_leaves_the_bubble_alone() -> None:
+    async def scenario(device: Device) -> None:
+        await device.press(contract.AREA_QR)
+        device.sim.speech_text = "x"
+        await device.press(contract.AREA_QR)
+        assert (device.sim.speech_text, device.sim.panel) == ("x", "")
+
+    _use(scenario)
+
+
+def test_a_reset_switches_the_wake_word_off() -> None:
+    async def scenario(device: Device) -> None:
+        await device.press(NEW, VOICE)  # which switches it on
+        device.sim.reset()
+        await asyncio.sleep(0.1)
+        await device.press(VOICE)
+        assert (device.sim.listening, device.sim.speech_text) == (False, START)
+
+    _use(scenario)
+
+
+def test_without_a_registered_word_none_is_recognised() -> None:
+    async def scenario(device: Device) -> None:
+        await device.press(SWITCH, VOICE)
+        assert (device.sim.listening, device.sim.speech_text) == (False, "")
+
+    _use(scenario)
+
+
+def test_a_reset_hides_the_code_and_ends_the_registration() -> None:
+    async def scenario(device: Device) -> None:
+        await device.press(NEW, contract.AREA_QR)
+        assert device.sim.panel == device.robot.url
+        device.sim.reset()
+        await asyncio.sleep(0.1)
+        assert device.sim.panel == ""
+        await device.press(contract.AREA_QR)
+        assert device.sim.panel == device.robot.url  # the first press since then
+        await device.press(SWITCH)
+        assert ("neutral", "ウェイクワード有効") in device.shown  # no longer registering
+
+    _use(scenario)
+
+
+def test_the_status_page_leaves_the_bubble_as_it_was() -> None:
+    async def scenario(device: Device) -> None:
+        await device.press(NEXT)
+        assert device.sim.speech_text == START
 
     _use(scenario)

@@ -100,6 +100,35 @@ def test_dark_screen_and_reset(robot) -> None:
     assert (robot.brightness, robot.sim.state_message()["brightness"]) == (127, 100)
 
 
+def test_the_pages_never_show_a_screen_brighter_than_at_the_start(robot) -> None:
+    for brightness, shown in ((255, 100), (127, 100), (63, 50)):
+        robot.set_brightness(brightness)
+        assert robot.sim.state_message()["brightness"] == shown
+
+
+def test_a_restart_hides_the_window_and_tells_the_pages(robot) -> None:
+    told = []
+
+    async def keep(message: dict) -> None:
+        told.append((message["type"], robot.sim.panel))
+
+    robot.sim._broadcast = keep
+    robot.sim.panel = "window"
+    run(robot.restart())
+    assert told == [(contract.MSG_STATE, "")]
+
+
+def test_the_head_looks_around_only_while_it_speaks(robot) -> None:
+    seen = []
+
+    async def look() -> None:
+        seen.append(robot.sim.head_fixed)
+
+    robot.sim.wait_until_silent = look
+    run(robot.speech("はい"))
+    assert (seen, robot.sim.head_fixed) == ([False], True)
+
+
 def test_requests_wait_for_the_mcp_servers(robot) -> None:
     server = {"name": "m", "disabled": False, "url": "127.0.0.1", "port": 1}
     robot.config.save({"ex": {"llm": {"mcpServers": [server]}}})

@@ -313,6 +313,7 @@ def test_messages_that_change_nothing() -> None:
             await server.send(type=kind)
         await server.ws.send(b"\x00")
         await server.ws.send("[]")
+        device.pass_time(100)  # the minute begins with the conversation
         await server.call("early")
         await server.send(type="session.output_audio.delta", delta="A")
         await asyncio.sleep(0.2)
@@ -536,6 +537,8 @@ def test_a_conversation_cannot_begin_while_the_speaker_is_taken() -> None:
         ("set_volume", '{"volume": null}', "Incorrect argument type"),
         ("set_volume", '{"volume": true}', "Incorrect argument type"),
         ("set_volume", '{"volume": 2147483648}', "Incorrect argument type"),
+        ("timer_change", '{"time": -2147483649}', "Incorrect argument type"),
+        ("timer_change", '{"time": -2147483648}', "Invalid timer duration"),
         ("set_avatar_expression", '{"expression": "Happy"}', "Invalid argument value"),
         ("timer", '{"time": 0, "action": "alarm"}', "Invalid timer duration"),
         ("timer", '{"time": -1, "action": "alarm"}', "Invalid timer duration"),
@@ -1104,3 +1107,299 @@ def test_a_silent_mcp_server_is_given_up_after_half_a_minute() -> None:
             await asyncio.gather(running, return_exceptions=True)
 
     run(scenario())
+
+
+# -- what one test for each case shows --------------------------------------- #
+def test_a_connection_that_ends_while_nobody_talks_is_noticed() -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        await server.ws.close()
+        await device.reconnect()
+        assert len(server.requests) == 2
+
+    _use(scenario, talk=False)
+
+
+def test_each_loss_of_the_server_is_noted_once() -> None:
+    async def main() -> None:
+        async with serve(Server(), "127.0.0.1", 0) as listening:
+            port = listening.sockets[0].getsockname()[1]
+        device = Device(f"ws://127.0.0.1:{port}")
+        tasks = [asyncio.create_task(part.run()) for part in (device.sim, device.robot)]
+        for count in (1, 2):
+            await asyncio.sleep(12)
+            errors = [e for e in device.sim.traffic.entries if not e["ok"]]
+            assert len(errors) == count
+            async with serve(Server(), "127.0.0.1", port):
+                await device.until(READY)
+            await device.until(CONNECTING)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    run(main())
+
+
+def test_the_log_has_all_messages_but_the_sound() -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        await server.send(type="session.output_audio.delta", delta="AAA=")  # two bytes
+        await server.send(kind="x")
+        await asyncio.sleep(0.5)
+        assert server.sounds
+        assert [entry["title"] for entry in device.sim.traffic.entries] == [
+            "送信 session.start", "受信 session.started", "受信 ?",
+        ]
+
+    _use(scenario)
+
+
+def test_the_pages_are_told_only_about_changes() -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        told = []
+        keep = device.sim._broadcast
+
+        async def look(message: dict) -> None:
+            if message["type"] == contract.MSG_STATE:
+                told.append(device.sim.conversation)
+            await keep(message)
+
+        device.sim._broadcast = look
+        await asyncio.sleep(1)
+        assert told == []
+        await device.talk()
+        assert told == [contract.CONVERSATION_CONNECTING, contract.CONVERSATION_LISTENING]
+
+    _use(scenario, talk=False)
+
+
+def test_a_reset_ends_a_tool_and_the_next_one_runs(monkeypatch) -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        done = []
+
+        async def slow(name: str, _text: str) -> str:
+            await asyncio.sleep(1)
+            done.append(name)
+            return "ok"
+
+        monkeypatch.setattr(device.robot, "use_tool", slow)
+        await server.call("a", "one")
+        await asyncio.sleep(0.5)
+        device.sim.reset()
+        await device.talk()
+        await asyncio.sleep(1)
+        await server.call("b", "two")
+        await asyncio.sleep(1.5)
+        assert (done, server.outputs()) == (["two"], {"b": "ok"})
+
+    _use(scenario)
+
+
+def test_the_countdown_is_shown_on_the_talk_page_only() -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        device.robot.start_timer(30, tools.ALARM)
+        await device.screen.press(contract.AREA_NEXT_PAGE)
+        await asyncio.sleep(0.5)
+        assert device.robot.window == ""
+        await device.screen.press(contract.AREA_PREVIOUS_PAGE)
+        await asyncio.sleep(0.5)
+        assert device.sim.panel.startswith("Alarm countdown: 2")
+
+    _use(scenario, talk=False)
+
+
+def test_the_alarm_waits_for_the_talk_page() -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        sounds: list[str] = []
+        device.sim.play_sound = lambda name, volume=None: sounds.append(name)
+        with device.sim.occupy():
+            device.robot.start_timer(30, tools.ALARM)
+            await asyncio.sleep(0.2)
+            assert device.robot.window == ""  # it has something else to do
+        device.robot.start_timer(1, tools.ALARM)
+        await device.screen.press(contract.AREA_NEXT_PAGE)
+        await asyncio.sleep(2)
+        assert sounds == []
+        await device.screen.press(contract.AREA_PREVIOUS_PAGE)
+        await asyncio.sleep(0.2)
+        assert sounds == [contract.SOUND_ALARM]
+
+    _use(scenario, talk=False)
+
+
+def test_a_tool_that_no_server_has_is_the_robots_and_the_pages_see_it() -> None:
+    class Other:
+        tools: list[dict] = []
+
+        def has(self, _name: str) -> bool:
+            return False
+
+    async def scenario(device: Device, server: Server) -> None:
+        states = []
+
+        async def keep(message: dict) -> None:
+            if message["type"] == contract.MSG_STATE:
+                states.append(message["brightness"])
+
+        device.sim._broadcast = keep
+        device.robot._servers = [Other()]
+        await device.robot.use_tool("set_brightness", '{"brightness": 63}')
+        assert states == [50]
+
+    _use(scenario, talk=False)
+
+
+def test_a_beginning_that_fails_ends_the_connection_at_once(monkeypatch) -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        monkeypatch.setattr(device.robot, "tool_definitions", lambda: None)
+        device.session.toggle()
+        await asyncio.sleep(0.3)
+        assert device.text == CONNECTING
+
+    _use(scenario, talk=False)
+
+
+def test_speech_without_content_changes_nothing() -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        await server.send(type="session.output_audio.delta", delta="")
+        await asyncio.sleep(0.2)
+        assert device.text == LISTENING
+
+    _use(scenario)
+
+
+def test_it_tries_to_connect_every_five_seconds_once_it_has_started(monkeypatch) -> None:
+    tried = []
+
+    async def refused(*_args, **_options):
+        tried.append(device_of[0].sim.t)
+        raise OSError("refused")
+
+    monkeypatch.setattr(live, "connect", refused)
+    device_of = []
+
+    async def main() -> None:
+        device = Device("ws://127.0.0.1:1")
+        device_of.append(device)
+        tasks = [asyncio.create_task(part.run()) for part in (device.sim, device.robot)]
+        await device.robot.restart()
+        await asyncio.sleep(12)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    run(main())
+    assert tried == [pytest.approx(second, abs=0.1) for second in (1, 6, 11)]
+
+
+def test_a_running_timer_can_be_changed() -> None:
+    async def main() -> None:
+        robot = Device(None).robot
+        robot.start_timer(5, tools.ALARM)
+        assert "error" not in await robot.use_tool("timer_change", '{"time": 9}')
+        assert robot.timer.end - robot.sim.t == 9
+
+    run(main())
+
+
+def test_the_log_shows_what_cannot_be_read() -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        await server.ws.send("{")
+        await device.until(CONNECTING)
+        wrong = [e for e in device.sim.traffic.entries if not e["ok"]]
+        assert [(e["title"], e["request"]) for e in wrong] == [("受信 ?", "{")]
+
+    _use(scenario)
+
+
+def test_the_pages_are_told_that_the_head_is_let_go_and_that_the_time_is_up() -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        told = []
+
+        async def keep(message: dict) -> None:
+            if message["type"] == contract.MSG_STATE:
+                told.append((device.sim.head_fixed, device.sim.panel.partition(":")[0]))
+
+        device.sim._broadcast = keep
+        await device.screen.press(contract.AREA_HEAD)
+        assert told == [(False, "")]
+        device.robot.start_timer(0.5, tools.ALARM)
+        await asyncio.sleep(1)
+        assert told[1:] == [(False, "Alarm countdown"), (False, "")]
+
+    _use(scenario, talk=False)
+
+
+def test_the_volume_makes_the_mouth_smaller() -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        device.robot.volume = 128
+        await server.send(type="session.output_audio.delta", delta=_delta(48_000))
+        await asyncio.sleep(0.3)
+        assert device.sim.voice_level == pytest.approx(0x4000 * (128 / 255) ** 2 / 15000, abs=1e-3)
+
+    _use(scenario)
+
+
+@pytest.mark.parametrize("more, taken", [(0, True), (1, False)])
+def test_the_tools_together_may_have_24_kib(more: int, taken: bool) -> None:
+    robot = Device(None).robot
+    robot._servers = [Tools({"type": "object"}, {"description": ""})]
+    size = len(json.dumps(
+        robot.tool_definitions(), ensure_ascii=False, separators=(",", ":")).encode())
+    robot._servers = [Tools({"type": "object"}, {"description": "a" * (24 * 1024 - size + more)})]
+    assert (robot.tool_definitions() is not None) == taken
+
+
+def test_the_settings_of_a_conversation() -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        session = server.received[0]["session"]
+        assert (session["model"], session["store"]) == ("gpt-live-1", False)
+        assert session["audio"] == {
+            "format": {"type": "audio/pcm", "rate": 24000}, "output": {"voice": "marin"},
+        }
+        delegation = session["delegation"]
+        backend = delegation["responses"]
+        assert (delegation["type"], backend["tool_choice"]) == ("responses", "auto")
+        assert backend["parallel_tool_calls"] is False
+        assert backend["tools"][0] == {"type": "web_search"}
+
+    _use(scenario)
+
+
+def test_an_event_in_a_message_of_another_kind_does_not_count() -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        await server.send(type="other", delegation_id="d", event={"type": "error"})
+        await asyncio.sleep(0.2)
+        assert device.text == LISTENING
+
+    _use(scenario)
+
+
+def test_a_long_pause_does_not_make_more_silence_than_the_device_keeps() -> None:
+    async def scenario(device: Device, server: Server) -> None:
+        await asyncio.sleep(0.5)
+        server.sounds.clear()
+        device.pass_time(10)
+        await asyncio.sleep(0.1)
+        assert len(server.sounds) <= 8 + 7
+
+    _use(scenario)
+
+
+def test_without_an_address_it_never_tries_to_connect(monkeypatch) -> None:
+    tried = []
+
+    async def connect(*args, **_options):
+        tried.append(args)
+        raise OSError
+
+    monkeypatch.setattr(live, "connect", connect)
+
+    async def main() -> None:
+        device = Device(None)
+        tasks = [asyncio.create_task(part.run()) for part in (device.sim, device.robot)]
+        await asyncio.sleep(6)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    run(main())
+    assert tried == []

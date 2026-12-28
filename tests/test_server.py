@@ -292,6 +292,8 @@ def test_a_hand_on_the_product() -> None:
     async def scenario(dashboard: Dashboard) -> None:
         sim, page = dashboard.sim, await dashboard.page()
         page.send(contract.MSG_HOLD_HEAD, pan=0.4, tilt=None)
+        telemetry = await page.got()  # the telemetry shows it, so no state is sent
+        assert telemetry == []
         telemetry = await page.got(contract.MSG_TELEMETRY)
         assert telemetry[-1]["hand"][0] == pytest.approx(0.4)
         page.send(contract.MSG_HOLD_HEAD, pan=None, tilt=None)
@@ -764,3 +766,39 @@ def test_a_page_that_is_gone_is_forgotten() -> None:
         manager.disconnect(page)
 
     run(main())
+
+
+def test_a_page_that_held_what_can_no_longer_be_held(server_log) -> None:
+    async def scenario(dashboard: Dashboard) -> None:
+        page = await dashboard.page()
+        page.send(contract.MSG_HOLD_HEAD, pan=0.4, tilt=None)
+        page.send(contract.MSG_SET_PROFILE, profile="report")
+        await page.got()
+        page.leave()
+        await page.served
+        assert (await (await dashboard.page()).got()) == []
+
+    play(scenario, "m5stack")
+    assert "Traceback" not in server_log.text
+
+
+def test_an_unknown_command_is_named() -> None:
+    async def scenario(dashboard: Dashboard) -> None:
+        page = await dashboard.page()
+        page.send("fly")
+        assert await page.error() == "unknown message type: 'fly'"
+
+    play(scenario)
+
+
+def test_the_given_function_answers_what_is_said() -> None:
+    async def chat(messages: list[dict]) -> str:
+        return messages[-1]["content"] + "!"
+
+    async def scenario(dashboard: Dashboard) -> None:
+        page = await dashboard.page()
+        page.send(contract.MSG_USER_UTTERANCE, text="やあ")
+        await asyncio.sleep(1)
+        assert dashboard.sim.last_speech == "やあ!"
+
+    play(scenario, chat=lambda _sim: chat)

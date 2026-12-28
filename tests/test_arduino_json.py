@@ -17,6 +17,8 @@ from stackchan_sim.web.arduino_json import DeserializationError, dumps, loads, t
         ("[+1,1.,.5,1e2]", [1, 1.0, 0.5, 100.0]),
         ("true!", True),
         ("12 x", 12),
+        ("[ ]", []), ("{ }", {}), ("[ 1 , 2 ]", [1, 2]),
+        ('{ "a" : 1 , b : 2 }', {"a": 1, "b": 2}),
     ],
 )
 def test_reads(text, value) -> None:
@@ -79,6 +81,7 @@ def test_writes_in_lines() -> None:
         ("0.8388609", "0.8388609"), ("99999999999.9", "1e11"), ("12345678901.5", "1.23456789e10"),
         ("1e39", "1e39"), ("0.00001", "1e-5"), ("0.0", "0"), ("-0.5", "-0.5"), ("1e6", "1000000"),
         ("1e400000", "null"), ("1.", "1"), ("-.5e0", "-0.5"),
+        ("1.9999999999e10", "2e10"), ("9.9999999999e10", "1e11"),
     ],
 )
 def test_writes_numbers_at_the_limits(text, written) -> None:

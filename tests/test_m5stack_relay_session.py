@@ -67,6 +67,7 @@ class Client:
             if self.is_broken:
                 raise OSError("gone")
             data = message.get("bytes")
+            assert not isinstance(data, str)
             self._got.append(message["text"] if data is None else data)
 
     def send(self, *messages: bytes | str) -> None:
@@ -141,6 +142,7 @@ def test_an_app_learns_whether_its_device_is_there() -> None:
     "deviceType=stackchan",
     "deviceType=App",
     "deviceType=App&deviceId=",
+    "deviceType=Phone&deviceId=a",
     f"deviceType=StackChan&mac={A[:11]}",
     f"deviceType=StackChan&mac={A}0",
     "deviceType=StackChan&mac=",
@@ -694,6 +696,7 @@ def test_after_the_robot_hangs_up_the_line_stays_busy() -> None:
 @pytest.mark.parametrize("message", [
     b"",
     b"\x14\0\0\0",
+    b"\x14\xff\xff",  # no length yet, however large
     b"\x14\0\0\0\x02abc",  # says too little
     b"\x14\0\0\0\x04abc",  # says too much
     b"\x14\0\0\x01\xfbabc",  # as much as fits into the server's buffer
@@ -786,3 +789,52 @@ def test_the_server_stops_with_clients_connected() -> None:
             await device.served
 
     run(main())
+
+
+def test_answers_that_nobody_asked_for_change_nothing() -> None:
+    async def scenario(server: Server) -> None:
+        device, app = await server.device(), await server.phone()
+        for kind in (
+            DataType.ACCEPT_CALL, DataType.DECLINE_CALL, DataType.END_CALL, DataType.AIMED_PHOTO,
+        ):
+            device.send(encode(kind))
+        device.send("next")
+        assert await app.got() == ["next"]
+        assert await device.got() == []
+
+    play(scenario)
+
+
+def test_the_line_stays_busy_when_somebody_else_is_lost() -> None:
+    async def scenario(server: Server) -> None:
+        device, app, other, lost = [
+            await server.device(), *[await server.phone(B, name) for name in "abc"]
+        ]
+        app.send(to(A, DataType.REQUEST_CALL))
+        for _ in range(6):
+            await asyncio.sleep(5)
+            for client in (device, app, other):
+                client.send(encode(DataType.PONG))
+        await asyncio.sleep(1)
+        assert lost.closed
+        await other.got()
+        other.send(to(A, DataType.REQUEST_CALL))
+        assert (await other.got())[0][0] == DataType.IN_CALL
+
+    play(scenario)
+
+
+def test_other_commands_do_not_take_the_photo_from_who_asked() -> None:
+    async def scenario(server: Server) -> None:
+        device, app, other = [
+            await server.device(), await server.phone(), await server.phone(name="b")
+        ]
+        app.send(encode(DataType.AIMED_PHOTO))
+        await device.got()
+        other.send(encode(DataType.DANCE, b"[]"))
+        await device.got()
+        device.send(encode(DataType.AIMED_PHOTO, b"J"))
+        assert await app.got() == [encode(DataType.AIMED_PHOTO, b"J")]
+        assert await other.got() == []
+
+    play(scenario)

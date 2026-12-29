@@ -70,7 +70,7 @@ def _part(head: str, content: str = "") -> bytes:
     ([_part('name="f"; filename="x"', "a\r\nb"), _part('name="a"', "1")], [("a", "1")]),
     ([_part('name="a"', "1"), _part('name="f"; filename="x"', "z")], [("a", "1")]),
     ([_part('name="a"\r\nContent-Type: text/plain', "1")], [("a", "1")]),
-    ([b"--b\r\nX: y\r\ncontent-disposition: form-data; name=\"a\"\r\n\r\n1\r\n"], [("a", "1")]),
+    ([b"--b\r\nX: y=\"z\"\r\ncontent-disposition: form-data; name=\"a\"\r\n\r\n1\r\n"], [("a", "1")]),
     ([b"--b\r\nContent-Disposition: form-data\r\n\r\nx\r\n", _part('name="a"', "1")],
      [("a", "1")]),
 ])
@@ -94,6 +94,7 @@ def test_a_form_has_no_more_than_32_arguments() -> None:
     _part('name="a"', "1").replace(b"--b", b"--c") + b"--b--\r\n",
     _part('name="a"', "1"),  # without an end
     _part('name="f"; filename="x"', "1"),
+    _part('name="a"', "1") + _part('name="f"; filename="x"', "1"),
     _part('name="a"', "1") + b"--b--",  # without the end of the last line
 ])
 def test_unreadable_forms(body: bytes) -> None:
@@ -138,14 +139,16 @@ class Client:
         await self._reading
 
 
-def _serve(scenario: Callable[[SimLoop, int, uvicorn.Server], Awaitable[None]]) -> None:
+def _serve(
+    scenario: Callable[[SimLoop, int, uvicorn.Server], Awaitable[None]], app: object = None
+) -> None:
     async def noop(_message: dict) -> None:
         pass
 
     async def main() -> None:
         sim = SimLoop(noop)
         server = uvicorn.Server(uvicorn.Config(
-            create_compat_app(sim), http=DeviceHttpProtocol, lifespan="off", log_config=None,
+            app or create_compat_app(sim), http=DeviceHttpProtocol, lifespan="off", log_config=None,
             timeout_graceful_shutdown=1, server_header=False, date_header=False,
         ))
         sock = listen("127.0.0.1", 0)
@@ -243,7 +246,7 @@ def test_a_request_in_pieces() -> None:
     ("HEAD /inline HTTP/1.1", b"HTTP/1.1 200"),
     ("PROPFIND /inline HTTP/1.1", b"HTTP/1.1 200"),
     ("get /inline HTTP/1.0", b"HTTP/1.0 200"),
-    ("GET /猫?x=猫 HTTP/1.1", b"HTTP/1.1 404"),
+    ("GET /猫、?x=猫、 HTTP/1.1", b"HTTP/1.1 404"),
 ])
 def test_requests_of_other_kinds(line: str, status: bytes) -> None:
     async def scenario(_sim: SimLoop, port: int, _server) -> None:
@@ -286,5 +289,58 @@ def test_the_server_can_stop_while_it_waits_for_a_client() -> None:
         server.should_exit = True
         await client.end()
         assert client.ended < 0.6
+
+    _serve(scenario)
+
+
+def test_a_request_is_carried_out_even_if_its_sender_has_left() -> None:
+    carried_out = []
+
+    async def app(scope, _receive, send) -> None:
+        await scope["extensions"]["stackchan.turn"]()
+        await asyncio.sleep(3)
+        carried_out.append(time.perf_counter())
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def scenario(_sim: SimLoop, port: int, _server) -> None:
+        first = await Client().open(port, GET)
+        await asyncio.sleep(0.1)
+        await first.leave()
+        second = await Client().open(port, GET)
+        await asyncio.sleep(6.5)
+        assert second.answer
+        before, after = carried_out
+        assert after - before == pytest.approx(3, abs=0.2)  # not at the same time
+
+    _serve(scenario, app)
+
+
+def test_which_methods_stay_as_they_are() -> None:
+    seen = []
+
+    async def app(scope, _receive, send) -> None:
+        seen.append(scope["method"])
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def scenario(_sim: SimLoop, port: int, _server) -> None:
+        for method in ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD", "post"):
+            client = await Client().open(port, f"{method} / HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+            await asyncio.sleep(0.1)
+            await client.leave()
+
+    _serve(scenario, app)
+    assert seen == ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "GET", "GET"]
+
+
+def test_a_form_that_cannot_be_read_ends_the_connection_without_an_answer() -> None:
+    async def scenario(_sim: SimLoop, port: int, _server) -> None:
+        request = (
+            b"POST /setting HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n"
+            b"Content-Type: multipart/form-data; boundary=b\r\n\r\n--b"
+        )
+        client = await (await Client().open(port, request)).end()
+        assert client.answer == b"" and client.ended < 0.5
 
     _serve(scenario)

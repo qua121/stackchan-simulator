@@ -501,11 +501,15 @@ def test_movements_that_follow_soon_keep_the_momentum(sim, monkeypatch) -> None:
             (b'{"yawServo":{"angle":100}}', 1.9),
             (b"{", 1.9),  # counts too
             (b'{"yawServo":{"angle":200}}', 2.1),
-            (b'{"yawServo":{"angle":300}}', 0),
+            (b'{"yawServo":{"angle":300}}', 1.1),
         ):
             await phone.write(MOTION, message)
             await asyncio.sleep(pause)
         assert synced == [True, False, True]
+        await phone.write(AVATAR, b"{}")  # does not count
+        await asyncio.sleep(1.1)
+        await phone.write(MOTION, b'{"yawServo":{"angle":100}}')
+        assert synced[3:] == [True]
 
     _use(sim, app, scenario)
 
@@ -985,3 +989,134 @@ def test_a_reset_begins_again_with_the_same_phone() -> None:
         assert sim.speech_text == "Done!  Reboot in 3s."
 
     _setup(scenario)
+
+
+@pytest.mark.parametrize(
+    "parts, last",
+    [
+        # Each of these ends the message that has begun, so that its rest is of no use.
+        ([(0, 2, 4, b"ab"), (0, 0, 4, b"x"), (1, 2, 4, b"cd")], None),
+        ([(0, 2, 4, b"ab"), (1, 2, 0, b"x"), (1, 2, 4, b"cd")], None),
+        ([(0, 2, 4, b"ab"), (1, 2, 2049, b"x"), (1, 2, 4, b"cd")], None),
+        ([(0, 3, 6, b"ab"), (2, 3, 6, b"ef"), (1, 3, 6, b"cd"), (2, 3, 6, b"ef")], None),
+        ([(0, 3, 4, b"ab"), (1, 3, 4, b"cd"), (2, 3, 4, b"e")], None),  # there too early
+        ([(0, 3, 4, b"abcde"), (1, 3, 4, b"f"), (2, 3, 4, b"g")], None),
+        ([(0, 2, 4, b"ab"), (1, 2, 4, b"c"), (2, 2, 4, b"d")], None),
+        # A new beginning does not.
+        ([(0, 2, 4, b"ab"), (0, 2, 4, b"cd"), (1, 2, 4, b"ef")], b"cdef"),
+        ([(0, 2, 4, b"ab"), (0, 3, 3, b"c"), (1, 3, 3, b"d"), (2, 3, 3, b"e")], b"cde"),
+        ([(1, 2, 4, b"cd"), (0, 2, 4, b"ab"), (1, 2, 4, b"cd")], b"abcd"),
+    ],
+)
+def test_what_ends_a_message_in_parts(parts, last) -> None:
+    joined = Fragments()
+    *before, end = [joined.add(_fragment(*part)) for part in parts]
+    assert before == [None] * len(before)
+    assert end == last
+    # Whatever it was, the next message comes through.
+    assert joined.add(_fragment(0, 2, 4, b"ab")) is None
+    assert joined.add(_fragment(1, 2, 4, b"cd")) == b"abcd"
+
+
+def test_the_pages_are_told_only_when_the_laser_changes(sim) -> None:
+    app, told = EspNowApp(sim), []
+
+    async def scenario() -> None:
+        async def keep(message: dict) -> None:
+            if message["type"] == contract.MSG_STATE:
+                told.append(sim.laser)
+
+        sim._broadcast = keep
+        station = Station(app.serve, 1)
+        for laser in (0, 1, 1, 0):
+            station.send(_packet(1, 0, 0, laser=laser))
+            await asyncio.sleep(0.1)
+        assert told == [True, False]
+
+    _use(sim, app, scenario)
+
+
+def test_the_log_shows_what_the_phone_is_told() -> None:
+    async def scenario(sim: SimLoop, app: SetupApp) -> None:
+        phone = await _phone(app)
+        await phone.order("handshake")
+        await asyncio.sleep(0.06)
+        entry = sim.traffic.entries[-1]
+        assert entry["title"] == "BLE Config の通知"
+        assert "hi-stack-chan" in entry["response"]
+
+    _setup(scenario)
+
+
+def test_a_sender_tells_angles_to_both_sides(sim) -> None:
+    app = EspNowApp(sim, contract.ESPNOW_SENDER, 1, 0)
+
+    async def scenario() -> None:
+        listener = Station(app.serve, 1)
+        for yaw in (300, -300):
+            sim.move_head(yaw, 200, (170.0, 26.0))
+            await asyncio.sleep(3)
+            packet = listener.take()[-1]
+            assert int.from_bytes(packet[1:3], "little", signed=True) == pytest.approx(yaw, abs=20)
+
+    _use(sim, app, scenario)
+
+
+def test_a_sender_does_not_make_up_for_a_delay(sim) -> None:
+    app = EspNowApp(sim, contract.ESPNOW_SENDER, 1, 0)
+
+    async def scenario() -> None:
+        listener = Station(app.serve, 1)
+        await asyncio.sleep(0.1)
+        listener.take()
+        sim._t += 5
+        await asyncio.sleep(0.2)
+        assert len(listener.take()) <= 6
+
+    _use(sim, app, scenario)
+
+
+def test_the_log_tells_whether_a_value_was_taken(sim) -> None:
+    app = DanceApp(sim)
+
+    async def scenario() -> None:
+        phone = await _phone(app)
+        await phone.write(MOTION, b"{}")
+        await phone.write(MOTION, bytes(513))
+        assert [(e["ok"], e["result"]) for e in sim.traffic.entries] == [
+            (True, ""), (False, "エラー 0x0d"),
+        ]
+
+    _use(sim, app, scenario)
+
+
+def test_the_pages_are_told_when_the_setup_begins_and_ends() -> None:
+    sim, told = _sim(), []
+    app = SetupApp(sim, [HOME])
+
+    async def keep(message: dict) -> None:
+        if message["type"] == contract.MSG_STATE:
+            told.append(message["setup_id"])
+
+    async def scenario() -> None:
+        await asyncio.sleep(0.1)
+        assert told == ["000000000000"]
+        phone = await _phone(app)
+        assert told[1:] == [None]
+        phone.leave()
+        await asyncio.sleep(0.1)
+        assert told[2:] == ["000000000000"]
+
+    sim._broadcast = keep
+    _use(sim, app, scenario)
+
+
+def test_nothing_of_the_setup_is_left_when_the_app_is_ended() -> None:
+    async def scenario(sim: SimLoop, app: SetupApp) -> None:
+        phone = await _phone(app)
+        await phone.set_wifi("other", "x")
+        await asyncio.sleep(0.1)
+        assert sim.speech_text == "Verifying..."
+
+    sim = _setup(scenario)
+    assert (sim.setup_id, sim.speech_text, sim.expression) == (None, "", 0)

@@ -398,9 +398,21 @@ def test_a_second_port_in_use_frees_the_first() -> None:
     with socket.create_server(("127.0.0.1", 0)) as free:
         port = free.getsockname()[1]
     with socket.create_server(("127.0.0.1", 0)) as taken:
-        with pytest.raises(OSError):
+        # The kept error keeps the sockets: they are not freed just by being forgotten.
+        with pytest.raises(OSError) as failed:
             Emulator(dashboard_port=port, port=taken.getsockname()[1]).start()
     socket.create_server(("127.0.0.1", port)).close()
+    assert failed.value.errno is not None
+
+
+def test_a_robot_that_is_not_stopped_does_not_keep_the_program() -> None:
+    robot = Emulator()
+    robot.start()
+    try:
+        names = {t.name: t.daemon for t in threading.enumerate()}
+        assert names["stackchan-emulator"]
+    finally:
+        robot.stop()
 
 
 def test_a_start_that_fails_or_takes_too_long_is_told(monkeypatch) -> None:

@@ -181,6 +181,67 @@ def test_an_announcement_during_speech_leaves_that_on_until_its_own() -> None:
     _with(scenario)
 
 
+def test_an_announcement_leaves_the_bubble_until_it_speaks() -> None:
+    """The device changes only the face before it speaks."""
+
+    async def scenario(robot: Robot) -> None:
+        begun = "ウェイクワード登録開始"
+        await robot.screen.press(contract.AREA_WAKEWORD_NEW)
+        seen = await robot.watch(robot.screen.press(contract.AREA_BATTERY))
+        said = "バッテリーのレベルは100％です。"
+        assert seen == [(0.0, "neutral", begun), (0.5, "happy", begun), (1.5, "happy", said)]
+
+    _with(scenario)
+
+
+def test_what_is_said_after_a_press_that_is_no_question_is_answered() -> None:
+    async def scenario(robot: Robot) -> None:
+        for area in (contract.AREA_BATTERY, contract.AREA_MONOLOGUE):
+            await robot.screen.press(area)
+            robot.sim.show_face("neutral")
+            await robot.screen.hear(area)
+            robot.sim.show_face("neutral")
+        assert robot.asked == [contract.AREA_BATTERY, contract.AREA_MONOLOGUE]
+
+    _with(scenario)
+
+
+def test_the_wake_word_is_answered_with_a_beep_before_it_listens() -> None:
+    async def scenario(robot: Robot) -> None:
+        robot.sim.memory.store(wake_word=True)
+        await robot.screen.press(contract.AREA_WAKEWORD)
+        robot.sounds()
+        task = asyncio.ensure_future(
+            robot.watch(robot.screen.press(contract.AREA_WAKEWORD_VOICE))
+        )
+        await asyncio.sleep(1.0)
+        assert robot.sounds() == [BEEP]
+        await robot.screen.hear("やあ")
+        assert (await task)[1] == (0.5, "happy", "御用でしょうか？")
+
+    _with(scenario)
+
+
+def test_the_topics_follow_the_given_random_numbers() -> None:
+    async def scenario(robot: Robot) -> None:
+        # Without a seed, the tests would use that of conftest.py.
+        robot.screen = Screen(robot.sim, robot._chat, random.Random(7))
+        task = asyncio.ensure_future(robot.screen.run())
+        await robot.screen.press(contract.AREA_MONOLOGUE)
+        expected = random.Random(7)
+        assert robot.sim.monologue_at == pytest.approx(expected.randint(40, 69), abs=5)
+        for _ in range(5):
+            robot.sim.show_face("neutral")
+            robot.sim._t = robot.sim.monologue_at
+            await asyncio.sleep(0.1)
+            pause = expected.randint(40, 69)
+            assert robot.sim.monologue_at - robot.sim._t == pytest.approx(pause)
+            assert robot.asked[-1] == expected.choice(MONOLOGUE_TOPICS)
+        task.cancel()
+
+    _with(scenario)
+
+
 def test_registering_a_wake_word() -> None:
     async def scenario(robot: Robot) -> None:
         robot.sim.monologue_at = 50.0

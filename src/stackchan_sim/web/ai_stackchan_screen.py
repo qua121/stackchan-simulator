@@ -224,10 +224,8 @@ class Screen:
         self._sim.monologue_at = self._sim.t + self._rng.randint(*_MONOLOGUE_S)
 
     async def _announce(self, text: str) -> None:
-        if self._sim.speaking:  # until the next speech has its sound
-            self._sim.set_expression(contract.EXPRESSION_BY_INDEX.index("happy"))
-        else:
-            self._sim.show_face("happy")
+        # Speech goes on until the next one has its sound, and so does a bubble.
+        self._sim.set_expression(contract.EXPRESSION_BY_INDEX.index("happy"))
         await asyncio.sleep(_ANNOUNCE_S)
         self._sim.speak(text, waits=True)
 

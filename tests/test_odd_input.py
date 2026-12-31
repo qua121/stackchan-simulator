@@ -41,6 +41,14 @@ def test_mcp_refuses_what_is_no_json(message_id: str) -> None:
     assert client.post(m5stack_mcp.PATH, content=body).status_code == 400
 
 
+def test_mcp_refuses_a_number_that_is_none_in_the_arguments() -> None:
+    body = (
+        '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":'
+        '{"name":"self.audio_speaker.set_volume","arguments":{"volume":NaN}}}'
+    )
+    assert TestClient(create_app()).post(m5stack_mcp.PATH, content=body).status_code == 400
+
+
 def test_hello_of_the_conversation_server_with_a_huge_rate() -> None:
     async def main() -> None:
         agent = AgentClient(SimLoop(_ignore, profile="m5stack"), "ws://127.0.0.1:1")

@@ -329,7 +329,53 @@ def test_system_info_names_the_device(device: Device) -> None:
     result = device.rpc(
         "tools/call", {"name": "self.get_system_info", "arguments": {}}
     )["result"]
-    assert device.sim.memory.uuid in result["content"][0]["text"]
+    info = json.loads(result["content"][0]["text"])
+    assert info["uuid"] == device.sim.memory.uuid
+    assert info["flash_size"] == 16777216  # 16 MB in its sdkconfig.defaults
+    assert info["display"] == {"monochrome": False, "width": 320, "height": 240}
+    # The device calls a signal "strong" from -60 dBm on, as get_device_status does here.
+    assert -60 <= info["board"]["rssi"] < 0
+    assert _status(device)["network"]["signal"] == "strong"
+
+
+def test_the_list_says_which_arguments_are_required(device: Device) -> None:
+    tools = device.rpc("tools/list", {"withUserTools": True})["result"]["tools"]
+    required = {t["name"]: t["inputSchema"].get("required") for t in tools}
+    assert {name: names for name, names in required.items() if names is not None} == {
+        "self.audio_speaker.set_volume": ["volume"],
+        "self.screen.set_brightness": ["brightness"],
+        "self.screen.set_theme": ["theme"],
+        "self.camera.take_photo": ["question"],
+        "self.screen.snapshot": ["url"],
+        "self.screen.preview_image": ["url"],
+        "self.assets.set_download_url": ["url"],
+    }
+
+
+@pytest.mark.parametrize("tool, arguments", [
+    ("self.audio_speaker.set_volume", {"volume": 10}),
+    ("self.screen.set_brightness", {"brightness": 10}),
+    ("self.robot.set_head_angles", {"yaw": 10}),
+    ("self.robot.set_led_color", {"red": 10}),
+    ("self.robot.stop_reminder", {"id": 1}),
+])
+def test_tools_without_a_result_say_true(device: Device, tool: str, arguments: dict) -> None:
+    result = device.rpc("tools/call", {"name": tool, "arguments": arguments})["result"]
+    assert result["content"] == [{"type": "text", "text": "true"}]
+
+
+def test_the_pages_are_told_at_once_what_a_tool_changed(device: Device, monkeypatch) -> None:
+    messages = []
+
+    async def keep(message: dict) -> None:
+        messages.append(message)
+
+    monkeypatch.setattr(device.sim, "_broadcast", keep)
+    device.rpc("tools/call", {
+        "name": "self.screen.set_brightness", "arguments": {"brightness": 37},
+    })
+    states = [m for m in messages if m["type"] == contract.MSG_STATE]
+    assert [m["brightness"] for m in states] == [37]
 
 
 # -- pictures ---------------------------------------------------------------- #

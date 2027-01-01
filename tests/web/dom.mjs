@@ -43,6 +43,11 @@ export class Element {
     this.parentNode = null;
   }
 
+  replaceWith(node) {
+    this.parentNode.insertBefore(node, this);
+    this.remove();
+  }
+
   get textContent() { return this.childNodes.map((c) => c.textContent ?? c).join(''); }
   set textContent(text) { this.childNodes = text === '' || text === null ? [] : [String(text)]; }
   set innerHTML(html) { this.childNodes = []; if (html) parse(html, this); }
@@ -67,6 +72,7 @@ export class Element {
   querySelectorAll(selector) {
     const [, attribute, value] = selector.match(/^\[([\w-]+)(?:="(.*)")?\]$/) ?? [];
     const matches = (el) => {
+      if (selector === '*') return true;
       if (attribute) return attribute in el.attributes && (value === undefined || el.attributes[attribute] === value);
       const [, tag, only] = selector.match(/^(\w+)\[value="(.*)"\]$/) ?? [];
       if (tag) return el.tagName === tag.toUpperCase() && el.attributes.value === only;
@@ -117,6 +123,9 @@ export class Element {
   }
 
   click() { this.fire('click'); }
+  focus() { this.focused = true; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
   /** Move a slider, tick a box, choose or type. */
   enter(value) {
     if (typeof value === 'boolean') this.checked = value;
@@ -156,6 +165,7 @@ export class Document extends Element {
     parse(html, this);
   }
 
+  get documentElement() { return this.querySelector('html'); }
   getElementById(id) { return [...this._all()].find((el) => el.id === id) ?? null; }
   createElement(tag) { return new Element(tag); }
   createElementNS(_, tag) { return new Element(tag); }

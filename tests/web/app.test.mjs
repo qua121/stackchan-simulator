@@ -10,7 +10,7 @@ const INPUT_MS = 500;
 const HTML = read('static/index.html');
 
 // What the page hands to its other modules: [name, ...arguments]
-let calls, page, sockets, now, scene, voice, audio, face, windowEvents, answer;
+let stored, calls, page, sockets, now, scene, voice, audio, face, windowEvents, answer;
 
 // Node.js reads a module once, so what it gives must ask for the fake of each test
 const fake = (name) => `export function ${name}(...given) {
@@ -72,6 +72,8 @@ beforeEach(() => {
   answer = model;
   page = new Document(HTML);
   setGlobal('document', page);
+  stored = {};
+  setGlobal('localStorage', { getItem: (key) => stored[key] ?? null, setItem: (key, value) => { stored[key] = value; } });
   setGlobal('window', { addEventListener: (type, listener) => { windowEvents[type] = listener; } });
   setGlobal('location', { protocol: 'http:', host: 'robot:8000' });
   setGlobal('performance', { now: () => now });
@@ -873,4 +875,166 @@ test('every channel of the log has a name', async () => {
     tell({ type: 'traffic', all: false, entries: [entry(i + 1, { channel, result: '' })] });
     assert.match($('traffic').children[0].querySelector('div').textContent, /、.+$/, channel);
   }
+});
+
+// --- the menu and the language -------------------------------------------- //
+
+const JAPANESE = /[ぁ-んァ-ヶ一-龠]/;
+const tab = (language) => $('language-tabs').querySelector(`[data-language="${language}"]`);
+const english = () => { $('menu-btn').click(); tab('en').click(); };
+
+/** The Japanese that is on the page, apart from what is not to be translated. */
+const japanese = () => [...page._all()].filter((el) => el.getAttribute('translate') !== 'no').flatMap((el) => [
+  ...(el.children.length ? [] : [el.textContent]), el.getAttribute('title') ?? '', el.getAttribute('aria-label') ?? '',
+]).filter((text) => JAPANESE.test(text));
+
+test('the menu opens and closes', async () => {
+  await start();
+  $('menu-btn').click();
+  assert.equal($('menu').open, true);
+  $('menu').fire('click', { clientX: 50, clientY: 50 }); // on its edge
+  assert.equal($('menu').open, true);
+  $('menu').fire('click', { clientX: 150, clientY: 50 });
+  assert.equal($('menu').open, false);
+  $('menu-btn').click();
+  $('menu-close-btn').click();
+  assert.equal($('menu').open, false);
+});
+
+test('the page is Japanese until English is chosen, and remembers it', async () => {
+  await start();
+  const before = japanese();
+  assert.ok(before.length > 100);
+  assert.equal(page.documentElement.getAttribute('lang'), 'ja');
+  assert.deepEqual(['ja', 'en'].map((l) => tab(l).getAttribute('aria-selected')), ['true', 'false']);
+  english();
+  assert.deepEqual(japanese(), []);
+  assert.equal(page.documentElement.getAttribute('lang'), 'en');
+  assert.deepEqual(['ja', 'en'].map((l) => tab(l).getAttribute('aria-selected')), ['false', 'true']);
+  assert.ok(tab('en').classList.contains('is-active'));
+  assert.equal(audio.lang, 'en-US');
+  assert.deepEqual(sent(), []); // it is a matter of this browser only
+  sockets = [];
+  page = new Document(HTML);
+  setGlobal('document', page);
+  await start();
+  assert.deepEqual(japanese(), []);
+  tab('ja').click();
+  assert.deepEqual(japanese(), before);
+  assert.equal(audio.lang, 'ja-JP');
+});
+
+test('the arrow keys change the tab', async () => {
+  await start();
+  tab('ja').fire('keydown', { key: 'a' });
+  assert.equal(page.documentElement.getAttribute('lang'), 'ja');
+  tab('ja').fire('keydown', { key: 'ArrowRight' });
+  assert.equal(page.documentElement.getAttribute('lang'), 'en');
+  assert.ok(tab('en').focused);
+  tab('en').fire('keydown', { key: 'ArrowLeft' });
+  assert.equal(page.documentElement.getAttribute('lang'), 'ja');
+});
+
+test('works in a browser that keeps nothing, and with an unknown language', async () => {
+  stored['stackchan.language'] = 'fr';
+  await start();
+  assert.equal(page.documentElement.getAttribute('lang'), 'ja');
+  const refuse = () => { throw new Error('SecurityError'); };
+  setGlobal('localStorage', { getItem: refuse, setItem: refuse });
+  sockets = [];
+  page = new Document(HTML);
+  setGlobal('document', page);
+  await start();
+  english();
+  assert.deepEqual(japanese(), []);
+});
+
+test('the language can be chosen while the server is away', async () => {
+  answer = null;
+  await start();
+  english();
+  assert.equal($('conn-label').textContent, 'Disconnected — reconnecting…');
+});
+
+test('what the script writes follows the language, in every state', async () => {
+  await start();
+  english();
+  for (const rec_state of ['idle', 'recording', 'playing', 'paused']) {
+    telemetry({ rec_state });
+    assert.deepEqual(japanese(), [], rec_state);
+  }
+  for (const conversation of facts.conversations) {
+    state({ profile: 'm5stack', conversation });
+    assert.notEqual($('talk-state').textContent, '');
+    assert.deepEqual(japanese(), [], conversation);
+  }
+  voice.startMic = async () => { throw new Error('$& denied'); };
+  $('talk-mic-toggle').enter(true);
+  await settle();
+  assert.equal($('talk-hint').textContent, 'The microphone cannot be used ($& denied).');
+  state({ profile: model.default_profile });
+  $('listen-btn').click();
+  assert.equal($('listen-btn').textContent, 'Listening…');
+  tab('ja').click();
+  assert.equal($('listen-btn').textContent, '聞き取り中…');
+  assert.equal($('talk-hint').textContent, 'マイクを使えません（$& denied）。');
+});
+
+test('the log changes its own words, and not what was sent', async () => {
+  await start();
+  const kept = { request: '再生', response: 'エラー' };
+  tell({ type: 'traffic', all: true, entries: [
+    entry(1, { channel: 'http', title: 'GET /speech?say=受信 ', result: '200、5 ms', ...kept }),
+    entry(2, { channel: 'agent', title: '受信 hello', result: '', request: '（API キーかパスワードを含むことがあるため記録しません）', response: '本体から送信' }),
+  ] });
+  const texts = () => $('traffic').children.map((el) => el.children.map((c) => c.textContent));
+  const before = texts();
+  $('traffic').children[1].open = true;
+  english();
+  const [newer, older] = texts();
+  assert.match(older[0], /^GET \/speech\?say=受信 \d+:\d\d:\d\d [AP]M, Compatible API, 200, 5 ms$/);
+  assert.deepEqual(older.slice(1), ['Received', '再生', 'Reply', 'エラー']);
+  assert.match(newer[0], /^Received hello.*, Conversation$/);
+  assert.deepEqual(newer.slice(1), ['Received', '(Not logged: may contain an API key or password)', 'Reply', 'Sent by the device']);
+  assert.deepEqual($('traffic').children.map((el) => Boolean(el.open)), [false, true]);
+  tab('ja').click();
+  assert.deepEqual(texts(), before);
+});
+
+test('every channel of the log has an English name', async () => {
+  await start();
+  english();
+  tell({ type: 'traffic', all: true, entries: facts.channels.map((channel, i) => entry(i + 1, { channel })) });
+  assert.deepEqual(japanese(), []);
+});
+
+test('every translation is of a text that the page has', () => {
+  const source = HTML + model.profiles.m5stack.name + read('static/js/app.js') + read('static/js/telemetry.js');
+  const [, table] = read('static/js/i18n.js').match(/const EN = \{([\s\S]*?)\n\};/);
+  const texts = [...table.matchAll(/^ {2}'(.+?)':/gm)].map(([, ja]) => ja);
+  assert.ok(texts.length > 100);
+  assert.deepEqual(texts.filter((ja) => !source.includes(ja)), []);
+});
+
+test('the log knows the words of the server', async () => {
+  const { logText, logBody, setLanguage } = await load('i18n.js');
+  setLanguage('en');
+  const python = ['traffic', 'm5stack_remote', 'm5stack_radio', 'm5stack_agent', 'ai_stackchan_ex/live', 'ai_stackchan_ex/app'].map((name) => read(`${name}.py`)).join('');
+  for (const [ja, en] of [
+    ['送信 hello', 'Sent hello'], ['エラー', 'Error'], ['エラー 0x0d', 'Error 0x0d'], ['異常終了', 'Crash'],
+    ['設定サーバー', 'Configuration server'], ['サーバーに接続しました', 'Connected to the server'],
+    ['サーバーとの接続が切れています', 'Not connected to the server'], ['0x99 不明な種類 (LAN)', '0x99 Unknown type (LAN)'],
+    ['BLE motion の通知', 'BLE motion notification'], ['処理できませんでした', 'Could not be processed'],
+    ['応答の前に相手が切断、12 ms', 'The client left before the reply, 12 ms'],
+    ['読めない要求のため、実機と同じく応答せずに切断、3 ms', 'Unreadable request; disconnected without a reply, like the device, 3 ms'],
+    ['8 バイトより短いので無視しました', 'Ignored: shorter than 8 bytes'],
+    ['7 番に宛てたものなので無視しました', 'Ignored: addressed to number 7'],
+  ]) {
+    assert.equal(logText(ja), en);
+    const [words] = ja.match(/[ぁ-んァ-ヶー一-龠、]{2,}/g).sort((a, b) => b.length - a.length);
+    assert.ok(python.includes(words.replace(/、$/, '')), words);
+  }
+  assert.ok(python.includes('本体から送信'));
+  assert.ok(python.includes('（API キーかパスワードを含むことがあるため記録しません）'));
+  assert.equal(logBody('constructor'), 'constructor');
 });

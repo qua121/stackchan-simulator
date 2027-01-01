@@ -72,6 +72,9 @@ def facts() -> dict:
               for area in page),
             contract.AREA_NEXT_PAGE, contract.AREA_PREVIOUS_PAGE,
         }),
+        "conversations": [
+            value for name, value in vars(contract).items() if name.startswith("CONVERSATION_")
+        ],
         "channels": [
             value for name, value in vars(traffic).items() if name.startswith("CHANNEL_")
         ],

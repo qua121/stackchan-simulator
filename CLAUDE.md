@@ -44,7 +44,8 @@ section-level citations to it.
   control server as that product (`web/m5stack_relay.py` is a local one) and
   `web/m5stack_agent.py` to a conversation server, and `web/m5stack_radio.py` is its
   ESP-NOW and BLE apps over WebSockets (`m5stack_setup.py`: Wi-Fi setup); `web/ai/` holds swappable LLM/TTS/STT
-  providers. three.js is vendored (no runtime CDN). UI is Japanese.
+  providers. three.js is vendored (no runtime CDN). UI text is
+  written in Japanese; its English lives in `static/js/i18n.js` (tests fail if one is missing).
 
 ## Automation map (what lives where)
 
@@ -69,7 +70,8 @@ Prefer these over redoing work by hand. Project config under `.claude/` is share
   - `contract-checker`: verifies backend/frontend stay consistent with
     `web/contract.py`.
 - **Docs**: `README.md` = user-facing detail (run commands, compat-API table,
-  face spec, license). `reference/…report.md` = physics primary source (internal,
+  face spec, license). `README.en.md` = short English guide (Japanese is the only
+  supported language): update it when its options or endpoints change. `reference/…report.md` = physics primary source (internal,
   not distributed).
 
 ## Agent operating rules (most important)
@@ -91,7 +93,7 @@ Prefer these over redoing work by hand. Project config under `.claude/` is share
   skill.
 - **Primary-source only.** Physical params/specs must trace to the report or an
   official source — don't guess; mark unknowns as unknown.
-- **Run via uv** (not anaconda). Keep CLI/UI **Japanese**. Run `/oss-release-audit`
+- **Run via uv** (not anaconda). Keep CLI/UI **Japanese** (English is a reference translation of the dashboard only). Run `/oss-release-audit`
   before publishing; never commit secrets or the internal report.
 
 ## Key modeling decisions (gotchas — and why)

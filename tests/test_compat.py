@@ -30,7 +30,7 @@ def test_root_and_inline() -> None:
     r = client.get("/")
     assert r.status_code == 200
     assert "text/html" in r.headers["content-type"]
-    assert "hello" in r.text
+    assert "hello from stackchan simulator!" in r.text  # only --like-device hides it
 
     r = client.get("/inline")
     assert r.status_code == 200

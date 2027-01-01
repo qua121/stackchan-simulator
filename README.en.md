@@ -10,9 +10,9 @@ It lets you develop and test software for Stack-chan without the robot:
 - a device emulator that answers the same HTTP requests as AI_StackChan2 or AI_StackChan_Ex
 - a model of the official M5Stack product, with its MCP tools, remote control and wireless apps
 
-> **Language support:** Japanese is the only officially supported language. The dashboard,
-> command-line help, messages and full documentation are in Japanese. This page is a guide
-> that helps English speakers use them. If it differs from the [Japanese README](README.md),
+> **Language support:** Japanese is the only officially supported language. Command-line
+> help, messages and the full documentation are in Japanese. This page and the dashboard's English
+> display are provided for reference. If this page differs from the [Japanese README](README.md),
 > the Japanese README is correct.
 
 > **This project is unofficial.** It is developed independently of the Stack-chan project and
@@ -69,64 +69,14 @@ Common options (`--help` lists them all, in Japanese):
 | `--no-browser` | dashboard, emulator | Do not open a browser |
 | `--no-memory` | dashboard, emulator | Start from the defaults and keep no settings |
 
-## Dashboard words
+## Dashboard in English
 
-Your browser's page translation may help with the longer hints. These are the main words on the screen:
+The dashboard starts in Japanese. To switch, press **メニュー (Menu)** at the top right and choose the
+**English** tab. Your browser remembers the choice.
 
-| On screen | English |
-|---|---|
-| 機体構成 | Robot profile |
-| サーボ | Servo |
-| 総質量 | Total mass |
-| 頭部質量比率 | Head's share of the mass |
-| 接続済み | Connected |
-| モード切替 | Mode |
-| 手動 | Manual: move the head with the sliders |
-| 注視 | Gaze: the head follows a target; click in the 3D view to place it |
-| 待機 | Idle: the head moves a little now and then |
-| 視線（顔の瞳） | Eye movement |
-| 追従 | Eyes follow the head |
-| サッケード | Random quick eye movements (saccades) |
-| 両立 | Both |
-| 手動制御 | Manual control |
-| パン | Pan (left and right) |
-| チルト | Tilt (up and down) |
-| 首を手で持つ | Hold the head by hand |
-| 音声対話 | Voice conversation |
-| 音声を再生 | Play speech |
-| マイクで話す | Talk through the microphone |
-| 本体の画面 | The device's own screen |
-| 独り言 | Monologue: talks by itself from time to time (calls the LLM repeatedly) |
-| 首を正面に固定 | Keep the head facing forward |
-| 電池残量を話す | Say the battery level |
-| 音声合成を失敗させる | Make speech synthesis fail |
-| ウェイクワードを登録 | Register a wake word |
-| ウェイクワードを話す | Say the wake word |
-| 電池残量 | Battery level |
-| 充電中 | Charging |
-| PDゲイン | PD gains |
-| リセット | Reset |
-| トルク負荷率 | Torque load (100% is the stall limit) |
-| 数値テレメトリ | Telemetry |
-| 関節角 | Joint angle |
-| 角速度 | Angular velocity |
-| 追従誤差 | Gaze error |
-| シミュレーション時間 | Simulated time |
-| 頭のタッチと振る動作 | Head touch and shaking |
-| 本体を振る | Shake the robot |
-| 会話サーバーとの会話 | Talk with a conversation server |
-| 顔を押す | Press the face |
-| 本体の LED | LEDs on the body |
-| 通信ログ | Traffic log: requests from your app and the replies |
-| 消去 | Clear |
-| JSON書き出し | Export as JSON |
-| 記録開始 | Start recording |
-| 記録停止 | Stop recording |
-| 再生 | Play |
-| 一時停止 | Pause |
-| CSV書き出し | Export as CSV |
-
-The browser's speech output and speech recognition are set to Japanese (`ja-JP`).
+Some text stays in Japanese: what the device itself shows and says, detailed error messages, and everything
+in the terminal. In English, the microphone listens for English, and text that contains no Japanese is read
+with an English voice.
 
 ## Using it in place of a device
 

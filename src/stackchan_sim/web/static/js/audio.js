@@ -5,10 +5,12 @@
 // ブラウザ依存・ユーザ操作（自動再生制限）前提のため、UI のトグル/ボタンで有効化する。
 // 将来サーバ側 TTS/STT に差し替える場合も、この公開メソッドの形を保てばよい。
 
+const JAPANESE = /[ぁ-んァ-ヶ一-龠]/;
+
 export class SpeechIO {
   constructor() {
     this.ttsEnabled = false;
-    this.lang = 'ja-JP';
+    this.lang = 'ja-JP'; // 聞き取る言語。日本語の文は、いつも日本語の声で読む
     this._lastSpoken = '';
     this._recognition = null;
     this._listening = false;
@@ -35,7 +37,7 @@ export class SpeechIO {
     if (text === this._lastSpoken) return;
     this._lastSpoken = text;
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = this.lang;
+    u.lang = JAPANESE.test(text) ? 'ja-JP' : this.lang;
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(u);
   }

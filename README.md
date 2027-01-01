@@ -1,5 +1,13 @@
 # スタックチャン 動力学シミュレータ
 
+[English guide](README.en.md)
+
+> **対応言語:** 正式に対応する言語は日本語だけです。画面、コマンドの説明、文書は日本語で作っています。
+> 英語の案内（[README.en.md](README.en.md)）は、英語を話す方が内容を理解するためのものです。
+>
+> **Language support:** Japanese is the only officially supported language. The
+> [English guide](README.en.md) explains the setup, the main features and the words on the screen.
+
 M5Stack 卓上ロボット **スタックチャン**（Stack-chan / ｽﾀｯｸﾁｬﾝ）の
 MuJoCo 動力学シミュレータです。2 自由度（パン／チルト）の頭部モデル、質量分布、
 関節可動域（ROM）、サーボのトルク／速度制限は、物理パラメータ同定レポート

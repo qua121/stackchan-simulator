@@ -69,7 +69,8 @@ Prefer these over redoing work by hand. Project config under `.claude/` is share
   - `contract-checker`: verifies backend/frontend stay consistent with
     `web/contract.py`.
 - **Docs**: `README.md` = user-facing detail (run commands, compat-API table,
-  face spec, license). `reference/…report.md` = physics primary source (internal,
+  face spec, license). `README.en.md` = short English guide (Japanese is the only
+  supported language): update it when its options, endpoints or screen words change. `reference/…report.md` = physics primary source (internal,
   not distributed).
 
 ## Agent operating rules (most important)

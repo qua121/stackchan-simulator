@@ -3,10 +3,12 @@
 [English guide](README.en.md)
 
 > **対応言語:** 正式に対応する言語は日本語だけです。画面、コマンドの説明、文書は日本語で作っています。
-> 英語の案内（[README.en.md](README.en.md)）は、英語を話す方が内容を理解するためのものです。
+> 英語を話す方のために、参考訳として英語の案内（[README.en.md](README.en.md)）と、ダッシュボードの
+> 英語表示（「メニュー」で切り替え）を用意しています。
 >
 > **Language support:** Japanese is the only officially supported language. The
-> [English guide](README.en.md) explains the setup, the main features and the words on the screen.
+> [English guide](README.en.md) explains the setup and the main features, and the dashboard can be
+> switched to English under “メニュー (Menu)”.
 
 M5Stack 卓上ロボット **スタックチャン**（Stack-chan / ｽﾀｯｸﾁｬﾝ）の
 MuJoCo 動力学シミュレータです。2 自由度（パン／チルト）の頭部モデル、質量分布、
@@ -87,6 +89,10 @@ macOS では、ビューアを開く2つ（`run_gui_manual.py` と、`--headless
 - PD ゲイン（kp／kv）の調整
 - セッションの録画・再生と CSV エクスポート（`pan`、`tilt` などの角度はラジアン、`gaze_err` だけは度）
 - 通信ログ（外部のアプリが送った内容と、返した応答を確認できる）
+- 英語表示（右上の「メニュー」の「言語 / Language」のタブで切り替え。選んだ言語はブラウザに残る）
+
+英語表示は参考訳です。本体の画面の文、発話、エラーの詳しい説明、コマンドの出力は日本語のままです。
+英語にすると、「マイクで話す」は英語を聞き取り、日本語を含まない文は英語の声で読みます。
 
 通信ログには、AI_StackChan2 互換 API、MCP ツール（`/mcp`）、遠隔操作サーバー、
 無線の代わりの接続との通信が新しい順に並び、項目を押すと内容を表示します。最新の200件を保持し、
@@ -755,6 +761,7 @@ with Emulator(chat_backend=answer) as stackchan: ...
 | `src/stackchan_sim/web/ai/` | 差し替え可能な AI コンポーネント（LLM/TTS/STT 抽象） |
 | `src/stackchan_sim/web/llm.py` | `web/ai` への薄いファサード（後方互換） |
 | `src/stackchan_sim/web/static/js/face_renderer.js` | 本家準拠の顔描画（320×240、本体モニターに貼付） |
+| `src/stackchan_sim/web/static/js/i18n.js` | 画面の言語の切り替えと、英語の対訳 |
 | `src/stackchan_sim/web/static/js/audio.js` | ブラウザ音声 I/O（TTS / 音声認識） |
 | `scripts/run_device_emulator.py` | 実機互換モード起動（ダッシュボード＋互換API） |
 | `src/stackchan_sim/web/static/` | three.js フロントエンド（同梱、実行時 CDN なし） |

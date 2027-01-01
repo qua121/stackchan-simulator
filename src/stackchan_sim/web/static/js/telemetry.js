@@ -1,4 +1,6 @@
 // telemetry.js — SVG円形ゲージ / 数値表示 / トルク履歴ミニグラフ
+import { label } from './i18n.js';
+
 const SVGNS = 'http://www.w3.org/2000/svg';
 
 function el(tag, attrs = {}) {
@@ -55,7 +57,7 @@ export class CircularGauge {
       x: cx, y: cy + 18, 'text-anchor': 'middle',
       fill: '#9aa6b6', 'font-size': 10,
     });
-    this.sub.textContent = '負荷率';
+    label(this.sub, '負荷率');
     svg.appendChild(this.pct);
     svg.appendChild(this.sub);
 

@@ -5,6 +5,7 @@ import { FaceRenderer } from './face_renderer.js';
 import { SpeechIO } from './audio.js';
 import { playSound } from './sound_effects.js';
 import { Voice } from './voice.js';
+import { label, locale, logBody, logText, separator, setLanguage, startLanguage, t } from './i18n.js';
 
 const RAD2DEG = 180 / Math.PI;
 const DEG2RAD = Math.PI / 180;
@@ -18,6 +19,7 @@ const dom = {
   statHeadFrac: $('stat-headfrac'),
   conn: $('conn-indicator'),
   connLabel: $('conn-label'),
+  menu: $('menu'), menuBtn: $('menu-btn'), menuCloseBtn: $('menu-close-btn'), languageTabs: $('language-tabs'),
 
   modeToggle: $('mode-toggle'),
   gazeModeToggle: $('gaze-mode-toggle'), gazeModeCard: $('gaze-mode-card'),
@@ -101,9 +103,9 @@ function wsSend(obj) {
   }
 }
 
-function setConn(status, label) {
+function setConn(status, text) {
   dom.conn.setAttribute('data-state', status);
-  dom.connLabel.textContent = label;
+  label(dom.connLabel, text);
 }
 
 function connectWS() {
@@ -194,16 +196,17 @@ function trafficElement(entry) {
     return el;
   };
   const details = document.createElement('details');
+  details.entry = entry;
   details.className = 'traffic__entry';
   details.dataset.ok = entry.ok;
-  const summary = add(details, 'summary', entry.title);
-  const time = new Date(entry.time * 1000).toLocaleTimeString('ja-JP');
-  const meta = [time, TRAFFIC_CHANNELS[entry.channel], entry.result].filter(Boolean).join('、');
+  const summary = add(details, 'summary', logText(entry.title));
+  const time = new Date(entry.time * 1000).toLocaleTimeString(locale());
+  const meta = [time, t(TRAFFIC_CHANNELS[entry.channel] ?? ''), logText(entry.result)].filter(Boolean).join(separator());
   add(summary, 'div', meta, 'traffic__meta');
-  for (const [label, text] of [['受信', entry.request], ['応答', entry.response]]) {
+  for (const [heading, text] of [['受信', entry.request], ['応答', entry.response]]) {
     if (!text) continue;
-    add(details, 'div', label, 'traffic__meta');
-    add(details, 'pre', text);
+    add(details, 'div', t(heading), 'traffic__meta');
+    add(details, 'pre', logBody(text));
   }
   return details;
 }
@@ -319,7 +322,7 @@ function onState(m) {
     }
     state.conversation = m.conversation;
     dom.talkCard.hidden = !m.conversation;
-    dom.talkState.textContent = CONVERSATION_LABELS[m.conversation] ?? '';
+    label(dom.talkState, CONVERSATION_LABELS[m.conversation] ?? '');
     dom.callButtons.hidden = !m.call || m.call.accepted;
     dom.endCallButtons.hidden = !m.call?.accepted;
     dom.toastButtons.hidden = !m.toast;
@@ -376,9 +379,9 @@ function updateSpeechBubble(text) {
 function updateRecState(recState, frameIdx, recLen) {
   if (recState) {
     dom.recState.setAttribute('data-state', recState);
-    dom.recState.textContent = ({
+    label(dom.recState, {
       idle: '待機中', recording: '記録中', playing: '再生中', paused: '一時停止',
-    })[recState] || recState;
+    }[recState] || recState);
   }
   if (typeof recLen === 'number') {
     const maxIdx = Math.max(0, recLen - 1);
@@ -526,7 +529,7 @@ function bindControls() {
     } catch (e) {
       state.voice.stopMic();
       dom.talkMicToggle.checked = false;
-      dom.talkHint.textContent = `マイクを使えません（${e.message}）。`;
+      label(dom.talkHint, 'マイクを使えません（{}）。', e.message);
     }
   });
   for (const btn of dom.remoteScreenCard.querySelectorAll('[data-remote-area]')) {
@@ -556,7 +559,7 @@ function bindControls() {
     if (!state.audio.sttSupported) return;
     const started = state.audio.startListening();
     if (!started) return;
-    dom.listenBtn.textContent = '聞き取り中…';
+    label(dom.listenBtn, '聞き取り中…');
     state.heard = false;
     // 製品版には AI_StackChan2 の画面がないので、結果だけを送る
     if (!dom.screenCard.hidden) wsSend({ type: 'press', area: 'listen' });
@@ -651,6 +654,49 @@ function sendGains() {
 }
 
 // =====================================================================
+// メニューと言語
+// =====================================================================
+function bindMenu() {
+  dom.menuBtn.addEventListener('click', () => dom.menu.showModal());
+  dom.menuCloseBtn.addEventListener('click', () => dom.menu.close());
+  dom.menu.addEventListener('click', (e) => {
+    const r = dom.menu.getBoundingClientRect();
+    const inside = e.clientX >= r.left && e.clientX <= r.left + r.width && e.clientY >= r.top && e.clientY <= r.top + r.height;
+    if (e.target === dom.menu && !inside) dom.menu.close();
+  });
+  const tabs = [...dom.languageTabs.children];
+  for (const [i, tab] of tabs.entries()) {
+    tab.addEventListener('click', () => {
+      setLanguage(tab.dataset.language);
+      onLanguage();
+    });
+    tab.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      const next = tabs[(i + 1) % tabs.length]; // 2つなので、どちら向きでも同じ
+      next.focus();
+      next.click();
+    });
+  }
+}
+
+// 言語が決まった後に、label() では変わらない所を合わせる
+function onLanguage() {
+  const language = document.documentElement.getAttribute('lang');
+  for (const tab of dom.languageTabs.children) {
+    const on = tab.dataset.language === language;
+    tab.classList.toggle('is-active', on);
+    tab.setAttribute('aria-selected', on);
+    tab.setAttribute('tabindex', on ? 0 : -1);
+  }
+  state.audio.lang = locale();
+  for (const old of [...dom.traffic.children]) {
+    const el = trafficElement(old.entry);
+    el.open = old.open;
+    old.replaceWith(el);
+  }
+}
+
+// =====================================================================
 // 初期化
 // =====================================================================
 function populateSelectors() {
@@ -661,7 +707,7 @@ function populateSelectors() {
   for (const [key, p] of Object.entries(m.profiles)) {
     const opt = document.createElement('option');
     opt.value = key;
-    opt.textContent = p.name || key;
+    label(opt, p.name || key);
     dom.profileSelect.appendChild(opt);
   }
   dom.profileSelect.value = m.default_profile;
@@ -698,6 +744,7 @@ async function fetchModel() {
 }
 
 async function init() {
+  startLanguage();
   // テレメトリウィジェット
   state.gaugePan = new CircularGauge(dom.gaugePanHost);
   state.gaugeTilt = new CircularGauge(dom.gaugeTiltHost);
@@ -712,6 +759,8 @@ async function init() {
   // 音声 I/O（ブラウザ TTS / STT）
   state.audio = new SpeechIO();
   state.voice = new Voice();
+  bindMenu(); // モデルを待つ間も使えるように
+  onLanguage();
   state.voice.onPacket = (opus) => {
     if (state.conversation === 'listening') wsSend({ type: 'mic_audio', opus });
   };
@@ -724,14 +773,14 @@ async function init() {
   };
   state.audio.onRecorded = () => wsSend({ type: 'recorded' });
   state.audio.onListenEnd = () => {
-    dom.listenBtn.textContent = 'マイクで話す';
+    label(dom.listenBtn, 'マイクで話す');
     if (!state.heard) wsSend({ type: 'user_utterance', text: '' }); // 聞き取れなかった
     state.heard = true;
   };
   if (!state.audio.ttsSupported) dom.ttsToggle.disabled = true;
   if (!state.audio.sttSupported) {
     dom.listenBtn.disabled = true;
-    dom.audioHint.textContent = 'このブラウザは音声認識に未対応です（TTSのみ利用可の場合があります）。';
+    label(dom.audioHint, 'このブラウザは音声認識に未対応です（TTSのみ利用可の場合があります）。');
   }
 
   // モデル取得

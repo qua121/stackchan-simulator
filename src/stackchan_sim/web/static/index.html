@@ -49,6 +49,8 @@
           <span class="conn__dot"></span>
           <span class="conn__label" id="conn-label">接続中…</span>
         </div>
+
+        <button class="btn" id="menu-btn" aria-haspopup="dialog">メニュー (Menu)</button>
       </div>
     </header>
 
@@ -377,6 +379,20 @@
       </div>
     </footer>
   </div>
+
+  <!-- ===== メニュー ===== -->
+  <dialog class="menu" id="menu" aria-labelledby="menu-title">
+    <div class="menu__head">
+      <h2 class="menu__title" id="menu-title">メニュー</h2>
+      <button class="btn btn--ghost" id="menu-close-btn">閉じる</button>
+    </div>
+    <h3 class="card__title" id="language-title" translate="no">言語 / Language</h3>
+    <div class="segmented" id="language-tabs" role="tablist" aria-labelledby="language-title">
+      <button class="segmented__btn" data-language="ja" role="tab" aria-controls="language-note" lang="ja" translate="no">日本語</button>
+      <button class="segmented__btn" data-language="en" role="tab" aria-controls="language-note" lang="en" translate="no">English</button>
+    </div>
+    <p class="hint" id="language-note" role="tabpanel">正式に対応する言語は日本語です。英語は参考訳で、本体の画面の文、発話、一部のエラーの説明は日本語のままです。</p>
+  </dialog>
 
   <script type="module" src="js/app.js"></script>
 </body>

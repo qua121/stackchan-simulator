@@ -45,6 +45,16 @@ test('a new text cuts off the one before', () => {
   assert.deepEqual(spoken.slice(2), ['cancel', ['二', 'ja-JP']]);
 });
 
+test('a Japanese text has a Japanese voice in any language, and the rest that of the screen', () => {
+  io.lang = 'en-US';
+  io.setTtsEnabled(true);
+  io.syncSpeech('こんにちは');
+  io.syncSpeech('Hello');
+  assert.deepEqual(spoken.filter((s) => s !== 'cancel'), [['こんにちは', 'ja-JP'], ['Hello', 'en-US']]);
+  io.startListening();
+  assert.equal(recognitions[0].lang, 'en-US');
+});
+
 for (const nothing of ['', null, undefined]) {
   test(`says the same text again after ${JSON.stringify(nothing)}`, () => {
     io.setTtsEnabled(true);
